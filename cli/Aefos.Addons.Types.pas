@@ -115,6 +115,15 @@ type
     sha256 is the identity, version is informational). }
   TUpdateAction = (uaUpToDate, uaUpdate, uaNotInstalled);
 
+  { Per-file integrity record persisted alongside the addon's file list so
+    consumers (e.g. MCP skills loader) can verify every installed file at load
+    time using TAefosSha256.HexDigestFile, not only at install time. }
+  TInstalledFileDigest = record
+    Path: string;
+    Sha256: string;
+    Size: Int64;
+  end;
+
   { One installed addon as recorded in the ledger installed.json. Files are the
     absolute paths laid down, so uninstall can reverse exactly what install did. }
   TInstalledAddon = record
@@ -143,6 +152,7 @@ type
     Origin: string;
     Artifacts: TAddonArtifacts;
     Files: TArray<string>;
+    FileDigests: TArray<TInstalledFileDigest>;
     Roots: TArray<string>;  // absolute ~/.aefos target dirs to remove on uninstall
     { Decides whether this installed addon needs a refresh against the registry's
       current entry. The sha256 is the identity: equal (case-insensitive) => the

@@ -200,6 +200,12 @@
         <DCCReference Include="..\..\source\mcp\Core\Aefos.MCP.Tools.PyTools.pas"/>
         <DCCReference Include="..\..\source\mcp\Core\Aefos.MCP.Tools.ProjectText.pas"/>
         <DCCReference Include="..\..\source\mcp\Core\Aefos.MCP.Tools.Scaffold.pas"/>
+        <DCCReference Include="..\..\cli\Aefos.Addons.Types.pas"/>
+        <DCCReference Include="..\..\cli\Aefos.Addons.Paths.pas"/>
+        <DCCReference Include="..\..\cli\Aefos.Addons.Ledger.pas"/>
+        <DCCReference Include="..\..\source\mcp\Core\Aefos.MCP.Manual.pas"/>
+        <DCCReference Include="..\..\source\mcp\Core\Aefos.MCP.Skills.pas"/>
+        <DCCReference Include="..\..\source\mcp\Core\Aefos.MCP.Tools.Skills.pas"/>
         <BuildConfiguration Include="Base">
             <Key>Base</Key>
         </BuildConfiguration>

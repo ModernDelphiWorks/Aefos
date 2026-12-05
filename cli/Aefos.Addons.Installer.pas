@@ -972,6 +972,9 @@ begin
       LItem.InstalledAt := _NowUtcIso;
       LItem.Artifacts := LArts;
       LItem.Files := LFiles.ToArray;
+      // Record per-file SHA-256 (TAefosSha256.HexDigestFile) and byte size so
+      // consumers such as the MCP skills loader can verify every file at load time.
+      LItem.FileDigests := TAddonLedger.ComputeFileDigests(LItem.Files);
       LItem.Roots := LRoots.ToArray;
       // Set only when linked, and it is what tells uninstall to remove a record
       // rather than files, and the aggregate which folder to publish.

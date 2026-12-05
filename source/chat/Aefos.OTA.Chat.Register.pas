@@ -79,6 +79,7 @@ uses
   Aefos.MCP.Tools.PyTools,
   Aefos.MCP.Tools.ProjectText,
   Aefos.MCP.Tools.Scaffold,
+  Aefos.MCP.Tools.Skills,
   System.JSON,
   Aefos.Tools.Project,
   Aefos.Tools.Templates,
@@ -3028,6 +3029,9 @@ begin
   // Project scaffolding (drop-a-folder templates): ListProjectTemplates +
   // CreateProjectFromTemplate, wrapping the rtl-pure engine; consent + audit.
   RegisterScaffoldTools(LServer, GWorkspaceFacade, nil, LAuditLog, _TemplatesRoot);
+  // Skills catalogue tools (Issue #424): ListSkills (metadata only) + ReadSkill
+  // (ledger/manifest SHA-256 verified, origin-tagged, untrusted-data framed).
+  RegisterSkillsTools(LServer);
   // OTA-side tool: lets the agent fetch the user's gutter review annotations.
   // Must be registered HERE too (not only on the Terminal host) — the Chat-
   // launched CLI uses the 'plugin' session served by THIS server, so without

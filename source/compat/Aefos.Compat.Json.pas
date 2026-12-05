@@ -31,8 +31,8 @@ unit Aefos.Compat.Json;
                    TryGetValue<T>(path, out) — the System.JSON accessors, added
                    for the Ollama core + the Agent CLI chain (Phase D). T is one
                    of string, Integer, Int64, Boolean, TJSONObject, TJSONArray or
-                   TJSONValue. The path is a dot-separated member walk (e.g. the
-                   two-level serverInfo then name), objects only; an empty path
+                   TJSONValue. The path is a dot-separated member walk with
+                   array indexing (e.g. 'result.content[0].text'); an empty path
                    resolves to THIS value; a missing member or a type mismatch
                    yields False / the default. Class results are materialised
                    wrappers owned by this value (same lifetime as GetValue). These
@@ -76,6 +76,26 @@ type
   TJSONNull   = System.JSON.TJSONNull;
   TJSONPair   = System.JSON.TJSONPair;
 
+  TAefosJSONValueHelper = class helper for TJSONValue
+  public
+    function TryGetString (const APath: string; out AValue: string): Boolean;
+    function TryGetInteger(const APath: string; out AValue: Integer): Boolean;
+    function TryGetInt64  (const APath: string; out AValue: Int64): Boolean;
+    function TryGetFloat  (const APath: string; out AValue: Double): Boolean;
+    function TryGetBoolean(const APath: string; out AValue: Boolean): Boolean;
+    function TryGetObject (const APath: string; out AValue: TJSONObject): Boolean;
+    function TryGetArray  (const APath: string; out AValue: TJSONArray): Boolean;
+    function TryGetNode   (const APath: string; out AValue: TJSONValue): Boolean;
+
+    function GetString (const APath, ADefault: string): string;
+    function GetInteger(const APath: string; ADefault: Integer): Integer;
+    function GetFloat  (const APath: string; ADefault: Double): Double;
+    function GetBoolean(const APath: string; ADefault: Boolean): Boolean;
+    function GetObject (const APath: string; const ADefault: TJSONObject = nil): TJSONObject;
+    function GetArray  (const APath: string; const ADefault: TJSONArray = nil): TJSONArray;
+    function GetNode   (const APath: string; const ADefault: TJSONValue = nil): TJSONValue;
+  end;
+
 {$ELSE}
 
 uses
@@ -89,6 +109,7 @@ uses
 type
   TJSONValue = class;
   TJSONObject = class;
+  TJSONArray = class;
   TJSONPair = class;
 
   // Base wrapper. FNode is the underlying fpjson node; FOwnsNode is True only
@@ -141,6 +162,22 @@ type
     function GetValue(const AName: string): TJSONValue; overload;
     function GetValue<T>(const APath: string; const ADefault: T): T; overload;
     function TryGetValue<T>(const APath: string; out AValue: T): Boolean;
+    function TryGetString (const APath: string; out AValue: string): Boolean;
+    function TryGetInteger(const APath: string; out AValue: Integer): Boolean;
+    function TryGetInt64  (const APath: string; out AValue: Int64): Boolean;
+    function TryGetFloat  (const APath: string; out AValue: Double): Boolean;
+    function TryGetBoolean(const APath: string; out AValue: Boolean): Boolean;
+    function TryGetObject (const APath: string; out AValue: TJSONObject): Boolean;
+    function TryGetArray  (const APath: string; out AValue: TJSONArray): Boolean;
+    function TryGetNode   (const APath: string; out AValue: TJSONValue): Boolean;
+
+    function GetString (const APath, ADefault: string): string;
+    function GetInteger(const APath: string; ADefault: Integer): Integer;
+    function GetFloat  (const APath: string; ADefault: Double): Double;
+    function GetBoolean(const APath: string; ADefault: Boolean): Boolean;
+    function GetObject (const APath: string; const ADefault: TJSONObject = nil): TJSONObject;
+    function GetArray  (const APath: string; const ADefault: TJSONArray = nil): TJSONArray;
+    function GetNode   (const APath: string; const ADefault: TJSONValue = nil): TJSONValue;
     property Value: string read GetValueText;
   end;
 
@@ -261,7 +298,91 @@ type
 
 implementation
 
-{$IFDEF FPC}
+{$IFNDEF FPC}
+
+{ TAefosJSONValueHelper }
+
+function TAefosJSONValueHelper.TryGetString(const APath: string; out AValue: string): Boolean;
+begin
+  Result := TryGetValue<string>(APath, AValue);
+end;
+
+function TAefosJSONValueHelper.TryGetInteger(const APath: string; out AValue: Integer): Boolean;
+begin
+  Result := TryGetValue<Integer>(APath, AValue);
+end;
+
+function TAefosJSONValueHelper.TryGetInt64(const APath: string; out AValue: Int64): Boolean;
+begin
+  Result := TryGetValue<Int64>(APath, AValue);
+end;
+
+function TAefosJSONValueHelper.TryGetFloat(const APath: string; out AValue: Double): Boolean;
+begin
+  Result := TryGetValue<Double>(APath, AValue);
+end;
+
+function TAefosJSONValueHelper.TryGetBoolean(const APath: string; out AValue: Boolean): Boolean;
+begin
+  Result := TryGetValue<Boolean>(APath, AValue);
+end;
+
+function TAefosJSONValueHelper.TryGetObject(const APath: string; out AValue: TJSONObject): Boolean;
+begin
+  Result := TryGetValue<TJSONObject>(APath, AValue);
+end;
+
+function TAefosJSONValueHelper.TryGetArray(const APath: string; out AValue: TJSONArray): Boolean;
+begin
+  Result := TryGetValue<TJSONArray>(APath, AValue);
+end;
+
+function TAefosJSONValueHelper.GetString(const APath, ADefault: string): string;
+begin
+  Result := GetValue<string>(APath, ADefault);
+end;
+
+function TAefosJSONValueHelper.GetInteger(const APath: string; ADefault: Integer): Integer;
+begin
+  Result := GetValue<Integer>(APath, ADefault);
+end;
+
+function TAefosJSONValueHelper.GetFloat(const APath: string; ADefault: Double): Double;
+begin
+  Result := GetValue<Double>(APath, ADefault);
+end;
+
+function TAefosJSONValueHelper.GetBoolean(const APath: string; ADefault: Boolean): Boolean;
+begin
+  Result := GetValue<Boolean>(APath, ADefault);
+end;
+
+function TAefosJSONValueHelper.GetObject(const APath: string; const ADefault: TJSONObject): TJSONObject;
+begin
+  if not TryGetObject(APath, Result) then
+    Result := ADefault;
+end;
+
+function TAefosJSONValueHelper.GetArray(const APath: string; const ADefault: TJSONArray): TJSONArray;
+begin
+  if not TryGetArray(APath, Result) then
+    Result := ADefault;
+end;
+
+function TAefosJSONValueHelper.TryGetNode(const APath: string; out AValue: TJSONValue): Boolean;
+begin
+  AValue := FindValue(APath);
+  Result := AValue <> nil;
+end;
+
+function TAefosJSONValueHelper.GetNode(const APath: string; const ADefault: TJSONValue): TJSONValue;
+begin
+  Result := FindValue(APath);
+  if Result = nil then
+    Result := ADefault;
+end;
+
+{$ELSE}
 
 // Materialise the correct wrapper subclass for an fpjson node (used for reads
 // and parse). AOwnsNode transfers fpjson ownership to the returned wrapper.
@@ -287,15 +408,22 @@ end;
 
 { TJSONValue - generic accessor backing }
 
-// Walks a dot-separated member path (objects only) from THIS node; nil when any
-// segment is absent or a non-object is reached before the last segment. An
-// empty path resolves to this node itself.
+// Walks a dot-separated member path from THIS node, with support for array
+// indexing (e.g. 'result.content[0].text' or 'items[1]').
+// Returns nil when any segment is absent, an index is out of bounds, or a
+// non-container is encountered before the last segment. An empty path resolves
+// to this node itself.
 function TJSONValue._FindByPath(const APath: string): TJSONData;
 var
   LCur: TJSONData;
   LSeg: string;
   LDot: Integer;
   LRest: string;
+  LBracketOpen: Integer;
+  LBracketClose: Integer;
+  LPropName: string;
+  LIndexStr: string;
+  LIndex: Integer;
 begin
   LCur := FNode;
   LRest := APath;
@@ -312,9 +440,42 @@ begin
       LSeg := Copy(LRest, 1, LDot - 1);
       LRest := Copy(LRest, LDot + 1, MaxInt);
     end;
-    if not (LCur is fpjson.TJSONObject) then
-      Exit(nil);
-    LCur := fpjson.TJSONObject(LCur).Find(LSeg);
+
+    while (LSeg <> '') and (LCur <> nil) do
+    begin
+      LBracketOpen := Pos('[', LSeg);
+      if LBracketOpen = 0 then
+      begin
+        if not (LCur is fpjson.TJSONObject) then
+          Exit(nil);
+        LCur := fpjson.TJSONObject(LCur).Find(LSeg);
+        LSeg := '';
+      end
+      else if LBracketOpen > 1 then
+      begin
+        LPropName := Copy(LSeg, 1, LBracketOpen - 1);
+        if not (LCur is fpjson.TJSONObject) then
+          Exit(nil);
+        LCur := fpjson.TJSONObject(LCur).Find(LPropName);
+        LSeg := Copy(LSeg, LBracketOpen, MaxInt);
+      end
+      else
+      begin
+        LBracketClose := Pos(']', LSeg);
+        if LBracketClose <= 2 then
+          Exit(nil);
+        LIndexStr := Copy(LSeg, 2, LBracketClose - 2);
+        LIndex := StrToIntDef(Trim(LIndexStr), -1);
+        if LIndex < 0 then
+          Exit(nil);
+        if not (LCur is fpjson.TJSONArray) then
+          Exit(nil);
+        if LIndex >= fpjson.TJSONArray(LCur).Count then
+          Exit(nil);
+        LCur := fpjson.TJSONArray(LCur).Items[LIndex];
+        LSeg := Copy(LSeg, LBracketClose + 1, MaxInt);
+      end;
+    end;
   end;
   Result := LCur;
 end;
@@ -333,6 +494,7 @@ var
   LI: Integer;
   LI64: Int64;
   LB: Boolean;
+  LD: Double;
 begin
   Result := False;
   if ANode = nil then
@@ -372,6 +534,13 @@ begin
       begin
         LI64 := ANode.AsInt64;
         Move(LI64, AValuePtr^, SizeOf(Int64));
+        Result := True;
+      end;
+    tkFloat:
+      if ANode.JSONType = jtNumber then
+      begin
+        LD := ANode.AsFloat;
+        Move(LD, AValuePtr^, SizeOf(Double));
         Result := True;
       end;
     tkBool:
@@ -418,6 +587,152 @@ begin
   if TryGetValue<T>(APath, LTmp) then
     Result := LTmp
   else
+    Result := ADefault;
+end;
+
+function TJSONValue.TryGetString(const APath: string; out AValue: string): Boolean;
+var
+  LNode: TJSONData;
+begin
+  AValue := '';
+  LNode := _FindByPath(APath);
+  if (LNode <> nil) and (LNode.JSONType in [jtString, jtNumber, jtBoolean]) then
+  begin
+    AValue := LNode.AsString;
+    Result := True;
+  end
+  else
+    Result := False;
+end;
+
+function TJSONValue.TryGetInteger(const APath: string; out AValue: Integer): Boolean;
+var
+  LNode: TJSONData;
+begin
+  AValue := 0;
+  LNode := _FindByPath(APath);
+  if (LNode <> nil) and (LNode.JSONType = jtNumber) then
+  begin
+    AValue := LNode.AsInteger;
+    Result := True;
+  end
+  else
+    Result := False;
+end;
+
+function TJSONValue.TryGetInt64(const APath: string; out AValue: Int64): Boolean;
+var
+  LNode: TJSONData;
+begin
+  AValue := 0;
+  LNode := _FindByPath(APath);
+  if (LNode <> nil) and (LNode.JSONType = jtNumber) then
+  begin
+    AValue := LNode.AsInt64;
+    Result := True;
+  end
+  else
+    Result := False;
+end;
+
+function TJSONValue.TryGetFloat(const APath: string; out AValue: Double): Boolean;
+var
+  LNode: TJSONData;
+begin
+  AValue := 0.0;
+  LNode := _FindByPath(APath);
+  if (LNode <> nil) and (LNode.JSONType = jtNumber) then
+  begin
+    AValue := LNode.AsFloat;
+    Result := True;
+  end
+  else
+    Result := False;
+end;
+
+function TJSONValue.TryGetBoolean(const APath: string; out AValue: Boolean): Boolean;
+var
+  LNode: TJSONData;
+begin
+  AValue := False;
+  LNode := _FindByPath(APath);
+  if (LNode <> nil) and (LNode.JSONType = jtBoolean) then
+  begin
+    AValue := LNode.AsBoolean;
+    Result := True;
+  end
+  else
+    Result := False;
+end;
+
+function TJSONValue.TryGetObject(const APath: string; out AValue: TJSONObject): Boolean;
+begin
+  AValue := nil;
+  Result := _AssignNodeAs(_FindByPath(APath), tkClass, TypeInfo(TJSONObject), @AValue);
+end;
+
+function TJSONValue.TryGetArray(const APath: string; out AValue: TJSONArray): Boolean;
+begin
+  AValue := nil;
+  Result := _AssignNodeAs(_FindByPath(APath), tkClass, TypeInfo(TJSONArray), @AValue);
+end;
+
+function TJSONValue.GetString(const APath, ADefault: string): string;
+begin
+  if not TryGetString(APath, Result) then
+    Result := ADefault;
+end;
+
+function TJSONValue.GetInteger(const APath: string; ADefault: Integer): Integer;
+begin
+  if not TryGetInteger(APath, Result) then
+    Result := ADefault;
+end;
+
+function TJSONValue.GetFloat(const APath: string; ADefault: Double): Double;
+begin
+  if not TryGetFloat(APath, Result) then
+    Result := ADefault;
+end;
+
+function TJSONValue.GetBoolean(const APath: string; ADefault: Boolean): Boolean;
+begin
+  if not TryGetBoolean(APath, Result) then
+    Result := ADefault;
+end;
+
+function TJSONValue.GetObject(const APath: string; const ADefault: TJSONObject): TJSONObject;
+begin
+  if not TryGetObject(APath, Result) then
+    Result := ADefault;
+end;
+
+function TJSONValue.GetArray(const APath: string; const ADefault: TJSONArray): TJSONArray;
+begin
+  if not TryGetArray(APath, Result) then
+    Result := ADefault;
+end;
+
+function TJSONValue.TryGetNode(const APath: string; out AValue: TJSONValue): Boolean;
+var
+  LNode: TJSONData;
+begin
+  AValue := nil;
+  LNode := _FindByPath(APath);
+  if LNode <> nil then
+  begin
+    AValue := _WrapNode(LNode, False);
+    if AValue <> nil then
+      Adopt(AValue);
+    Result := True;
+  end
+  else
+    Result := False;
+end;
+
+function TJSONValue.GetNode(const APath: string; const ADefault: TJSONValue): TJSONValue;
+begin
+  if not TryGetNode(APath, Result) then
     Result := ADefault;
 end;
 

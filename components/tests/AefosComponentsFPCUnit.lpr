@@ -1,0 +1,199 @@
+program AefosComponentsFPCUnit;
+
+{$mode delphiunicode}
+{$H+}
+
+uses
+  Classes,
+  SysUtils,
+  fpcunit,
+  testregistry,
+  consoletestrunner,
+  AefosComponents.TestCases;
+
+type
+  TAefosComponentsTestCase = class(TTestCase)
+  private
+    procedure RunCase(const AIndex: Integer);
+  published
+    procedure Case01_Handshake;
+    procedure Case02_ToolSetAndValidation;
+    procedure Case03_LifecycleSafety;
+    procedure Case04_ResourceSet;
+    procedure Case06_SecurityAndAudit;
+    procedure Case07_EndToEndHttp;
+    procedure Case08_AIConnectionLifecycle;
+    procedure Case09_OllamaProvider;
+    procedure Case10_OpenAIProvider;
+    procedure Case11_AcpProviderWithMcp;
+    procedure Case12_CustomProviderLinkOcp;
+    procedure Case13_TypesAndCollectionCoverage;
+    procedure Case14_ProvisionAndCors;
+    procedure Case15_RealHttpClientRoundTrip;
+    procedure Case16_RealAcpStdioTransport;
+    procedure Case17_GuardsAndGuardSet;
+    procedure Case18_PermissionLevels;
+    procedure Case20_ServerEngineToolResGuardHttpEdgeCases;
+    procedure Case21_AIConnectionOllamaOpenAIEdgeCases;
+    procedure Case22_AcpProviderEdgeCases;
+    procedure Case23_DateTimeFirstClassMcp;
+    procedure Case24_ToolContextTypedAccessors;
+    procedure Case25_MCPFluentRegistration;
+    procedure Case26_FluentJsonBuilder;
+    procedure Case27_ConversationLayerAndAttachments;
+  end;
+
+procedure TAefosComponentsTestCase.RunCase(const AIndex: Integer);
+var
+  LProc: TAefosTestProc;
+  LMsg: string;
+begin
+  ResetTestCounters;
+  LProc := TestCaseProc(AIndex);
+  AssertTrue('Test procedure must be assigned', Assigned(LProc));
+  LProc();
+  if Assigned(GFailureLog) and (GFailureLog.Count > 0) then
+    LMsg := GFailureLog.Text
+  else
+    LMsg := Format('Failed assertions: %d', [GFailedTests]);
+  CheckEquals(0, GFailedTests, LMsg);
+end;
+
+procedure TAefosComponentsTestCase.Case01_Handshake;
+begin
+  RunCase(0);
+end;
+
+procedure TAefosComponentsTestCase.Case02_ToolSetAndValidation;
+begin
+  RunCase(1);
+end;
+
+procedure TAefosComponentsTestCase.Case03_LifecycleSafety;
+begin
+  RunCase(2);
+end;
+
+procedure TAefosComponentsTestCase.Case04_ResourceSet;
+begin
+  RunCase(3);
+end;
+
+procedure TAefosComponentsTestCase.Case06_SecurityAndAudit;
+begin
+  RunCase(4);
+end;
+
+procedure TAefosComponentsTestCase.Case07_EndToEndHttp;
+begin
+  RunCase(5);
+end;
+
+procedure TAefosComponentsTestCase.Case08_AIConnectionLifecycle;
+begin
+  RunCase(6);
+end;
+
+procedure TAefosComponentsTestCase.Case09_OllamaProvider;
+begin
+  RunCase(7);
+end;
+
+procedure TAefosComponentsTestCase.Case10_OpenAIProvider;
+begin
+  RunCase(8);
+end;
+
+procedure TAefosComponentsTestCase.Case11_AcpProviderWithMcp;
+begin
+  RunCase(9);
+end;
+
+procedure TAefosComponentsTestCase.Case12_CustomProviderLinkOcp;
+begin
+  RunCase(10);
+end;
+
+procedure TAefosComponentsTestCase.Case13_TypesAndCollectionCoverage;
+begin
+  RunCase(11);
+end;
+
+procedure TAefosComponentsTestCase.Case14_ProvisionAndCors;
+begin
+  RunCase(12);
+end;
+
+procedure TAefosComponentsTestCase.Case15_RealHttpClientRoundTrip;
+begin
+  RunCase(13);
+end;
+
+procedure TAefosComponentsTestCase.Case16_RealAcpStdioTransport;
+begin
+  RunCase(14);
+end;
+
+procedure TAefosComponentsTestCase.Case17_GuardsAndGuardSet;
+begin
+  RunCase(15);
+end;
+
+procedure TAefosComponentsTestCase.Case18_PermissionLevels;
+begin
+  RunCase(16);
+end;
+
+procedure TAefosComponentsTestCase.Case20_ServerEngineToolResGuardHttpEdgeCases;
+begin
+  RunCase(17);
+end;
+
+procedure TAefosComponentsTestCase.Case21_AIConnectionOllamaOpenAIEdgeCases;
+begin
+  RunCase(18);
+end;
+
+procedure TAefosComponentsTestCase.Case22_AcpProviderEdgeCases;
+begin
+  RunCase(19);
+end;
+
+procedure TAefosComponentsTestCase.Case23_DateTimeFirstClassMcp;
+begin
+  RunCase(20);
+end;
+
+procedure TAefosComponentsTestCase.Case24_ToolContextTypedAccessors;
+begin
+  RunCase(21);
+end;
+
+procedure TAefosComponentsTestCase.Case25_MCPFluentRegistration;
+begin
+  RunCase(22);
+end;
+
+procedure TAefosComponentsTestCase.Case26_FluentJsonBuilder;
+begin
+  RunCase(23);
+end;
+
+procedure TAefosComponentsTestCase.Case27_ConversationLayerAndAttachments;
+begin
+  RunCase(24);
+end;
+
+var
+  LApp: TTestRunner;
+begin
+  RegisterTest(TAefosComponentsTestCase);
+  LApp := TTestRunner.Create(nil);
+  try
+    LApp.Initialize;
+    LApp.Title := 'Aefos Components FPCUnit Suite';
+    LApp.Run;
+  finally
+    LApp.Free;
+  end;
+end.

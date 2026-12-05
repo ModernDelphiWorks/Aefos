@@ -1,0 +1,38 @@
+package dclAefosComponents;
+
+{$IFDEF IMPLICITBUILDING This IFDEF should not be used by users}
+{$ALIGN 8}
+{$ASSERTIONS ON}
+{$BOOLEVAL OFF}
+{$DEBUGINFO OFF}
+{$EXTENDEDSYNTAX ON}
+{$IMPORTEDDATA ON}
+{$IOCHECKS ON}
+{$LOCALSYMBOLS ON}
+{$LONGSTRINGS ON}
+{$OPENSTRINGS ON}
+{$OPTIMIZATION OFF}
+{$OVERFLOWCHECKS OFF}
+{$RANGECHECKS ON}
+{$REFERENCEINFO ON}
+{$SAFEDIVIDE OFF}
+{$STACKFRAMES ON}
+{$TYPEDADDRESS OFF}
+{$VARSTRINGCHECKS ON}
+{$WRITEABLECONST OFF}
+{$MINENUMSIZE 1}
+{$IMAGEBASE $400000}
+{$ENDIF IMPLICITBUILDING}
+{$DESIGNONLY}
+{$DESCRIPTION 'Aefos AI Components - Designtime Palette Registration'}
+{$IMPLICITBUILD ON}
+{$I Aefos.Components.LibSuffix.inc}
+
+requires
+  rtl,
+  Aefos.Components;
+
+contains
+  Aefos.Comp.Register in '..\..\source\design\Aefos.Comp.Register.pas';
+
+end.

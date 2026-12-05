@@ -1,0 +1,119 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CONFIG>
+  <Package Version="4">
+    <PathDelim Value="\"/>
+    <Name Value="AefosComponents"/>
+    <Type Value="RunTimeOnly"/>
+    <Author Value="ModernDelphiWorks"/>
+    <CompilerOptions>
+      <Version Value="11"/>
+      <PathDelim Value="\"/>
+      <SearchPaths>
+        <OtherUnitFiles Value="..\..\..\source\compat;..\..\source\mcp;..\..\source\ai"/>
+        <UnitOutputDirectory Value="lib\$(TargetCPU)-$(TargetOS)"/>
+      </SearchPaths>
+      <Parsing>
+        <SyntaxMode Value="Delphi"/>
+      </Parsing>
+    </CompilerOptions>
+    <Description Value="Aefos AI Components - Runtime (MCP Server + AI Connection)"/>
+    <Version Major="1" Minor="0"/>
+    <Files Count="21">
+      <Item1>
+        <Filename Value="..\..\..\source\compat\Aefos.Compat.Json.pas"/>
+        <UnitName Value="Aefos.Compat.Json"/>
+      </Item1>
+      <Item2>
+        <Filename Value="..\..\..\source\compat\Aefos.Compat.JsonFormat.pas"/>
+        <UnitName Value="Aefos.Compat.JsonFormat"/>
+      </Item2>
+      <Item3>
+        <Filename Value="..\..\source\mcp\Aefos.Comp.MCP.Types.pas"/>
+        <UnitName Value="Aefos.Comp.MCP.Types"/>
+      </Item3>
+      <Item4>
+        <Filename Value="..\..\source\mcp\Aefos.Comp.MCP.Engine.pas"/>
+        <UnitName Value="Aefos.Comp.MCP.Engine"/>
+      </Item4>
+      <Item5>
+        <Filename Value="..\..\source\mcp\Aefos.Comp.MCP.Transport.Http.pas"/>
+        <UnitName Value="Aefos.Comp.MCP.Transport.Http"/>
+      </Item5>
+      <Item6>
+        <Filename Value="..\..\source\mcp\Aefos.Comp.MCP.Provision.pas"/>
+        <UnitName Value="Aefos.Comp.MCP.Provision"/>
+      </Item6>
+      <Item7>
+        <Filename Value="..\..\source\mcp\Aefos.Comp.MCP.Guards.pas"/>
+        <UnitName Value="Aefos.Comp.MCP.Guards"/>
+      </Item7>
+      <Item8>
+        <Filename Value="..\..\source\mcp\Aefos.Comp.MCP.Server.pas"/>
+        <UnitName Value="Aefos.Comp.MCP.Server"/>
+      </Item8>
+      <Item9>
+        <Filename Value="..\..\source\mcp\Aefos.Comp.MCP.ToolSet.pas"/>
+        <UnitName Value="Aefos.Comp.MCP.ToolSet"/>
+      </Item9>
+      <Item10>
+        <Filename Value="..\..\source\mcp\Aefos.Comp.MCP.Fluent.pas"/>
+        <UnitName Value="Aefos.Comp.MCP.Fluent"/>
+      </Item10>
+      <Item11>
+        <Filename Value="..\..\source\mcp\Aefos.Comp.MCP.Json.pas"/>
+        <UnitName Value="Aefos.Comp.MCP.Json"/>
+      </Item11>
+      <Item12>
+        <Filename Value="..\..\source\mcp\Aefos.Comp.MCP.Resources.pas"/>
+        <UnitName Value="Aefos.Comp.MCP.Resources"/>
+      </Item12>
+      <Item13>
+        <Filename Value="..\..\source\ai\Aefos.Comp.AI.Types.pas"/>
+        <UnitName Value="Aefos.Comp.AI.Types"/>
+      </Item13>
+      <Item14>
+        <Filename Value="..\..\source\ai\Aefos.Comp.AI.HttpClient.pas"/>
+        <UnitName Value="Aefos.Comp.AI.HttpClient"/>
+      </Item14>
+      <Item15>
+        <Filename Value="..\..\source\ai\Aefos.Comp.AI.ProviderLink.pas"/>
+        <UnitName Value="Aefos.Comp.AI.ProviderLink"/>
+      </Item15>
+      <Item16>
+        <Filename Value="..\..\source\ai\Aefos.Comp.AI.Provider.Ollama.pas"/>
+        <UnitName Value="Aefos.Comp.AI.Provider.Ollama"/>
+      </Item16>
+      <Item17>
+        <Filename Value="..\..\source\ai\Aefos.Comp.AI.Provider.OpenAI.pas"/>
+        <UnitName Value="Aefos.Comp.AI.Provider.OpenAI"/>
+      </Item17>
+      <Item18>
+        <Filename Value="..\..\source\ai\Aefos.Comp.AI.Provider.ACP.pas"/>
+        <UnitName Value="Aefos.Comp.AI.Provider.ACP"/>
+      </Item18>
+      <Item19>
+        <Filename Value="..\..\source\ai\Aefos.Comp.AI.Connection.pas"/>
+        <UnitName Value="Aefos.Comp.AI.Connection"/>
+      </Item19>
+      <Item20>
+        <Filename Value="..\..\source\mcp\Aefos.Comp.MCP.Json.DataSet.pas"/>
+        <UnitName Value="Aefos.Comp.MCP.Json.DataSet"/>
+      </Item20>
+      <Item21>
+        <Filename Value="..\..\sourcei\Aefos.Comp.AI.DataSet.pas"/>
+        <UnitName Value="Aefos.Comp.AI.DataSet"/>
+      </Item21>
+    </Files>
+    <RequiredPkgs Count="1">
+      <Item1>
+        <PackageName Value="FCL"/>
+      </Item1>
+    </RequiredPkgs>
+    <UsageOptions>
+      <UnitPath Value="$(PkgOutDir)"/>
+    </UsageOptions>
+    <PublishOptions>
+      <Version Value="2"/>
+    </PublishOptions>
+  </Package>
+</CONFIG>

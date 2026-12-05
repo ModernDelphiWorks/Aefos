@@ -1,0 +1,1228 @@
+unit Aefos.Comp.MCP.Engine;
+{$IFDEF FPC}{$mode delphiunicode}{$ENDIF}
+
+interface
+
+uses
+  SysUtils,
+  Classes,
+  SyncObjs,
+  Generics.Collections,
+  DateUtils,
+  {$IFDEF FPC}
+  Windows,
+  {$ELSE}
+  Winapi.Windows,
+  {$ENDIF}
+  Aefos.Compat.Json,
+  Aefos.Comp.MCP.Types;
+
+type
+  TAefosMCPMarshalCallback = procedure(const AProc: TAefosMCPMainThreadProc) of object;
+
+  TAefosMCPEngine = class
+  private
+    FLock: SyncObjs.TCriticalSection;
+    FTools: TDictionary<string, IAefosMCPTool>;
+    FToolOrder: TList<string>;
+    FResources: TDictionary<string, IAefosMCPResource>;
+    FResourceOrder: TList<string>;
+    FServerName: string;
+    FServerVersion: string;
+    FAuthorizer: IAefosMCPAuthorizer;
+    FAuditSink: IAefosMCPAuditSink;
+    FOnMarshalToMainThread: TAefosMCPMarshalCallback;
+    FGuards: TList<IAefosMCPToolGuard>;
+    FPermissionGuard: IAefosMCPToolGuard;
+    FExecutedTools: TDictionary<string, UInt64>;
+    FToolRiskLevels: TDictionary<string, TAefosMCPRiskLevel>;
+    function GetServerName: string;
+    procedure SetServerName(const AValue: string);
+    function GetServerVersion: string;
+    procedure SetServerVersion(const AValue: string);
+    function GetAuthorizer: IAefosMCPAuthorizer;
+    procedure SetAuthorizer(const AValue: IAefosMCPAuthorizer);
+    function GetAuditSink: IAefosMCPAuditSink;
+    procedure SetAuditSink(const AValue: IAefosMCPAuditSink);
+    function GetOnMarshalToMainThread: TAefosMCPMarshalCallback;
+    procedure SetOnMarshalToMainThread(const AValue: TAefosMCPMarshalCallback);
+    function GetPermissionGuard: IAefosMCPToolGuard;
+    procedure SetPermissionGuard(const AValue: IAefosMCPToolGuard);
+    function GuardMatchesTool(const AGuard: IAefosMCPToolGuard; const AToolName: string): Boolean;
+    function UtcNow: TDateTime;
+    function CloneJsonId(const AIdValue: TJSONValue): TJSONValue;
+    function BuildResultResponse(const AIdValue: TJSONValue; const AResult: TJSONObject): string;
+    function BuildErrorResponse(const AIdValue: TJSONValue; ACode: Integer;
+      const AMessage: string; const AData: TJSONObject = nil): string;
+    function BuildToolContext(const ARequest: TAefosMCPRequestContext;
+      const AParams: TJSONObject = nil): IAefosMCPToolContext;
+    procedure RecordAudit(const ASink: IAefosMCPAuditSink; const AToolName: string;
+      const AContext: IAefosMCPToolContext; const AArgsJson: string;
+      ASuccess: Boolean; const AErrorMessage: string; AStartTick: UInt64);
+    function JsonTypeMatches(const AExpectedType: string; const AValue: TJSONValue): Boolean;
+    function ValidateArguments(const AArgs: TJSONObject; const ASchema: TJSONObject;
+      out AErrorMsg: string): Boolean;
+    function HandleInitialize(const AIdValue: TJSONValue; const AParams: TJSONObject): string;
+    function HandlePing(const AIdValue: TJSONValue): string;
+    function HandleToolsList(const AIdValue: TJSONValue): string;
+    function HandleToolsCall(const AIdValue: TJSONValue; const AParams: TJSONObject;
+      const ARequest: TAefosMCPRequestContext): string;
+    function HandleResourcesList(const AIdValue: TJSONValue): string;
+    function HandleResourcesRead(const AIdValue: TJSONValue; const AParams: TJSONObject;
+      const ARequest: TAefosMCPRequestContext): string;
+  public
+    constructor Create(const AServerName: string = 'Aefos-ERP-MCP';
+      const AServerVersion: string = '1.0.0');
+    destructor Destroy; override;
+    procedure RegisterTool(const ATool: IAefosMCPTool);
+    procedure UnregisterTool(const AName: string);
+    function HasTool(const AName: string): Boolean;
+    function GetRegisteredTools: TList<IAefosMCPTool>;
+    procedure RegisterResource(const AResource: IAefosMCPResource);
+    procedure UnregisterResource(const AUri: string);
+    function HasResource(const AUri: string): Boolean;
+    procedure AddGuard(const AGuard: IAefosMCPToolGuard);
+    procedure RemoveGuard(const AName: string);
+    procedure ClearGuards;
+    function GuardCount: Integer;
+    function HasToolBeenExecuted(const AToolName: string; AMaxAgeSeconds: Integer = 0): Boolean;
+    procedure ResetExecutionHistory;
+    procedure SetToolRiskLevel(const AToolName: string; ARiskLevel: TAefosMCPRiskLevel);
+    function GetToolRiskLevel(const AToolName: string): TAefosMCPRiskLevel;
+    function ProcessFrame(const AFrame: string; const ARequest: TAefosMCPRequestContext): string;
+    property ServerName: string read GetServerName write SetServerName;
+    property ServerVersion: string read GetServerVersion write SetServerVersion;
+    property Authorizer: IAefosMCPAuthorizer read GetAuthorizer write SetAuthorizer;
+    property AuditSink: IAefosMCPAuditSink read GetAuditSink write SetAuditSink;
+    property PermissionGuard: IAefosMCPToolGuard read GetPermissionGuard write SetPermissionGuard;
+    property OnMarshalToMainThread: TAefosMCPMarshalCallback read GetOnMarshalToMainThread write SetOnMarshalToMainThread;
+  end;
+
+implementation
+
+{$IF not Declared(GetTickCount64)}
+function GetTickCount64: UInt64; stdcall; external 'kernel32.dll' name 'GetTickCount64';
+{$IFEND}
+
+type
+  TAefosMCPToolContextImpl = TAefosMCPToolContext;
+
+{ TAefosMCPEngine }
+
+constructor TAefosMCPEngine.Create(const AServerName: string;
+  const AServerVersion: string);
+begin
+  inherited Create;
+  FLock := SyncObjs.TCriticalSection.Create;
+  FTools := TDictionary<string, IAefosMCPTool>.Create;
+  FToolOrder := TList<string>.Create;
+  FResources := TDictionary<string, IAefosMCPResource>.Create;
+  FResourceOrder := TList<string>.Create;
+  FGuards := TList<IAefosMCPToolGuard>.Create;
+  FExecutedTools := TDictionary<string, UInt64>.Create;
+  FToolRiskLevels := TDictionary<string, TAefosMCPRiskLevel>.Create;
+  FServerName := AServerName;
+  FServerVersion := AServerVersion;
+end;
+
+destructor TAefosMCPEngine.Destroy;
+begin
+  FLock.Enter;
+  try
+    FTools.Clear;
+    FToolOrder.Clear;
+    FResources.Clear;
+    FResourceOrder.Clear;
+    FGuards.Clear;
+    FExecutedTools.Clear;
+    FToolRiskLevels.Clear;
+    FPermissionGuard := nil;
+    FAuthorizer := nil;
+    FAuditSink := nil;
+    FOnMarshalToMainThread := nil;
+  finally
+    FLock.Leave;
+  end;
+  FreeAndNil(FToolRiskLevels);
+  FreeAndNil(FExecutedTools);
+  FreeAndNil(FGuards);
+  FreeAndNil(FToolOrder);
+  FreeAndNil(FTools);
+  FreeAndNil(FResourceOrder);
+  FreeAndNil(FResources);
+  FreeAndNil(FLock);
+  inherited Destroy;
+end;
+
+function TAefosMCPEngine.GetServerName: string;
+begin
+  FLock.Enter;
+  try
+    Result := FServerName;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure TAefosMCPEngine.SetServerName(const AValue: string);
+begin
+  FLock.Enter;
+  try
+    FServerName := AValue;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+function TAefosMCPEngine.GetServerVersion: string;
+begin
+  FLock.Enter;
+  try
+    Result := FServerVersion;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure TAefosMCPEngine.SetServerVersion(const AValue: string);
+begin
+  FLock.Enter;
+  try
+    FServerVersion := AValue;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+function TAefosMCPEngine.GetAuthorizer: IAefosMCPAuthorizer;
+begin
+  FLock.Enter;
+  try
+    Result := FAuthorizer;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure TAefosMCPEngine.SetAuthorizer(const AValue: IAefosMCPAuthorizer);
+begin
+  FLock.Enter;
+  try
+    FAuthorizer := AValue;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+function TAefosMCPEngine.GetAuditSink: IAefosMCPAuditSink;
+begin
+  FLock.Enter;
+  try
+    Result := FAuditSink;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure TAefosMCPEngine.SetAuditSink(const AValue: IAefosMCPAuditSink);
+begin
+  FLock.Enter;
+  try
+    FAuditSink := AValue;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+function TAefosMCPEngine.GetOnMarshalToMainThread: TAefosMCPMarshalCallback;
+begin
+  FLock.Enter;
+  try
+    Result := FOnMarshalToMainThread;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure TAefosMCPEngine.SetOnMarshalToMainThread(const AValue: TAefosMCPMarshalCallback);
+begin
+  FLock.Enter;
+  try
+    FOnMarshalToMainThread := AValue;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure TAefosMCPEngine.RegisterTool(const ATool: IAefosMCPTool);
+var
+  LName: string;
+begin
+  if not Assigned(ATool) then
+    raise EAefosMCPError.Create(AEFOS_MCP_ERR_INTERNAL, 'Cannot register nil tool');
+  LName := Trim(ATool.GetName);
+  if LName = '' then
+    raise EAefosMCPError.Create(AEFOS_MCP_ERR_INVALID_PARAMS, 'Tool name cannot be empty');
+
+  FLock.Enter;
+  try
+    if not FTools.ContainsKey(LName) then
+      FToolOrder.Add(LName);
+    FTools.AddOrSetValue(LName, ATool);
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure TAefosMCPEngine.UnregisterTool(const AName: string);
+var
+  LIdx: Integer;
+begin
+  FLock.Enter;
+  try
+    if FTools.ContainsKey(AName) then
+      FTools.Remove(AName);
+    for LIdx := FToolOrder.Count - 1 downto 0 do
+      if FToolOrder[LIdx] = AName then
+        FToolOrder.Delete(LIdx);
+  finally
+    FLock.Leave;
+  end;
+end;
+
+function TAefosMCPEngine.HasTool(const AName: string): Boolean;
+begin
+  FLock.Enter;
+  try
+    Result := FTools.ContainsKey(AName);
+  finally
+    FLock.Leave;
+  end;
+end;
+
+function TAefosMCPEngine.GetRegisteredTools: TList<IAefosMCPTool>;
+var
+  LIdx: Integer;
+  LTool: IAefosMCPTool;
+begin
+  Result := TList<IAefosMCPTool>.Create;
+  FLock.Enter;
+  try
+    for LIdx := 0 to FToolOrder.Count - 1 do
+    begin
+      if FTools.TryGetValue(FToolOrder[LIdx], LTool) then
+        Result.Add(LTool);
+    end;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure TAefosMCPEngine.RegisterResource(const AResource: IAefosMCPResource);
+var
+  LUri: string;
+begin
+  if not Assigned(AResource) then
+    raise EAefosMCPError.Create(AEFOS_MCP_ERR_INTERNAL, 'Cannot register nil resource');
+  LUri := Trim(AResource.GetUri);
+  if LUri = '' then
+    raise EAefosMCPError.Create(AEFOS_MCP_ERR_INVALID_PARAMS, 'Resource URI cannot be empty');
+
+  FLock.Enter;
+  try
+    if not FResources.ContainsKey(LUri) then
+      FResourceOrder.Add(LUri);
+    FResources.AddOrSetValue(LUri, AResource);
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure TAefosMCPEngine.UnregisterResource(const AUri: string);
+var
+  LIdx: Integer;
+begin
+  FLock.Enter;
+  try
+    if FResources.ContainsKey(AUri) then
+      FResources.Remove(AUri);
+    for LIdx := FResourceOrder.Count - 1 downto 0 do
+      if FResourceOrder[LIdx] = AUri then
+        FResourceOrder.Delete(LIdx);
+  finally
+    FLock.Leave;
+  end;
+end;
+
+function TAefosMCPEngine.HasResource(const AUri: string): Boolean;
+begin
+  FLock.Enter;
+  try
+    Result := FResources.ContainsKey(AUri);
+  finally
+    FLock.Leave;
+  end;
+end;
+
+function TAefosMCPEngine.UtcNow: TDateTime;
+var
+  LSysTime: TSystemTime;
+begin
+  GetSystemTime(LSysTime);
+  Result := SystemTimeToDateTime(LSysTime);
+end;
+
+function TAefosMCPEngine.CloneJsonId(const AIdValue: TJSONValue): TJSONValue;
+begin
+  if not Assigned(AIdValue) then
+    Result := TJSONNull.Create
+  else
+    Result := TJSONValue(AIdValue.Clone);
+end;
+
+function TAefosMCPEngine.BuildResultResponse(const AIdValue: TJSONValue;
+  const AResult: TJSONObject): string;
+var
+  LResp: TJSONObject;
+begin
+  LResp := TJSONObject.Create;
+  try
+    LResp.AddPair('jsonrpc', '2.0');
+    LResp.AddPair('id', CloneJsonId(AIdValue));
+    if Assigned(AResult) then
+      LResp.AddPair('result', AResult)
+    else
+      LResp.AddPair('result', TJSONObject.Create);
+    Result := LResp.ToJSON;
+  finally
+    LResp.Free;
+  end;
+end;
+
+function TAefosMCPEngine.GetPermissionGuard: IAefosMCPToolGuard;
+begin
+  FLock.Enter;
+  try
+    Result := FPermissionGuard;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure TAefosMCPEngine.SetPermissionGuard(const AValue: IAefosMCPToolGuard);
+begin
+  FLock.Enter;
+  try
+    FPermissionGuard := AValue;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+function TAefosMCPEngine.GuardMatchesTool(const AGuard: IAefosMCPToolGuard;
+  const AToolName: string): Boolean;
+var
+  LTarget: string;
+begin
+  if not Assigned(AGuard) then
+    Exit(False);
+  LTarget := Trim(AGuard.GetTargetTool);
+  Result := (LTarget = '') or (LTarget = '*') or SameText(LTarget, AToolName);
+end;
+
+procedure TAefosMCPEngine.AddGuard(const AGuard: IAefosMCPToolGuard);
+var
+  LName: string;
+  LIdx: Integer;
+begin
+  if not Assigned(AGuard) then
+    Exit;
+  LName := Trim(AGuard.GetName);
+  FLock.Enter;
+  try
+    if LName <> '' then
+    begin
+      for LIdx := 0 to FGuards.Count - 1 do
+      begin
+        if SameText(FGuards[LIdx].GetName, LName) then
+        begin
+          FGuards[LIdx] := AGuard;
+          Exit;
+        end;
+      end;
+    end;
+    FGuards.Add(AGuard);
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure TAefosMCPEngine.RemoveGuard(const AName: string);
+var
+  LIdx: Integer;
+begin
+  FLock.Enter;
+  try
+    for LIdx := FGuards.Count - 1 downto 0 do
+    begin
+      if SameText(FGuards[LIdx].GetName, AName) then
+        FGuards.Delete(LIdx);
+    end;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure TAefosMCPEngine.ClearGuards;
+begin
+  FLock.Enter;
+  try
+    FGuards.Clear;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+function TAefosMCPEngine.GuardCount: Integer;
+begin
+  FLock.Enter;
+  try
+    Result := FGuards.Count;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+function TAefosMCPEngine.HasToolBeenExecuted(const AToolName: string;
+  AMaxAgeSeconds: Integer): Boolean;
+var
+  LKey: string;
+  LLastTick: UInt64;
+  LNowTick: UInt64;
+begin
+  LKey := LowerCase(Trim(AToolName));
+  if LKey = '' then
+    Exit(False);
+
+  FLock.Enter;
+  try
+    if not FExecutedTools.TryGetValue(LKey, LLastTick) then
+      Exit(False);
+  finally
+    FLock.Leave;
+  end;
+
+  if AMaxAgeSeconds <= 0 then
+    Exit(True);
+
+  LNowTick := GetTickCount64;
+  if LNowTick >= LLastTick then
+    Result := (LNowTick - LLastTick) <= (UInt64(AMaxAgeSeconds) * 1000)
+  else
+    Result := True;
+end;
+
+procedure TAefosMCPEngine.ResetExecutionHistory;
+begin
+  FLock.Enter;
+  try
+    FExecutedTools.Clear;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure TAefosMCPEngine.SetToolRiskLevel(const AToolName: string;
+  ARiskLevel: TAefosMCPRiskLevel);
+var
+  LKey: string;
+begin
+  LKey := LowerCase(Trim(AToolName));
+  if LKey = '' then
+    Exit;
+  FLock.Enter;
+  try
+    FToolRiskLevels.AddOrSetValue(LKey, ARiskLevel);
+  finally
+    FLock.Leave;
+  end;
+end;
+
+function TAefosMCPEngine.GetToolRiskLevel(const AToolName: string): TAefosMCPRiskLevel;
+var
+  LKey: string;
+begin
+  LKey := LowerCase(Trim(AToolName));
+  Result := mrlReadOnly;
+  if LKey = '' then
+    Exit;
+  FLock.Enter;
+  try
+    if not FToolRiskLevels.TryGetValue(LKey, Result) then
+      Result := mrlReadOnly;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+function TAefosMCPEngine.BuildErrorResponse(const AIdValue: TJSONValue;
+  ACode: Integer; const AMessage: string; const AData: TJSONObject): string;
+var
+  LResp: TJSONObject;
+  LError: TJSONObject;
+begin
+  LResp := TJSONObject.Create;
+  try
+    LResp.AddPair('jsonrpc', '2.0');
+    LResp.AddPair('id', CloneJsonId(AIdValue));
+    LError := TJSONObject.Create;
+    LError.AddPair('code', TJSONNumber.Create(ACode));
+    LError.AddPair('message', AMessage);
+    if Assigned(AData) then
+      LError.AddPair('data', AData);
+    LResp.AddPair('error', LError);
+    Result := LResp.ToJSON;
+  finally
+    LResp.Free;
+  end;
+end;
+
+function TAefosMCPEngine.BuildToolContext(const ARequest: TAefosMCPRequestContext;
+  const AParams: TJSONObject): IAefosMCPToolContext;
+var
+  LToken: string;
+  LServerName: string;
+  LMarshal: TAefosMCPMarshalCallback;
+begin
+  if ARequest.BearerToken <> '' then
+    LToken := ARequest.BearerToken
+  else
+    LToken := ARequest.ApiKey;
+
+  FLock.Enter;
+  try
+    LServerName := FServerName;
+    LMarshal := FOnMarshalToMainThread;
+  finally
+    FLock.Leave;
+  end;
+
+  Result := TAefosMCPToolContext.Create(
+    AParams, LToken, ARequest.RemoteAddress, LServerName, LMarshal);
+end;
+
+procedure TAefosMCPEngine.RecordAudit(const ASink: IAefosMCPAuditSink;
+  const AToolName: string; const AContext: IAefosMCPToolContext;
+  const AArgsJson: string; ASuccess: Boolean; const AErrorMessage: string;
+  AStartTick: UInt64);
+var
+  LEntry: TAefosMCPAuditEntry;
+  LEndTick: UInt64;
+begin
+  if not Assigned(ASink) then
+    Exit;
+  LEndTick := GetTickCount64;
+  LEntry.TimestampUtc := UtcNow;
+  LEntry.ToolName := AToolName;
+  if Assigned(AContext) then
+  begin
+    LEntry.CallerToken := AContext.GetCallerToken;
+    LEntry.RemoteAddress := AContext.GetRemoteAddress;
+  end
+  else
+  begin
+    LEntry.CallerToken := '';
+    LEntry.RemoteAddress := '';
+  end;
+  LEntry.ArgumentsJson := AArgsJson;
+  LEntry.Success := ASuccess;
+  LEntry.ErrorMessage := AErrorMessage;
+  if LEndTick >= AStartTick then
+    LEntry.DurationMs := Int64(LEndTick - AStartTick)
+  else
+    LEntry.DurationMs := 0;
+  try
+    ASink.RecordCall(LEntry);
+  except
+    // Audit sink failures must not mask tool execution or crash the server.
+  end;
+end;
+
+function TAefosMCPEngine.JsonTypeMatches(const AExpectedType: string;
+  const AValue: TJSONValue): Boolean;
+begin
+  if AExpectedType = 'string' then
+    Result := AValue is TJSONString
+  else if AExpectedType = 'integer' then
+    Result := (AValue is TJSONNumber) and (Frac(TJSONNumber(AValue).AsDouble) = 0)
+  else if AExpectedType = 'number' then
+    Result := AValue is TJSONNumber
+  else if AExpectedType = 'boolean' then
+    Result := AValue is TJSONBool
+  else if AExpectedType = 'object' then
+    Result := AValue is TJSONObject
+  else if AExpectedType = 'array' then
+    Result := AValue is TJSONArray
+  else
+    Result := True;
+end;
+
+function TAefosMCPEngine.ValidateArguments(const AArgs: TJSONObject;
+  const ASchema: TJSONObject; out AErrorMsg: string): Boolean;
+var
+  LRequiredVal: TJSONValue;
+  LRequiredArr: TJSONArray;
+  LPropsVal: TJSONValue;
+  LPropsObj: TJSONObject;
+  LIdx: Integer;
+  LFieldName: string;
+  LArgVal: TJSONValue;
+  LPair: TJSONPair;
+  LPropDef: TJSONObject;
+  LExpectedType: string;
+begin
+  Result := True;
+  AErrorMsg := '';
+  if not Assigned(ASchema) then
+    Exit;
+
+  LRequiredVal := ASchema.GetValue('required');
+  if LRequiredVal is TJSONArray then
+  begin
+    LRequiredArr := TJSONArray(LRequiredVal);
+    for LIdx := 0 to LRequiredArr.Count - 1 do
+    begin
+      if not (LRequiredArr.Items[LIdx] is TJSONString) then
+        Continue;
+      LFieldName := TJSONString(LRequiredArr.Items[LIdx]).Value;
+      LArgVal := nil;
+      if Assigned(AArgs) then
+        LArgVal := AArgs.GetValue(LFieldName);
+      if (not Assigned(LArgVal)) or (LArgVal is TJSONNull) then
+      begin
+        AErrorMsg := Format('Missing required parameter: %s', [LFieldName]);
+        Exit(False);
+      end;
+    end;
+  end;
+
+  if not Assigned(AArgs) then
+    Exit;
+
+  LPropsVal := ASchema.GetValue('properties');
+  if LPropsVal is TJSONObject then
+  begin
+    LPropsObj := TJSONObject(LPropsVal);
+    for LPair in AArgs do
+    begin
+      LFieldName := LPair.JsonString.Value;
+      LPropDef := nil;
+      if LPropsObj.GetValue(LFieldName) is TJSONObject then
+        LPropDef := TJSONObject(LPropsObj.GetValue(LFieldName));
+      if Assigned(LPropDef) and LPropDef.TryGetString('type', LExpectedType) then
+      begin
+        if not JsonTypeMatches(LExpectedType, LPair.JsonValue) then
+        begin
+          AErrorMsg := Format('Invalid type for parameter "%s": expected %s',
+            [LFieldName, LExpectedType]);
+          Exit(False);
+        end;
+      end;
+    end;
+  end;
+end;
+
+function TAefosMCPEngine.HandleInitialize(const AIdValue: TJSONValue;
+  const AParams: TJSONObject): string;
+var
+  LResult: TJSONObject;
+  LCapabilities: TJSONObject;
+  LToolsCap: TJSONObject;
+  LResourcesCap: TJSONObject;
+  LServerInfo: TJSONObject;
+  LName: string;
+  LVersion: string;
+begin
+  FLock.Enter;
+  try
+    LName := FServerName;
+    LVersion := FServerVersion;
+  finally
+    FLock.Leave;
+  end;
+
+  LToolsCap := TJSONObject.Create;
+  LToolsCap.AddPair('listChanged', TJSONBool.Create(False));
+
+  LResourcesCap := TJSONObject.Create;
+  LResourcesCap.AddPair('subscribe', TJSONBool.Create(False));
+  LResourcesCap.AddPair('listChanged', TJSONBool.Create(False));
+
+  LCapabilities := TJSONObject.Create;
+  LCapabilities.AddPair('tools', LToolsCap);
+  LCapabilities.AddPair('resources', LResourcesCap);
+
+  LServerInfo := TJSONObject.Create;
+  LServerInfo.AddPair('name', LName);
+  LServerInfo.AddPair('version', LVersion);
+
+  LResult := TJSONObject.Create;
+  LResult.AddPair('protocolVersion', AEFOS_MCP_PROTOCOL_VERSION);
+  LResult.AddPair('capabilities', LCapabilities);
+  LResult.AddPair('serverInfo', LServerInfo);
+
+  Result := BuildResultResponse(AIdValue, LResult);
+end;
+
+function TAefosMCPEngine.HandlePing(const AIdValue: TJSONValue): string;
+begin
+  Result := BuildResultResponse(AIdValue, TJSONObject.Create);
+end;
+
+function TAefosMCPEngine.HandleToolsList(const AIdValue: TJSONValue): string;
+var
+  LSnapshot: TList<IAefosMCPTool>;
+  LGuardsSnapshot: TList<IAefosMCPToolGuard>;
+  LIdx: Integer;
+  LGIdx: Integer;
+  LName: string;
+  LTool: IAefosMCPTool;
+  LGuard: IAefosMCPToolGuard;
+  LDesc: string;
+  LInstr: string;
+  LToolsArr: TJSONArray;
+  LToolObj: TJSONObject;
+  LSchema: TJSONObject;
+  LResult: TJSONObject;
+begin
+  LSnapshot := TList<IAefosMCPTool>.Create;
+  LGuardsSnapshot := TList<IAefosMCPToolGuard>.Create;
+  try
+    FLock.Enter;
+    try
+      for LIdx := 0 to FToolOrder.Count - 1 do
+      begin
+        LName := FToolOrder[LIdx];
+        if FTools.TryGetValue(LName, LTool) then
+          LSnapshot.Add(LTool);
+      end;
+      for LIdx := 0 to FGuards.Count - 1 do
+        LGuardsSnapshot.Add(FGuards[LIdx]);
+      if Assigned(FPermissionGuard) then
+        LGuardsSnapshot.Add(FPermissionGuard);
+    finally
+      FLock.Leave;
+    end;
+
+    LToolsArr := TJSONArray.Create;
+    for LIdx := 0 to LSnapshot.Count - 1 do
+    begin
+      LTool := LSnapshot[LIdx];
+      LDesc := LTool.GetDescription;
+      for LGIdx := 0 to LGuardsSnapshot.Count - 1 do
+      begin
+        LGuard := LGuardsSnapshot[LGIdx];
+        if GuardMatchesTool(LGuard, LTool.GetName) then
+        begin
+          LInstr := Trim(LGuard.GetInstruction);
+          if LInstr <> '' then
+          begin
+            if LDesc <> '' then
+              LDesc := LDesc + #10 + '[GUARD] ' + LInstr
+            else
+              LDesc := '[GUARD] ' + LInstr;
+          end;
+        end;
+      end;
+
+      LToolObj := TJSONObject.Create;
+      LToolObj.AddPair('name', LTool.GetName);
+      LToolObj.AddPair('description', LDesc);
+      LSchema := LTool.BuildInputSchema;
+      if not Assigned(LSchema) then
+      begin
+        LSchema := TJSONObject.Create;
+        LSchema.AddPair('type', 'object');
+        LSchema.AddPair('properties', TJSONObject.Create);
+      end;
+      LToolObj.AddPair('inputSchema', LSchema);
+      LToolsArr.AddElement(LToolObj);
+    end;
+
+    LResult := TJSONObject.Create;
+    LResult.AddPair('tools', LToolsArr);
+    Result := BuildResultResponse(AIdValue, LResult);
+  finally
+    LGuardsSnapshot.Free;
+    LSnapshot.Free;
+  end;
+end;
+
+function TAefosMCPEngine.HandleToolsCall(const AIdValue: TJSONValue;
+  const AParams: TJSONObject; const ARequest: TAefosMCPRequestContext): string;
+var
+  LToolName: string;
+  LArgsVal: TJSONValue;
+  LArgs: TJSONObject;
+  LOwnsArgs: Boolean;
+  LArgsJson: string;
+  LTool: IAefosMCPTool;
+  LAuthorizer: IAefosMCPAuthorizer;
+  LAuditSink: IAefosMCPAuditSink;
+  LGuardsSnapshot: TList<IAefosMCPToolGuard>;
+  LIdx: Integer;
+  LGuard: IAefosMCPToolGuard;
+  LGuardRes: TAefosMCPGuardResult;
+  LGuardData: TJSONObject;
+  LContext: IAefosMCPToolContext;
+  LSchema: TJSONObject;
+  LValidationMsg: string;
+  LDenyReason: string;
+  LStartTick: UInt64;
+  LToolResult: TAefosMCPToolResult;
+  LContentArr: TJSONArray;
+  LContentItem: TJSONObject;
+  LResultObj: TJSONObject;
+begin
+  if not Assigned(AParams) then
+    Exit(BuildErrorResponse(AIdValue, AEFOS_MCP_ERR_INVALID_PARAMS, 'tools/call requires params object'));
+
+  if (not AParams.TryGetString('name', LToolName)) or (Trim(LToolName) = '') then
+    Exit(BuildErrorResponse(AIdValue, AEFOS_MCP_ERR_INVALID_PARAMS, 'tools/call requires non-empty "name"'));
+
+  LOwnsArgs := False;
+  LArgsVal := AParams.GetValue('arguments');
+  if Assigned(LArgsVal) and (not (LArgsVal is TJSONNull)) then
+  begin
+    if not (LArgsVal is TJSONObject) then
+      Exit(BuildErrorResponse(AIdValue, AEFOS_MCP_ERR_INVALID_PARAMS, 'tools/call "arguments" must be an object'));
+    LArgs := TJSONObject(LArgsVal);
+    LArgsJson := LArgs.ToJSON;
+  end
+  else
+  begin
+    LArgs := TJSONObject.Create;
+    LOwnsArgs := True;
+    LArgsJson := '{}';
+  end;
+
+  LGuardsSnapshot := TList<IAefosMCPToolGuard>.Create;
+  try
+    FLock.Enter;
+    try
+      if not FTools.TryGetValue(LToolName, LTool) then
+        LTool := nil;
+      LAuthorizer := FAuthorizer;
+      LAuditSink := FAuditSink;
+      for LIdx := 0 to FGuards.Count - 1 do
+      begin
+        if GuardMatchesTool(FGuards[LIdx], LToolName) then
+          LGuardsSnapshot.Add(FGuards[LIdx]);
+      end;
+      if Assigned(FPermissionGuard) and GuardMatchesTool(FPermissionGuard, LToolName) then
+        LGuardsSnapshot.Add(FPermissionGuard);
+    finally
+      FLock.Leave;
+    end;
+
+    if not Assigned(LTool) then
+      Exit(BuildErrorResponse(AIdValue, AEFOS_MCP_ERR_INVALID_PARAMS,
+        Format('Unknown tool: %s', [LToolName])));
+
+    LContext := BuildToolContext(ARequest, LArgs);
+    LStartTick := GetTickCount64;
+
+    LSchema := LTool.BuildInputSchema;
+    try
+      if not ValidateArguments(LArgs, LSchema, LValidationMsg) then
+      begin
+        RecordAudit(LAuditSink, LToolName, LContext, LArgsJson, False, LValidationMsg, LStartTick);
+        Exit(BuildErrorResponse(AIdValue, AEFOS_MCP_ERR_INVALID_PARAMS, LValidationMsg));
+      end;
+    finally
+      LSchema.Free;
+    end;
+
+    if Assigned(LAuthorizer) then
+    begin
+      LDenyReason := '';
+      if not LAuthorizer.AuthorizeTool(LToolName, LContext, LDenyReason) then
+      begin
+        if LDenyReason = '' then
+          LDenyReason := Format('Tool "%s" execution is forbidden', [LToolName]);
+        RecordAudit(LAuditSink, LToolName, LContext, LArgsJson, False, LDenyReason, LStartTick);
+        Exit(BuildErrorResponse(AIdValue, AEFOS_MCP_ERR_FORBIDDEN, LDenyReason));
+      end;
+    end;
+
+    for LIdx := 0 to LGuardsSnapshot.Count - 1 do
+    begin
+      LGuard := LGuardsSnapshot[LIdx];
+      LGuardRes := LGuard.Check(LToolName, LArgs, LContext);
+      if not LGuardRes.Allowed then
+      begin
+        RecordAudit(LAuditSink, LToolName, LContext, LArgsJson, False, LGuardRes.Message, LStartTick);
+        LGuardData := TJSONObject.Create;
+        LGuardData.AddPair('reason_code', LGuardRes.ReasonCode);
+        LGuardData.AddPair('recovery_hint', LGuardRes.RecoveryHint);
+        LGuardData.AddPair('suggested_tool', LGuardRes.SuggestedTool);
+        LGuardData.AddPair('guard', LGuard.GetName);
+        Exit(BuildErrorResponse(AIdValue, AEFOS_MCP_ERR_GUARD_BLOCKED,
+          LGuardRes.Message, LGuardData));
+      end;
+    end;
+
+    try
+      LToolResult := LTool.Execute(LArgs, LContext);
+    except
+      on E: EAefosMCPError do
+      begin
+        RecordAudit(LAuditSink, LToolName, LContext, LArgsJson, False, E.Message, LStartTick);
+        Exit(BuildErrorResponse(AIdValue, E.Code, E.Message));
+      end;
+      on E: Exception do
+      begin
+        RecordAudit(LAuditSink, LToolName, LContext, LArgsJson, False, E.Message, LStartTick);
+        Exit(BuildErrorResponse(AIdValue, AEFOS_MCP_ERR_INTERNAL,
+          Format('Tool execution failed: %s', [E.Message])));
+      end;
+    end;
+
+    if not LToolResult.IsError then
+    begin
+      FLock.Enter;
+      try
+        FExecutedTools.AddOrSetValue(LowerCase(Trim(LToolName)), GetTickCount64);
+      finally
+        FLock.Leave;
+      end;
+    end;
+
+    if LToolResult.IsError then
+      RecordAudit(LAuditSink, LToolName, LContext, LArgsJson, False, LToolResult.Content, LStartTick)
+    else
+      RecordAudit(LAuditSink, LToolName, LContext, LArgsJson, True, '', LStartTick);
+
+    LContentArr := TJSONArray.Create;
+    if LToolResult.ImageBase64 <> '' then
+    begin
+      LContentItem := TJSONObject.Create;
+      LContentItem.AddPair('type', 'image');
+      LContentItem.AddPair('data', LToolResult.ImageBase64);
+      if LToolResult.ImageMimeType <> '' then
+        LContentItem.AddPair('mimeType', LToolResult.ImageMimeType)
+      else
+        LContentItem.AddPair('mimeType', 'image/png');
+      LContentArr.AddElement(LContentItem);
+      if LToolResult.Content <> '' then
+      begin
+        LContentItem := TJSONObject.Create;
+        LContentItem.AddPair('type', 'text');
+        LContentItem.AddPair('text', LToolResult.Content);
+        LContentArr.AddElement(LContentItem);
+      end;
+    end
+    else
+    begin
+      LContentItem := TJSONObject.Create;
+      LContentItem.AddPair('type', 'text');
+      LContentItem.AddPair('text', LToolResult.Content);
+      LContentArr.AddElement(LContentItem);
+    end;
+
+    LResultObj := TJSONObject.Create;
+    LResultObj.AddPair('content', LContentArr);
+    LResultObj.AddPair('isError', TJSONBool.Create(LToolResult.IsError));
+    Result := BuildResultResponse(AIdValue, LResultObj);
+  finally
+    LGuardsSnapshot.Free;
+    if LOwnsArgs then
+      LArgs.Free;
+  end;
+end;
+
+function TAefosMCPEngine.HandleResourcesList(const AIdValue: TJSONValue): string;
+var
+  LSnapshot: TList<IAefosMCPResource>;
+  LIdx: Integer;
+  LUri: string;
+  LRes: IAefosMCPResource;
+  LResArr: TJSONArray;
+  LResObj: TJSONObject;
+  LResult: TJSONObject;
+begin
+  LSnapshot := TList<IAefosMCPResource>.Create;
+  try
+    FLock.Enter;
+    try
+      for LIdx := 0 to FResourceOrder.Count - 1 do
+      begin
+        LUri := FResourceOrder[LIdx];
+        if FResources.TryGetValue(LUri, LRes) then
+          LSnapshot.Add(LRes);
+      end;
+    finally
+      FLock.Leave;
+    end;
+
+    LResArr := TJSONArray.Create;
+    for LIdx := 0 to LSnapshot.Count - 1 do
+    begin
+      LRes := LSnapshot[LIdx];
+      LResObj := TJSONObject.Create;
+      LResObj.AddPair('uri', LRes.GetUri);
+      LResObj.AddPair('name', LRes.GetName);
+      if LRes.GetDescription <> '' then
+        LResObj.AddPair('description', LRes.GetDescription);
+      if LRes.GetMimeType <> '' then
+        LResObj.AddPair('mimeType', LRes.GetMimeType)
+      else
+        LResObj.AddPair('mimeType', 'text/plain');
+      LResArr.AddElement(LResObj);
+    end;
+
+    LResult := TJSONObject.Create;
+    LResult.AddPair('resources', LResArr);
+    Result := BuildResultResponse(AIdValue, LResult);
+  finally
+    LSnapshot.Free;
+  end;
+end;
+
+function TAefosMCPEngine.HandleResourcesRead(const AIdValue: TJSONValue;
+  const AParams: TJSONObject; const ARequest: TAefosMCPRequestContext): string;
+var
+  LUri: string;
+  LRes: IAefosMCPResource;
+  LContext: IAefosMCPToolContext;
+  LText: string;
+  LContents: TJSONArray;
+  LItem: TJSONObject;
+  LResult: TJSONObject;
+  LMime: string;
+begin
+  if not Assigned(AParams) then
+    Exit(BuildErrorResponse(AIdValue, AEFOS_MCP_ERR_INVALID_PARAMS, 'resources/read requires params object'));
+
+  if (not AParams.TryGetString('uri', LUri)) or (Trim(LUri) = '') then
+    Exit(BuildErrorResponse(AIdValue, AEFOS_MCP_ERR_INVALID_PARAMS, 'resources/read requires non-empty "uri"'));
+
+  FLock.Enter;
+  try
+    if not FResources.TryGetValue(LUri, LRes) then
+      LRes := nil;
+  finally
+    FLock.Leave;
+  end;
+
+  if not Assigned(LRes) then
+    Exit(BuildErrorResponse(AIdValue, AEFOS_MCP_ERR_RESOURCE_NOT_FOUND,
+      Format('Resource not found: %s', [LUri])));
+
+  LContext := BuildToolContext(ARequest);
+  try
+    LText := LRes.Read(LContext);
+  except
+    on E: EAefosMCPError do
+      Exit(BuildErrorResponse(AIdValue, E.Code, E.Message));
+    on E: Exception do
+      Exit(BuildErrorResponse(AIdValue, AEFOS_MCP_ERR_INTERNAL,
+        Format('Resource read failed: %s', [E.Message])));
+  end;
+
+  LMime := LRes.GetMimeType;
+  if LMime = '' then
+    LMime := 'text/plain';
+
+  LItem := TJSONObject.Create;
+  LItem.AddPair('uri', LRes.GetUri);
+  LItem.AddPair('mimeType', LMime);
+  LItem.AddPair('text', LText);
+
+  LContents := TJSONArray.Create;
+  LContents.AddElement(LItem);
+
+  LResult := TJSONObject.Create;
+  LResult.AddPair('contents', LContents);
+  Result := BuildResultResponse(AIdValue, LResult);
+end;
+
+function TAefosMCPEngine.ProcessFrame(const AFrame: string;
+  const ARequest: TAefosMCPRequestContext): string;
+var
+  LRootVal: TJSONValue;
+  LRootObj: TJSONObject;
+  LJsonRpc: string;
+  LIdVal: TJSONValue;
+  LHasId: Boolean;
+  LMethod: string;
+  LParamsVal: TJSONValue;
+  LParamsObj: TJSONObject;
+begin
+  if Trim(AFrame) = '' then
+    Exit(BuildErrorResponse(nil, AEFOS_MCP_ERR_PARSE, 'Parse error: empty frame'));
+
+  LRootVal := TJSONObject.ParseJSONValue(AFrame);
+  if not Assigned(LRootVal) then
+    Exit(BuildErrorResponse(nil, AEFOS_MCP_ERR_PARSE, 'Parse error: invalid JSON'));
+
+  try
+    if not (LRootVal is TJSONObject) then
+      Exit(BuildErrorResponse(nil, AEFOS_MCP_ERR_INVALID_REQUEST, 'Invalid Request: root must be an object'));
+
+    LRootObj := TJSONObject(LRootVal);
+    LIdVal := LRootObj.GetValue('id');
+    LHasId := Assigned(LIdVal);
+
+    if Assigned(LRootObj.GetValue('jsonrpc')) then
+    begin
+      if (not LRootObj.TryGetString('jsonrpc', LJsonRpc)) or (LJsonRpc <> '2.0') then
+        Exit(BuildErrorResponse(LIdVal, AEFOS_MCP_ERR_INVALID_REQUEST, 'Invalid Request: jsonrpc must be "2.0"'));
+    end;
+
+    if (not LRootObj.TryGetString('method', LMethod)) or (Trim(LMethod) = '') then
+      Exit(BuildErrorResponse(LIdVal, AEFOS_MCP_ERR_INVALID_REQUEST, 'Invalid Request: missing or invalid method'));
+
+    LParamsVal := LRootObj.GetValue('params');
+    if Assigned(LParamsVal) and (LParamsVal is TJSONObject) then
+      LParamsObj := TJSONObject(LParamsVal)
+    else
+      LParamsObj := nil;
+
+    if LMethod = 'notifications/initialized' then
+    begin
+      if LHasId then
+        Result := BuildResultResponse(LIdVal, TJSONObject.Create)
+      else
+        Result := '';
+      Exit;
+    end;
+
+    if not LHasId then
+    begin
+      // JSON-RPC 2.0 notifications receive no response.
+      Result := '';
+      Exit;
+    end;
+
+    if LMethod = 'initialize' then
+      Result := HandleInitialize(LIdVal, LParamsObj)
+    else if LMethod = 'ping' then
+      Result := HandlePing(LIdVal)
+    else if LMethod = 'tools/list' then
+      Result := HandleToolsList(LIdVal)
+    else if LMethod = 'tools/call' then
+      Result := HandleToolsCall(LIdVal, LParamsObj, ARequest)
+    else if LMethod = 'resources/list' then
+      Result := HandleResourcesList(LIdVal)
+    else if LMethod = 'resources/read' then
+      Result := HandleResourcesRead(LIdVal, LParamsObj, ARequest)
+    else
+      Result := BuildErrorResponse(LIdVal, AEFOS_MCP_ERR_METHOD_NOT_FOUND,
+        Format('Method not found: %s', [LMethod]));
+  finally
+    LRootVal.Free;
+  end;
+end;
+
+end.

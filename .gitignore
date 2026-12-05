@@ -99,6 +99,26 @@ Thumbs.db
 **/.aefos/
 **/.test-out/
 
+# The project's ADDITIONAL MEMORY: on disk on purpose, out of git on purpose.
+#
+# .project/ is what the project IS for whoever works on it -- the README and
+# SPEC of the knowledge bundle, the accumulated memory, the delegated work.
+# Anyone who opens a session in this folder reads it to understand the project.
+# It is deliberately NOT published: it carries working notes, decisions and
+# personal detail that are nobody else's business, and whoever clones this
+# repository builds their own.
+#
+# So it lives beside the code and never in a commit. That is a decision, not a
+# gap -- it needs no backup branch, no companion repo and no "!.project" escape.
+# The machine-wide gitignore already hid it here, but that file is per machine;
+# this line is the one that travels with the repository.
+#
+# CLAUDE.md and AGENTS.md are the same thing in file form: the instructions an
+# agent reads before touching this tree.
+.project/
+CLAUDE.md
+AGENTS.md
+
 # Per-machine MCP config: the plugin (Aefos.MCP.Provision) self-provisions
 # .mcp.json per project with a machine-specific absolute bridge path, so it must
 # not be committed. Keep the committed terminal MCP test fixture, though.

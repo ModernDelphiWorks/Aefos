@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CONFIG>
+  <Package Version="4">
+    <PathDelim Value="\"/>
+    <Name Value="dclAefosComponents"/>
+    <Type Value="DesignTime"/>
+    <Author Value="ModernDelphiWorks"/>
+    <CompilerOptions>
+      <Version Value="11"/>
+      <PathDelim Value="\"/>
+      <SearchPaths>
+        <OtherUnitFiles Value="..\..\source\design"/>
+        <UnitOutputDirectory Value="lib\$(TargetCPU)-$(TargetOS)"/>
+      </SearchPaths>
+      <Parsing>
+        <SyntaxMode Value="Delphi"/>
+      </Parsing>
+    </CompilerOptions>
+    <Description Value="Aefos AI Components - Designtime Palette Registration"/>
+    <Version Major="1" Minor="0"/>
+    <Files Count="1">
+      <Item1>
+        <Filename Value="..\..\source\design\Aefos.Comp.Register.pas"/>
+        <HasRegisterProc Value="True"/>
+        <UnitName Value="Aefos.Comp.Register"/>
+      </Item1>
+    </Files>
+    <RequiredPkgs Count="2">
+      <Item1>
+        <PackageName Value="FCL"/>
+      </Item1>
+      <Item2>
+        <PackageName Value="AefosComponents"/>
+      </Item2>
+    </RequiredPkgs>
+    <UsageOptions>
+      <UnitPath Value="$(PkgOutDir)"/>
+    </UsageOptions>
+    <PublishOptions>
+      <Version Value="2"/>
+    </PublishOptions>
+  </Package>
+</CONFIG>

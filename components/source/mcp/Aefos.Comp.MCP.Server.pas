@@ -1,0 +1,596 @@
+unit Aefos.Comp.MCP.Server;
+{$IFDEF FPC}{$mode delphiunicode}{$ENDIF}
+
+interface
+
+uses
+  SysUtils,
+  Classes,
+  Generics.Collections,
+  Aefos.Comp.MCP.Types,
+  Aefos.Comp.MCP.Engine,
+  Aefos.Comp.MCP.Transport.Http,
+  Aefos.Comp.MCP.Provision;
+
+type
+  TAefosMCPAuthenticateEvent = procedure(Sender: TObject;
+    const ARequest: TAefosMCPRequestContext; var APrincipal: string;
+    var AAllowed: Boolean) of object;
+
+  TAefosMCPAuthorizeToolEvent = procedure(Sender: TObject;
+    const AToolName: string; const AContext: IAefosMCPToolContext;
+    var AAllowed: Boolean; var AReason: string) of object;
+
+  TAefosMCPAuditEvent = procedure(Sender: TObject;
+    const AEntry: TAefosMCPAuditEntry) of object;
+
+  TAefosMCPServer = class(TComponent)
+  private
+    FEngine: TAefosMCPEngine;
+    FCustomTransport: IAefosMCPTransport;
+    FActiveTransport: IAefosMCPTransport;
+    FBridgeObj: TObject;
+    FBridgeKeepAlive: IInterface;
+    FServerName: string;
+    FServerVersion: string;
+    FHost: string;
+    FPort: Word;
+    FEndpointPath: string;
+    FAuthToken: string;
+    FActive: Boolean;
+    FStreamedActive: Boolean;
+    FMarshalToMainThread: Boolean;
+    FPermissionPolicy: TAefosMCPPermissionPolicy;
+    FPermissionGuardObj: TObject;
+    FPermissionGuardIntf: IAefosMCPToolGuard;
+    FOnAuthenticate: TAefosMCPAuthenticateEvent;
+    FOnAuthorizeTool: TAefosMCPAuthorizeToolEvent;
+    FOnAudit: TAefosMCPAuditEvent;
+    FOnRequestPermission: TAefosMCPRequestPermissionEvent;
+    procedure SetServerName(const AValue: string);
+    procedure SetServerVersion(const AValue: string);
+    procedure SetHost(const AValue: string);
+    procedure SetPort(AValue: Word);
+    procedure SetEndpointPath(const AValue: string);
+    procedure SetActive(AValue: Boolean);
+    procedure SetPermissionPolicy(AValue: TAefosMCPPermissionPolicy);
+    procedure SetOnRequestPermission(const AValue: TAefosMCPRequestPermissionEvent);
+    function GetActive: Boolean;
+    function HandleTransportFrame(const AFrame: string;
+      const ARequest: TAefosMCPRequestContext): string;
+    procedure DoMarshalToMainThread(const AProc: TAefosMCPMainThreadProc);
+    function DoAuthenticate(const ARequest: TAefosMCPRequestContext;
+      out APrincipal: string): Boolean;
+    function DoAuthorizeTool(const AToolName: string;
+      const AContext: IAefosMCPToolContext; out AReason: string): Boolean;
+    procedure DoRecordAudit(const AEntry: TAefosMCPAuditEntry);
+  protected
+    procedure Loaded; override;
+  public
+    constructor Create(AOwner: TComponent); override;
+    destructor Destroy; override;
+    procedure Start;
+    procedure Stop;
+    procedure ValidateRegisteredTools;
+    procedure RegisterTool(const ATool: IAefosMCPTool);
+    procedure UnregisterTool(const AName: string);
+    procedure RegisterResource(const AResource: IAefosMCPResource);
+    procedure UnregisterResource(const AUri: string);
+    procedure AddGuard(const AGuard: IAefosMCPToolGuard);
+    procedure RemoveGuard(const AName: string);
+    procedure SetToolRiskLevel(const AToolName: string; ARiskLevel: TAefosMCPRiskLevel);
+    procedure ResetSessionPermissions;
+    function ProcessFrame(const AFrame: string;
+      const ARequest: TAefosMCPRequestContext): string; overload;
+    function ProcessFrame(const AFrame: string): string; overload;
+    procedure SetCustomTransport(const ATransport: IAefosMCPTransport);
+    function GetEndpointUrl: string;
+    function BuildClientConfig(ATarget: TAefosMCPClientTarget;
+      const AKeyName: string = ''): string;
+    function InstallClientConfig(ATarget: TAefosMCPClientTarget;
+      const AKeyName: string = ''; const ACustomFilePath: string = ''): string;
+    property Engine: TAefosMCPEngine read FEngine;
+  published
+    property ServerName: string read FServerName write SetServerName;
+    property ServerVersion: string read FServerVersion write SetServerVersion;
+    property Host: string read FHost write SetHost;
+    property Port: Word read FPort write SetPort default 8765;
+    property EndpointPath: string read FEndpointPath write SetEndpointPath;
+    property AuthToken: string read FAuthToken write FAuthToken;
+    property Active: Boolean read GetActive write SetActive default False;
+    property MarshalToMainThread: Boolean read FMarshalToMainThread write FMarshalToMainThread default True;
+    property PermissionPolicy: TAefosMCPPermissionPolicy read FPermissionPolicy write SetPermissionPolicy default mppAllowAll;
+    property OnAuthenticate: TAefosMCPAuthenticateEvent read FOnAuthenticate write FOnAuthenticate;
+    property OnAuthorizeTool: TAefosMCPAuthorizeToolEvent read FOnAuthorizeTool write FOnAuthorizeTool;
+    property OnAudit: TAefosMCPAuditEvent read FOnAudit write FOnAudit;
+    property OnRequestPermission: TAefosMCPRequestPermissionEvent read FOnRequestPermission write SetOnRequestPermission;
+  end;
+
+implementation
+
+uses
+  Aefos.Comp.MCP.Guards;
+
+type
+  TAefosMCPServerBridge = class(TInterfacedObject,
+    IAefosMCPAuthenticator, IAefosMCPAuthorizer, IAefosMCPAuditSink)
+  private
+    FServer: TAefosMCPServer;
+  public
+    constructor Create(AServer: TAefosMCPServer);
+    procedure Detach;
+    function Authenticate(const ARequest: TAefosMCPRequestContext; out APrincipal: string): Boolean;
+    function AuthorizeTool(const AToolName: string; const AContext: IAefosMCPToolContext; out AReason: string): Boolean;
+    procedure RecordCall(const AEntry: TAefosMCPAuditEntry);
+  end;
+
+function ConstantTimeEquals(const A, B: string): Boolean;
+var
+  LLenA: Integer;
+  LLenB: Integer;
+  LMaxLen: Integer;
+  LIdx: Integer;
+  LDiff: Integer;
+  LChA: Word;
+  LChB: Word;
+begin
+  LLenA := Length(A);
+  LLenB := Length(B);
+  LDiff := LLenA xor LLenB;
+  if LLenA > LLenB then
+    LMaxLen := LLenA
+  else
+    LMaxLen := LLenB;
+  for LIdx := 1 to LMaxLen do
+  begin
+    if LIdx <= LLenA then
+      LChA := Ord(A[LIdx])
+    else
+      LChA := 0;
+    if LIdx <= LLenB then
+      LChB := Ord(B[LIdx])
+    else
+      LChB := 0;
+    LDiff := LDiff or (LChA xor LChB);
+  end;
+  Result := LDiff = 0;
+end;
+
+{ TAefosMCPServerBridge }
+
+constructor TAefosMCPServerBridge.Create(AServer: TAefosMCPServer);
+begin
+  inherited Create;
+  FServer := AServer;
+end;
+
+procedure TAefosMCPServerBridge.Detach;
+begin
+  FServer := nil;
+end;
+
+function TAefosMCPServerBridge.Authenticate(const ARequest: TAefosMCPRequestContext;
+  out APrincipal: string): Boolean;
+begin
+  if Assigned(FServer) then
+    Result := FServer.DoAuthenticate(ARequest, APrincipal)
+  else
+  begin
+    APrincipal := '';
+    Result := False;
+  end;
+end;
+
+function TAefosMCPServerBridge.AuthorizeTool(const AToolName: string;
+  const AContext: IAefosMCPToolContext; out AReason: string): Boolean;
+begin
+  if Assigned(FServer) then
+    Result := FServer.DoAuthorizeTool(AToolName, AContext, AReason)
+  else
+  begin
+    AReason := 'Server detached';
+    Result := False;
+  end;
+end;
+
+procedure TAefosMCPServerBridge.RecordCall(const AEntry: TAefosMCPAuditEntry);
+begin
+  if Assigned(FServer) then
+    FServer.DoRecordAudit(AEntry);
+end;
+
+{ TAefosMCPServer }
+
+constructor TAefosMCPServer.Create(AOwner: TComponent);
+var
+  LBridge: TAefosMCPServerBridge;
+  LPermGuard: TAefosMCPPermissionGuard;
+begin
+  inherited Create(AOwner);
+  FServerName := 'Aefos-ERP-MCP';
+  FServerVersion := '1.0.0';
+  FHost := '127.0.0.1';
+  FPort := 8765;
+  FEndpointPath := '/mcp';
+  FAuthToken := '';
+  FActive := False;
+  FStreamedActive := False;
+  FMarshalToMainThread := True;
+  FPermissionPolicy := mppAllowAll;
+
+  LBridge := TAefosMCPServerBridge.Create(Self);
+  FBridgeObj := LBridge;
+  FBridgeKeepAlive := LBridge;
+
+  FEngine := TAefosMCPEngine.Create(FServerName, FServerVersion);
+  FEngine.Authorizer := LBridge;
+  FEngine.AuditSink := LBridge;
+  FEngine.OnMarshalToMainThread := DoMarshalToMainThread;
+
+  LPermGuard := TAefosMCPPermissionGuard.Create(Self, FEngine.GetToolRiskLevel);
+  FPermissionGuardObj := LPermGuard;
+  FPermissionGuardIntf := LPermGuard;
+  FEngine.PermissionGuard := FPermissionGuardIntf;
+end;
+
+destructor TAefosMCPServer.Destroy;
+begin
+  Stop;
+  if Assigned(FPermissionGuardObj) then
+  begin
+    TAefosMCPPermissionGuard(FPermissionGuardObj).Detach;
+    FPermissionGuardObj := nil;
+  end;
+  if Assigned(FBridgeObj) then
+  begin
+    TAefosMCPServerBridge(FBridgeObj).Detach;
+    FBridgeObj := nil;
+  end;
+  if Assigned(FEngine) then
+  begin
+    FEngine.PermissionGuard := nil;
+    FEngine.Authorizer := nil;
+    FEngine.AuditSink := nil;
+    FEngine.OnMarshalToMainThread := nil;
+    FreeAndNil(FEngine);
+  end;
+  FPermissionGuardIntf := nil;
+  FCustomTransport := nil;
+  FActiveTransport := nil;
+  FBridgeKeepAlive := nil;
+  inherited Destroy;
+end;
+
+procedure TAefosMCPServer.Loaded;
+begin
+  inherited Loaded;
+  if FStreamedActive and (not (csDesigning in ComponentState)) then
+  begin
+    FStreamedActive := False;
+    Start;
+  end;
+end;
+
+procedure TAefosMCPServer.SetServerName(const AValue: string);
+begin
+  FServerName := AValue;
+  if Assigned(FEngine) then
+    FEngine.ServerName := AValue;
+end;
+
+procedure TAefosMCPServer.SetServerVersion(const AValue: string);
+begin
+  FServerVersion := AValue;
+  if Assigned(FEngine) then
+    FEngine.ServerVersion := AValue;
+end;
+
+procedure TAefosMCPServer.SetHost(const AValue: string);
+begin
+  FHost := AValue;
+end;
+
+procedure TAefosMCPServer.SetPort(AValue: Word);
+begin
+  FPort := AValue;
+end;
+
+procedure TAefosMCPServer.SetEndpointPath(const AValue: string);
+begin
+  FEndpointPath := AValue;
+end;
+
+function TAefosMCPServer.GetActive: Boolean;
+begin
+  if csDesigning in ComponentState then
+    Result := FActive
+  else if csLoading in ComponentState then
+    Result := FStreamedActive
+  else if Assigned(FActiveTransport) then
+    Result := FActiveTransport.IsRunning
+  else
+    Result := False;
+end;
+
+procedure TAefosMCPServer.SetActive(AValue: Boolean);
+begin
+  if csLoading in ComponentState then
+  begin
+    FStreamedActive := AValue;
+    Exit;
+  end;
+  if csDesigning in ComponentState then
+  begin
+    FActive := AValue;
+    Exit;
+  end;
+  if AValue then
+    Start
+  else
+    Stop;
+end;
+
+procedure TAefosMCPServer.ValidateRegisteredTools;
+var
+  LTools: TList<IAefosMCPTool>;
+  LIdx: Integer;
+  LTool: IAefosMCPTool;
+  LValidator: IAefosMCPToolValidator;
+begin
+  if not Assigned(FEngine) then
+    Exit;
+
+  LTools := FEngine.GetRegisteredTools;
+  try
+    for LIdx := 0 to LTools.Count - 1 do
+    begin
+      LTool := LTools[LIdx];
+      if Supports(LTool, IAefosMCPToolValidator, LValidator) then
+      begin
+        if LValidator.IsEnabled and (not LValidator.HasExecuteHandler) then
+          raise EAefosMCPMissingHandler.Create(LTool.GetName);
+      end;
+    end;
+  finally
+    LTools.Free;
+  end;
+end;
+
+procedure TAefosMCPServer.Start;
+var
+  LHttp: TAefosMCPHttpTransport;
+  LTransport: IAefosMCPTransport;
+  LAuth: IAefosMCPAuthenticator;
+begin
+  if csDesigning in ComponentState then
+  begin
+    FActive := True;
+    Exit;
+  end;
+
+  if Assigned(FActiveTransport) and FActiveTransport.IsRunning then
+    Exit;
+
+  ValidateRegisteredTools;
+
+  if Assigned(FCustomTransport) then
+    LTransport := FCustomTransport
+  else
+  begin
+    LHttp := TAefosMCPHttpTransport.Create;
+    LHttp.Host := FHost;
+    LHttp.Port := FPort;
+    LHttp.EndpointPath := FEndpointPath;
+    LTransport := LHttp;
+  end;
+
+  LAuth := TAefosMCPServerBridge(FBridgeObj);
+  LTransport.SetFrameHandler(HandleTransportFrame);
+  LTransport.SetAuthenticator(LAuth);
+  LTransport.Start;
+
+  if (not Assigned(FCustomTransport)) and (FPort = 0) and (LTransport is TAefosMCPHttpTransport) then
+    FPort := TAefosMCPHttpTransport(LTransport).Port;
+
+  FActiveTransport := LTransport;
+  FActive := True;
+end;
+
+procedure TAefosMCPServer.Stop;
+begin
+  if csDesigning in ComponentState then
+  begin
+    FActive := False;
+    Exit;
+  end;
+
+  if Assigned(FActiveTransport) then
+  begin
+    try
+      FActiveTransport.Stop;
+    finally
+      FActiveTransport := nil;
+    end;
+  end;
+  FActive := False;
+end;
+
+procedure TAefosMCPServer.SetCustomTransport(const ATransport: IAefosMCPTransport);
+var
+  LWasRunning: Boolean;
+begin
+  LWasRunning := Assigned(FActiveTransport) and FActiveTransport.IsRunning;
+  if LWasRunning then
+    Stop;
+  FCustomTransport := ATransport;
+  if LWasRunning then
+    Start;
+end;
+
+function TAefosMCPServer.GetEndpointUrl: string;
+begin
+  Result := TAefosMCPProvision.BuildEndpointUrl(FHost, FPort, FEndpointPath);
+end;
+
+function TAefosMCPServer.BuildClientConfig(ATarget: TAefosMCPClientTarget;
+  const AKeyName: string): string;
+var
+  LKey: string;
+begin
+  LKey := Trim(AKeyName);
+  if LKey = '' then
+    LKey := FServerName;
+  Result := TAefosMCPProvision.BuildClientConfigText(
+    ATarget, LKey, GetEndpointUrl, FAuthToken);
+end;
+
+function TAefosMCPServer.InstallClientConfig(ATarget: TAefosMCPClientTarget;
+  const AKeyName, ACustomFilePath: string): string;
+var
+  LKey: string;
+begin
+  LKey := Trim(AKeyName);
+  if LKey = '' then
+    LKey := FServerName;
+  Result := TAefosMCPProvision.InstallClientConfig(
+    ATarget, LKey, GetEndpointUrl, FAuthToken, ACustomFilePath);
+end;
+
+procedure TAefosMCPServer.RegisterTool(const ATool: IAefosMCPTool);
+begin
+  FEngine.RegisterTool(ATool);
+end;
+
+procedure TAefosMCPServer.UnregisterTool(const AName: string);
+begin
+  FEngine.UnregisterTool(AName);
+end;
+
+procedure TAefosMCPServer.RegisterResource(const AResource: IAefosMCPResource);
+begin
+  FEngine.RegisterResource(AResource);
+end;
+
+procedure TAefosMCPServer.UnregisterResource(const AUri: string);
+begin
+  FEngine.UnregisterResource(AUri);
+end;
+
+procedure TAefosMCPServer.SetPermissionPolicy(AValue: TAefosMCPPermissionPolicy);
+begin
+  FPermissionPolicy := AValue;
+  if Assigned(FPermissionGuardObj) then
+    TAefosMCPPermissionGuard(FPermissionGuardObj).Policy := AValue;
+end;
+
+procedure TAefosMCPServer.SetOnRequestPermission(
+  const AValue: TAefosMCPRequestPermissionEvent);
+begin
+  FOnRequestPermission := AValue;
+  if Assigned(FPermissionGuardObj) then
+    TAefosMCPPermissionGuard(FPermissionGuardObj).OnRequestPermission := AValue;
+end;
+
+procedure TAefosMCPServer.AddGuard(const AGuard: IAefosMCPToolGuard);
+begin
+  FEngine.AddGuard(AGuard);
+end;
+
+procedure TAefosMCPServer.RemoveGuard(const AName: string);
+begin
+  FEngine.RemoveGuard(AName);
+end;
+
+procedure TAefosMCPServer.SetToolRiskLevel(const AToolName: string;
+  ARiskLevel: TAefosMCPRiskLevel);
+begin
+  FEngine.SetToolRiskLevel(AToolName, ARiskLevel);
+  if Assigned(FPermissionGuardObj) then
+    TAefosMCPPermissionGuard(FPermissionGuardObj).SetToolRiskLevel(AToolName, ARiskLevel);
+end;
+
+procedure TAefosMCPServer.ResetSessionPermissions;
+begin
+  if Assigned(FPermissionGuardObj) then
+    TAefosMCPPermissionGuard(FPermissionGuardObj).ResetSessionApprovals;
+end;
+
+function TAefosMCPServer.ProcessFrame(const AFrame: string;
+  const ARequest: TAefosMCPRequestContext): string;
+begin
+  Result := FEngine.ProcessFrame(AFrame, ARequest);
+end;
+
+function TAefosMCPServer.ProcessFrame(const AFrame: string): string;
+var
+  LEmptyReq: TAefosMCPRequestContext;
+begin
+  LEmptyReq.BearerToken := '';
+  LEmptyReq.ApiKey := '';
+  LEmptyReq.RemoteAddress := '';
+  LEmptyReq.Path := FEndpointPath;
+  Result := FEngine.ProcessFrame(AFrame, LEmptyReq);
+end;
+
+function TAefosMCPServer.HandleTransportFrame(const AFrame: string;
+  const ARequest: TAefosMCPRequestContext): string;
+begin
+  Result := FEngine.ProcessFrame(AFrame, ARequest);
+end;
+
+procedure TAefosMCPServer.DoMarshalToMainThread(const AProc: TAefosMCPMainThreadProc);
+begin
+  if not Assigned(AProc) then
+    Exit;
+  if (not FMarshalToMainThread) or (TThread.CurrentThread.ThreadID = MainThreadID) then
+    AProc()
+  else
+    TThread.Synchronize(nil, TThreadMethod(AProc));
+end;
+
+function TAefosMCPServer.DoAuthenticate(const ARequest: TAefosMCPRequestContext;
+  out APrincipal: string): Boolean;
+begin
+  APrincipal := '';
+  if Assigned(FOnAuthenticate) then
+  begin
+    Result := False;
+    FOnAuthenticate(Self, ARequest, APrincipal, Result);
+    Exit;
+  end;
+
+  if FAuthToken <> '' then
+  begin
+    if (ARequest.BearerToken <> '') and ConstantTimeEquals(ARequest.BearerToken, FAuthToken) then
+    begin
+      APrincipal := 'bearer';
+      Exit(True);
+    end;
+    if (ARequest.ApiKey <> '') and ConstantTimeEquals(ARequest.ApiKey, FAuthToken) then
+    begin
+      APrincipal := 'apikey';
+      Exit(True);
+    end;
+    Exit(False);
+  end;
+
+  APrincipal := 'anonymous';
+  Result := True;
+end;
+
+function TAefosMCPServer.DoAuthorizeTool(const AToolName: string;
+  const AContext: IAefosMCPToolContext; out AReason: string): Boolean;
+begin
+  AReason := '';
+  Result := True;
+  if Assigned(FOnAuthorizeTool) then
+    FOnAuthorizeTool(Self, AToolName, AContext, Result, AReason);
+end;
+
+procedure TAefosMCPServer.DoRecordAudit(const AEntry: TAefosMCPAuditEntry);
+begin
+  if Assigned(FOnAudit) then
+    FOnAudit(Self, AEntry);
+end;
+
+end.

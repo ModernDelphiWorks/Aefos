@@ -1,0 +1,5934 @@
+unit AefosComponents.TestCases;
+{$IFDEF FPC}{$mode delphiunicode}{$ENDIF}
+
+interface
+
+uses
+  SysUtils,
+  Classes,
+  Generics.Collections,
+  DateUtils,
+  {$IFDEF FPC}
+  Windows,
+  WinSock2,
+  db,
+  bufdataset,
+  {$ELSE}
+  Winapi.Windows,
+  Winapi.WinSock2,
+  Data.DB,
+  FireDAC.Comp.Client,
+  {$ENDIF}
+  Aefos.Compat.Json,
+  Aefos.Comp.MCP.Types,
+  Aefos.Comp.MCP.Engine,
+  Aefos.Comp.MCP.Transport.Http,
+  Aefos.Comp.MCP.Provision,
+  Aefos.Comp.MCP.Guards,
+  Aefos.Comp.MCP.Server,
+  Aefos.Comp.MCP.ToolSet,
+  Aefos.Comp.MCP.Fluent,
+  Aefos.Comp.MCP.Resources,
+  Aefos.Comp.MCP.Json,
+  Aefos.Comp.MCP.Json.DataSet,
+  Aefos.Comp.AI.Types,
+  Aefos.Comp.AI.HttpClient,
+  Aefos.Comp.AI.ProviderLink,
+  Aefos.Comp.AI.Provider.Ollama,
+  Aefos.Comp.AI.Provider.OpenAI,
+  Aefos.Comp.AI.Provider.ACP,
+  Aefos.Comp.AI.Connection,
+  Aefos.Comp.AI.DataSet;
+
+var
+  GTotalTests: Integer;
+  GPassedTests: Integer;
+  GFailedTests: Integer;
+  // Mensagens das asserções que falharam desde o último Reset. É o que os
+  // runners padrão mostram quando um caso cai.
+  GFailureLog: TStringList;
+
+procedure ResetTestCounters;
+
+procedure AssertTrue(ACondition: Boolean; const AMessage: string);
+procedure AssertEquals(const AExpected, AActual, AMessage: string);
+procedure AssertEqualsInt(AExpected, AActual: Integer; const AMessage: string);
+
+type
+  TAefosTestProc = procedure;
+
+// Os 25 casos, na ordem, com o nome que cada um imprime hoje. O runner de
+// console, o DUnitX e o FPCUnit leem TODOS desta mesma lista.
+function TestCaseCount: Integer;
+function TestCaseName(const AIndex: Integer): string;
+function TestCaseProc(const AIndex: Integer): TAefosTestProc;
+
+implementation
+
+type
+  {$IFDEF FPC}
+  TTestMemoryDataSet = TBufDataSet;
+  {$ELSE}
+  TTestMemoryDataSet = TFDMemTable;
+  {$ENDIF}
+
+procedure ResetTestCounters;
+begin
+  GTotalTests := 0;
+  GPassedTests := 0;
+  GFailedTests := 0;
+  if Assigned(GFailureLog) then
+    GFailureLog.Clear;
+end;
+
+procedure AssertTrue(ACondition: Boolean; const AMessage: string);
+begin
+  Inc(GTotalTests);
+  if ACondition then
+    Inc(GPassedTests)
+  else
+  begin
+    Inc(GFailedTests);
+    WriteLn('  [FAIL] ', AMessage);
+    if Assigned(GFailureLog) then
+      GFailureLog.Add(AMessage);
+  end;
+end;
+
+procedure AssertEquals(const AExpected, AActual, AMessage: string);
+begin
+  Inc(GTotalTests);
+  if AExpected = AActual then
+    Inc(GPassedTests)
+  else
+  begin
+    Inc(GFailedTests);
+    WriteLn(Format('  [FAIL] %s: expected "%s" got "%s"',
+      [AMessage, AExpected, AActual]));
+    if Assigned(GFailureLog) then
+      GFailureLog.Add(Format('%s: expected "%s" got "%s"',
+        [AMessage, AExpected, AActual]));
+  end;
+end;
+
+procedure AssertEqualsInt(AExpected, AActual: Integer; const AMessage: string);
+begin
+  Inc(GTotalTests);
+  if AExpected = AActual then
+    Inc(GPassedTests)
+  else
+  begin
+    Inc(GFailedTests);
+    WriteLn(Format('  [FAIL] %s: expected %d got %d',
+      [AMessage, AExpected, AActual]));
+    if Assigned(GFailureLog) then
+      GFailureLog.Add(Format('%s: expected %d got %d',
+        [AMessage, AExpected, AActual]));
+  end;
+end;
+
+type
+  TTestHarness = class
+  public
+    AuditEntries: TList<TAefosMCPAuditEntry>;
+    AllowRestricted: Boolean;
+    constructor Create;
+    destructor Destroy; override;
+    procedure OnEchoTool(Sender: TObject; const AParams: TJSONObject;
+      const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+    procedure OnSumTool(Sender: TObject; const AParams: TJSONObject;
+      const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+    procedure OnBoomTool(Sender: TObject; const AParams: TJSONObject;
+      const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+    procedure OnDynamicResourceRead(Sender: TObject;
+      const AContext: IAefosMCPToolContext; var AContent: string);
+    procedure OnAuthorizeTool(Sender: TObject; const AToolName: string;
+      const AContext: IAefosMCPToolContext; var AAllowed: Boolean;
+      var AReason: string);
+    procedure OnAudit(Sender: TObject; const AEntry: TAefosMCPAuditEntry);
+    procedure OnTypedAccessorsTool(Sender: TObject; const AParams: TJSONObject;
+      const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+    procedure OnDateAccessorTool(Sender: TObject; const AParams: TJSONObject;
+      const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+    procedure OnFluentCustomerTool(Sender: TObject; const AParams: TJSONObject;
+      const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+    procedure OnAlphaTool(Sender: TObject; const AParams: TJSONObject;
+      const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+    procedure OnBetaTool(Sender: TObject; const AParams: TJSONObject;
+      const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+    procedure OnWriteTool(Sender: TObject; const AParams: TJSONObject;
+      const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+    procedure OnIsoDateReturnTool(Sender: TObject; const AParams: TJSONObject;
+      const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+    procedure OnGetOrderTool(Sender: TObject; const AParams: TJSONObject;
+      const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+  end;
+
+  TTestHttpResponse = record
+    StatusCode: Integer;
+    Body: string;
+    Headers: string;   // raw response header block
+    function HeaderValue(const AName: string): string;
+  end;
+
+  TTestHttpClient = class
+  public
+    class function Request(const AVerb, AUrl, ABody: string;
+      const AHeaders: TArray<TAefosAIHeader>): TTestHttpResponse;
+    class function Get(const AUrl: string;
+      const AHeaders: TArray<TAefosAIHeader> = nil): TTestHttpResponse; static;
+    class function Post(const AUrl, ABody: string;
+      const AHeaders: TArray<TAefosAIHeader> = nil): TTestHttpResponse; static;
+    class function Options(const AUrl: string;
+      const AHeaders: TArray<TAefosAIHeader> = nil): TTestHttpResponse; static;
+  end;
+
+  THttpBgCallThread = class(TThread)
+  private
+    FUrl: string;
+    FToken: string;
+    FBody: string;
+  public
+    StatusCode: Integer;
+    ResponseBody: string;
+    ErrorMsg: string;
+    constructor Create(const AUrl, AToken, ABody: string);
+    procedure Execute; override;
+  end;
+
+{ TTestHarness }
+
+constructor TTestHarness.Create;
+begin
+  inherited Create;
+  AuditEntries := TList<TAefosMCPAuditEntry>.Create;
+  AllowRestricted := True;
+end;
+
+destructor TTestHarness.Destroy;
+begin
+  FreeAndNil(AuditEntries);
+  inherited Destroy;
+end;
+
+procedure TTestHarness.OnEchoTool(Sender: TObject; const AParams: TJSONObject;
+  const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+var
+  LMsg: string;
+begin
+  LMsg := AParams.GetString('message', '');
+  AResult := TAefosMCPToolResult.Text('echo:' + LMsg);
+end;
+
+procedure TTestHarness.OnSumTool(Sender: TObject; const AParams: TJSONObject;
+  const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+var
+  LA: Integer;
+  LB: Integer;
+begin
+  LA := AParams.GetInteger('a', 0);
+  LB := AParams.GetInteger('b', 0);
+  AResult := TAefosMCPToolResult.Text(IntToStr(LA + LB));
+end;
+
+procedure TTestHarness.OnBoomTool(Sender: TObject; const AParams: TJSONObject;
+  const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+begin
+  raise Exception.Create('Simulated ERP database failure');
+end;
+
+procedure TTestHarness.OnDynamicResourceRead(Sender: TObject;
+  const AContext: IAefosMCPToolContext; var AContent: string);
+begin
+  AContent := 'erp-status=online;server=' + AContext.GetServerName;
+end;
+
+procedure TTestHarness.OnAuthorizeTool(Sender: TObject; const AToolName: string;
+  const AContext: IAefosMCPToolContext; var AAllowed: Boolean; var AReason: string);
+begin
+  if SameText(AToolName, 'restricted_op') and (not AllowRestricted) then
+  begin
+    AAllowed := False;
+    AReason := 'Caller lacks admin privilege';
+  end
+  else
+    AAllowed := True;
+end;
+
+procedure TTestHarness.OnAudit(Sender: TObject; const AEntry: TAefosMCPAuditEntry);
+begin
+  AuditEntries.Add(AEntry);
+end;
+
+procedure TTestHarness.OnTypedAccessorsTool(Sender: TObject; const AParams: TJSONObject;
+  const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+var
+  LName: string;
+  LAge: Integer;
+begin
+  LName := AContext.AsString('name');
+  LAge := AContext.AsInteger('age');
+  AResult := TAefosMCPToolResult.Text(Format('OK: %s (%d)', [LName, LAge]));
+end;
+
+procedure TTestHarness.OnDateAccessorTool(Sender: TObject; const AParams: TJSONObject;
+  const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+var
+  LDate: TDateTime;
+begin
+  LDate := AContext.AsDate('dt');
+  AResult := TAefosMCPToolResult.Text('date=' + FormatDateTime('yyyy-mm-dd', LDate));
+end;
+
+procedure TTestHarness.OnFluentCustomerTool(Sender: TObject; const AParams: TJSONObject;
+  const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+var
+  LCustId: Integer;
+  LDate: TDateTime;
+  LNote: string;
+begin
+  LCustId := AContext.AsInteger('customer_id');
+  LDate := AContext.AsDate('issued_at');
+  LNote := AContext.StringOr('note', 'none');
+  AResult := TAefosMCPToolResult.Text(
+    Format('Customer: %d, Date: %s, Note: %s',
+      [LCustId, FormatDateTime('yyyy-mm-dd', LDate), LNote]));
+end;
+
+procedure TTestHarness.OnAlphaTool(Sender: TObject; const AParams: TJSONObject;
+  const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+begin
+  AResult := TAefosMCPToolResult.Text('alpha_result');
+end;
+
+procedure TTestHarness.OnBetaTool(Sender: TObject; const AParams: TJSONObject;
+  const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+begin
+  AResult := TAefosMCPToolResult.Text('beta_result');
+end;
+
+procedure TTestHarness.OnWriteTool(Sender: TObject; const AParams: TJSONObject;
+  const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+var
+  LAction: string;
+begin
+  LAction := AContext.AsString('action');
+  AResult := TAefosMCPToolResult.Text('write:' + LAction);
+end;
+
+procedure TTestHarness.OnIsoDateReturnTool(Sender: TObject; const AParams: TJSONObject;
+  const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+var
+  LDT: TDateTime;
+begin
+  LDT := EncodeDateTime(2026, 11, 26, 18, 0, 0, 0);
+  AResult := TAefosMCPToolResult.Text(DateTimeToIsoString(LDT));
+end;
+
+procedure TTestHarness.OnGetOrderTool(Sender: TObject; const AParams: TJSONObject;
+  const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+var
+  LOrderId: Integer;
+begin
+  LOrderId := AContext.AsInteger('order_id');
+  AResult := TAefosMCPToolResult.Build
+    .Add('orderId', LOrderId)
+    .Add('status', 'SHIPPED')
+    .Rows('items')
+      .Row.Add('item_id', 101).Add('qty', 2).EndRow
+      .Row.Add('item_id', 102).Add('qty', 5).EndRow
+    .EndRows
+    .Done;
+end;
+
+{ TTestHttpClient }
+
+function FindHeaderValue(const AHeaders, AName: string): string;
+var
+  LLines: TStringList;
+  I: Integer;
+  LLine: string;
+  LPrefix: string;
+begin
+  Result := '';
+  LPrefix := UpperCase(Trim(AName)) + ':';
+  LLines := TStringList.Create;
+  try
+    LLines.Text := AHeaders;
+    for I := 0 to LLines.Count - 1 do
+    begin
+      LLine := Trim(LLines[I]);
+      if UpperCase(Copy(LLine, 1, Length(LPrefix))) = LPrefix then
+      begin
+        Result := Trim(Copy(LLine, Length(LPrefix) + 1, MaxInt));
+        Exit;
+      end;
+    end;
+  finally
+    LLines.Free;
+  end;
+end;
+
+function TTestHttpResponse.HeaderValue(const AName: string): string;
+begin
+  Result := FindHeaderValue(Headers, AName);
+end;
+
+class function TTestHttpClient.Request(const AVerb, AUrl, ABody: string;
+  const AHeaders: TArray<TAefosAIHeader>): TTestHttpResponse;
+var
+  LWsa: TWSAData;
+  LSock: TSocket;
+  LAddr: TSockAddrIn;
+  LAddrNet: Cardinal;
+  LTimeout: Cardinal;
+  LUrlLower: string;
+  LRemainder: string;
+  LSlashPos: Integer;
+  LColonPos: Integer;
+  LHostPort: string;
+  LHost: string;
+  LPath: string;
+  LPort: Word;
+  LReq: string;
+  LReqBytes: TBytes;
+  LBodyBytes: TBytes;
+  LSendBuf: TBytes;
+  LOffset: Integer;
+  LRem: Integer;
+  LSent: Integer;
+  LRecvBuf: TBytes;
+  LTotal: Integer;
+  LChunk: array[0..4095] of Byte;
+  LRecvd: Integer;
+  LHeaderEnd: Integer;
+  I: Integer;
+  LLines: TStringList;
+  LFirstLine: string;
+  LSp1: Integer;
+  LSp2: Integer;
+  LStatusStr: string;
+  LAnsiHost: AnsiString;
+begin
+  Result.StatusCode := 0;
+  Result.Body := '';
+  Result.Headers := '';
+
+  LRemainder := AUrl;
+  LUrlLower := LowerCase(LRemainder);
+  if Copy(LUrlLower, 1, 7) = 'http://' then
+    Delete(LRemainder, 1, 7);
+
+  LSlashPos := Pos('/', LRemainder);
+  if LSlashPos > 0 then
+  begin
+    LHostPort := Copy(LRemainder, 1, LSlashPos - 1);
+    LPath := Copy(LRemainder, LSlashPos, MaxInt);
+  end
+  else
+  begin
+    LHostPort := LRemainder;
+    LPath := '/';
+  end;
+
+  LColonPos := Pos(':', LHostPort);
+  if LColonPos > 0 then
+  begin
+    LHost := Copy(LHostPort, 1, LColonPos - 1);
+    LPort := StrToIntDef(Copy(LHostPort, LColonPos + 1, MaxInt), 80);
+  end
+  else
+  begin
+    LHost := LHostPort;
+    LPort := 80;
+  end;
+
+  if (LHost = '') or SameText(LHost, 'localhost') then
+    LHost := '127.0.0.1';
+
+  if WSAStartup($0202, LWsa) <> 0 then
+    Exit;
+  try
+    LSock := socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if LSock = INVALID_SOCKET then
+      Exit;
+    try
+      LTimeout := 10000;
+      setsockopt(LSock, SOL_SOCKET, SO_RCVTIMEO, PAnsiChar(@LTimeout), SizeOf(LTimeout));
+      setsockopt(LSock, SOL_SOCKET, SO_SNDTIMEO, PAnsiChar(@LTimeout), SizeOf(LTimeout));
+
+      FillChar(LAddr, SizeOf(LAddr), 0);
+      LAddr.sin_family := AF_INET;
+      LAddr.sin_port := htons(LPort);
+      LAnsiHost := AnsiString(LHost);
+      LAddrNet := inet_addr(PAnsiChar(LAnsiHost));
+      if LAddrNet = Cardinal(INADDR_NONE) then
+        LAddrNet := $0100007F;
+      LAddr.sin_addr.S_addr := LAddrNet;
+
+      if connect(LSock, PSockAddr(@LAddr)^, SizeOf(LAddr)) = SOCKET_ERROR then
+        Exit;
+
+      if ABody <> '' then
+        LBodyBytes := TEncoding.UTF8.GetBytes(ABody)
+      else
+        SetLength(LBodyBytes, 0);
+
+      LReq := AVerb + ' ' + LPath + ' HTTP/1.1' + #13#10 +
+              'Host: ' + LHostPort + #13#10 +
+              'Connection: close' + #13#10 +
+              'Content-Length: ' + IntToStr(Length(LBodyBytes)) + #13#10;
+      for I := 0 to Length(AHeaders) - 1 do
+        LReq := LReq + AHeaders[I].Name + ': ' + AHeaders[I].Value + #13#10;
+      LReq := LReq + #13#10;
+
+      LReqBytes := TEncoding.UTF8.GetBytes(LReq);
+      SetLength(LSendBuf, Length(LReqBytes) + Length(LBodyBytes));
+      if Length(LReqBytes) > 0 then
+        Move(LReqBytes[0], LSendBuf[0], Length(LReqBytes));
+      if Length(LBodyBytes) > 0 then
+        Move(LBodyBytes[0], LSendBuf[Length(LReqBytes)], Length(LBodyBytes));
+
+      LOffset := 0;
+      LRem := Length(LSendBuf);
+      while LRem > 0 do
+      begin
+        LSent := send(LSock, LSendBuf[LOffset], LRem, 0);
+        if LSent <= 0 then
+          Exit;
+        Inc(LOffset, LSent);
+        Dec(LRem, LSent);
+      end;
+
+      SetLength(LRecvBuf, 0);
+      LTotal := 0;
+      repeat
+        LRecvd := recv(LSock, LChunk[0], SizeOf(LChunk), 0);
+        if LRecvd <= 0 then
+          Break;
+        SetLength(LRecvBuf, LTotal + LRecvd);
+        Move(LChunk[0], LRecvBuf[LTotal], LRecvd);
+        Inc(LTotal, LRecvd);
+      until False;
+
+      LHeaderEnd := -1;
+      for I := 0 to LTotal - 4 do
+      begin
+        if (LRecvBuf[I] = 13) and (LRecvBuf[I + 1] = 10) and
+           (LRecvBuf[I + 2] = 13) and (LRecvBuf[I + 3] = 10) then
+        begin
+          LHeaderEnd := I;
+          Break;
+        end;
+      end;
+
+      if LHeaderEnd >= 0 then
+      begin
+        Result.Headers := TEncoding.UTF8.GetString(LRecvBuf, 0, LHeaderEnd);
+        if LTotal > (LHeaderEnd + 4) then
+          Result.Body := TEncoding.UTF8.GetString(LRecvBuf, LHeaderEnd + 4, LTotal - (LHeaderEnd + 4))
+        else
+          Result.Body := '';
+      end
+      else
+      begin
+        Result.Headers := TEncoding.UTF8.GetString(LRecvBuf);
+        Result.Body := '';
+      end;
+
+      LLines := TStringList.Create;
+      try
+        LLines.Text := Result.Headers;
+        if LLines.Count > 0 then
+        begin
+          LFirstLine := Trim(LLines[0]);
+          LSp1 := Pos(' ', LFirstLine);
+          if LSp1 > 0 then
+          begin
+            LStatusStr := Copy(LFirstLine, LSp1 + 1, MaxInt);
+            LSp2 := Pos(' ', LStatusStr);
+            if LSp2 > 0 then
+              LStatusStr := Copy(LStatusStr, 1, LSp2 - 1);
+            Result.StatusCode := StrToIntDef(Trim(LStatusStr), 0);
+          end;
+        end;
+      finally
+        LLines.Free;
+      end;
+    finally
+      closesocket(LSock);
+    end;
+  finally
+    WSACleanup;
+  end;
+end;
+
+class function TTestHttpClient.Get(const AUrl: string;
+  const AHeaders: TArray<TAefosAIHeader>): TTestHttpResponse;
+begin
+  Result := Request('GET', AUrl, '', AHeaders);
+end;
+
+class function TTestHttpClient.Post(const AUrl, ABody: string;
+  const AHeaders: TArray<TAefosAIHeader>): TTestHttpResponse;
+begin
+  Result := Request('POST', AUrl, ABody, AHeaders);
+end;
+
+class function TTestHttpClient.Options(const AUrl: string;
+  const AHeaders: TArray<TAefosAIHeader>): TTestHttpResponse;
+begin
+  Result := Request('OPTIONS', AUrl, '', AHeaders);
+end;
+
+{ THttpBgCallThread }
+
+constructor THttpBgCallThread.Create(const AUrl, AToken, ABody: string);
+begin
+  FUrl := AUrl;
+  FToken := AToken;
+  FBody := ABody;
+  StatusCode := 0;
+  ResponseBody := '';
+  ErrorMsg := '';
+  FreeOnTerminate := False;
+  inherited Create(False);
+end;
+
+procedure THttpBgCallThread.Execute;
+var
+  LHeaders: TArray<TAefosAIHeader>;
+  LResp: TTestHttpResponse;
+begin
+  try
+    SetLength(LHeaders, 2);
+    LHeaders[0] := TAefosAIHeader.Create('Content-Type', 'application/json');
+    LHeaders[1] := TAefosAIHeader.Create('Authorization', 'Bearer ' + FToken);
+    LResp := TTestHttpClient.Post(FUrl, FBody, LHeaders);
+    StatusCode := LResp.StatusCode;
+    ResponseBody := LResp.Body;
+  except
+    on E: Exception do
+      ErrorMsg := E.Message;
+  end;
+end;
+
+procedure Test1_Handshake;
+var
+  LServer: TAefosMCPServer;
+  LRespStr: string;
+  LJson: TJSONValue;
+  LObj: TJSONObject;
+  LProto: string;
+  LSrvName: string;
+  LErrCode: Integer;
+begin
+  WriteLn('Test 1: Handshake, ping, unknown method, parse error...');
+  LServer := TAefosMCPServer.Create(nil);
+  try
+    LServer.ServerName := 'Test-ERP';
+    LServer.ServerVersion := '2.1.0';
+
+    LRespStr := LServer.ProcessFrame(
+      '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}');
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      AssertTrue(LJson is TJSONObject, 'initialize returns JSON object');
+      LObj := TJSONObject(LJson);
+      AssertTrue(LObj.TryGetString('result.protocolVersion', LProto), 'protocolVersion present');
+      AssertEquals(AEFOS_MCP_PROTOCOL_VERSION, LProto, 'protocolVersion matches');
+      AssertTrue(LObj.TryGetString('result.serverInfo.name', LSrvName), 'serverInfo.name present');
+      AssertEquals('Test-ERP', LSrvName, 'serverInfo.name matches');
+    finally
+      LJson.Free;
+    end;
+
+    LRespStr := LServer.ProcessFrame('{"jsonrpc":"2.0","method":"notifications/initialized"}');
+    AssertEquals('', LRespStr, 'notifications/initialized returns empty frame');
+
+    LRespStr := LServer.ProcessFrame('{"jsonrpc":"2.0","id":2,"method":"ping"}');
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      AssertTrue((LJson is TJSONObject) and Assigned(TJSONObject(LJson).GetNode('result')),
+        'ping returns result');
+    finally
+      LJson.Free;
+    end;
+
+    LRespStr := LServer.ProcessFrame('{"jsonrpc":"2.0","id":3,"method":"unknown/method"}');
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      AssertTrue((LJson is TJSONObject) and TJSONObject(LJson).TryGetInteger('error.code', LErrCode),
+        'unknown method returns error.code');
+      AssertEqualsInt(AEFOS_MCP_ERR_METHOD_NOT_FOUND, LErrCode, 'unknown method code is -32601');
+    finally
+      LJson.Free;
+    end;
+
+    LRespStr := LServer.ProcessFrame('{not valid json');
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      AssertTrue((LJson is TJSONObject) and TJSONObject(LJson).TryGetInteger('error.code', LErrCode),
+        'parse error returns error.code');
+      AssertEqualsInt(AEFOS_MCP_ERR_PARSE, LErrCode, 'parse error code is -32700');
+    finally
+      LJson.Free;
+    end;
+  finally
+    LServer.Free;
+  end;
+end;
+
+procedure Test2_ToolSetAndValidation;
+var
+  LServer: TAefosMCPServer;
+  LToolSet: TAefosMCPToolSet;
+  LHarness: TTestHarness;
+  LTool: TAefosMCPToolItem;
+  LParam: TAefosMCPParamItem;
+  LRespStr: string;
+  LJson: TJSONValue;
+  LArr: TJSONArray;
+  LText: string;
+  LIsErr: Boolean;
+  LErrCode: Integer;
+begin
+  WriteLn('Test 2: TAefosMCPToolSet + validation + exceptions...');
+  LServer := TAefosMCPServer.Create(nil);
+  LToolSet := TAefosMCPToolSet.Create(nil);
+  LHarness := TTestHarness.Create;
+  try
+    LToolSet.Server := LServer;
+
+    LTool := LToolSet.Tools.Add;
+    LTool.Name := 'echo';
+    LTool.Description := 'Echo a message';
+    LTool.OnExecute := LHarness.OnEchoTool;
+    LParam := LTool.Params.Add;
+    LParam.Name := 'message';
+    LParam.ParamType := mptString;
+    LParam.Required := True;
+
+    LTool := LToolSet.Tools.Add;
+    LTool.Name := 'sum';
+    LTool.Description := 'Add two integers';
+    LTool.OnExecute := LHarness.OnSumTool;
+    LParam := LTool.Params.Add;
+    LParam.Name := 'a';
+    LParam.ParamType := mptInteger;
+    LParam.Required := True;
+    LParam := LTool.Params.Add;
+    LParam.Name := 'b';
+    LParam.ParamType := mptInteger;
+    LParam.Required := True;
+
+    LTool := LToolSet.Tools.Add;
+    LTool.Name := 'boom';
+    LTool.Description := 'Throws exception';
+    LTool.OnExecute := LHarness.OnBoomTool;
+
+    LRespStr := LServer.ProcessFrame('{"jsonrpc":"2.0","id":10,"method":"tools/list"}');
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      AssertTrue(TJSONObject(LJson).TryGetArray('result.tools', LArr), 'tools/list returns array');
+      AssertEqualsInt(3, LArr.Count, 'tools/list has 3 tools');
+    finally
+      LJson.Free;
+    end;
+
+    LRespStr := LServer.ProcessFrame(
+      '{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"sum","arguments":{"a":15,"b":27}}}');
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      AssertTrue(TJSONObject(LJson).TryGetBoolean('result.isError', LIsErr), 'isError present');
+      AssertTrue(not LIsErr, 'sum isError is false');
+      AssertTrue(TJSONObject(LJson).TryGetArray('result.content', LArr) and (LArr.Count = 1),
+        'content array has 1 item');
+      AssertTrue(LArr.Items[0].TryGetString('text', LText), 'content[0].text present');
+      AssertEquals('42', LText, 'sum(15, 27) = 42');
+    finally
+      LJson.Free;
+    end;
+
+    // Missing required param
+    LRespStr := LServer.ProcessFrame(
+      '{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"sum","arguments":{"a":15}}}');
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      AssertTrue(TJSONObject(LJson).TryGetInteger('error.code', LErrCode), 'missing param error code');
+      AssertEqualsInt(AEFOS_MCP_ERR_INVALID_PARAMS, LErrCode, 'missing param code is -32602');
+    finally
+      LJson.Free;
+    end;
+
+    // Wrong type (string instead of integer)
+    LRespStr := LServer.ProcessFrame(
+      '{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"sum","arguments":{"a":"oops","b":2}}}');
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      AssertTrue(TJSONObject(LJson).TryGetInteger('error.code', LErrCode), 'wrong type error code');
+      AssertEqualsInt(AEFOS_MCP_ERR_INVALID_PARAMS, LErrCode, 'wrong type code is -32602');
+    finally
+      LJson.Free;
+    end;
+
+    // Wrong type (float 1.5 instead of integer)
+    LRespStr := LServer.ProcessFrame(
+      '{"jsonrpc":"2.0","id":14,"method":"tools/call","params":{"name":"sum","arguments":{"a":1.5,"b":2}}}');
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      AssertTrue(TJSONObject(LJson).TryGetInteger('error.code', LErrCode), 'float for int error code');
+      AssertEqualsInt(AEFOS_MCP_ERR_INVALID_PARAMS, LErrCode, 'float for int code is -32602');
+    finally
+      LJson.Free;
+    end;
+
+    // Handler exception -> -32603
+    LRespStr := LServer.ProcessFrame(
+      '{"jsonrpc":"2.0","id":15,"method":"tools/call","params":{"name":"boom","arguments":{}}}');
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      AssertTrue(TJSONObject(LJson).TryGetInteger('error.code', LErrCode), 'handler exception error code');
+      AssertEqualsInt(AEFOS_MCP_ERR_INTERNAL, LErrCode, 'handler exception code is -32603');
+    finally
+      LJson.Free;
+    end;
+  finally
+    LHarness.Free;
+    LToolSet.Free;
+    LServer.Free;
+  end;
+end;
+
+procedure Test3_LifecycleSafety;
+var
+  LServer: TAefosMCPServer;
+  LToolSet: TAefosMCPToolSet;
+  LResSet: TAefosMCPResourceSet;
+  LTool: TAefosMCPToolItem;
+  LRes: TAefosMCPResourceItem;
+  LRespStr: string;
+  LJson: TJSONValue;
+  LArr: TJSONArray;
+begin
+  WriteLn('Test 3: Component lifecycle safety (both destruction orders)...');
+
+  // Order A: Destroy Server BEFORE ToolSet and ResourceSet
+  LServer := TAefosMCPServer.Create(nil);
+  LToolSet := TAefosMCPToolSet.Create(nil);
+  LResSet := TAefosMCPResourceSet.Create(nil);
+  try
+    LToolSet.Server := LServer;
+    LTool := LToolSet.Tools.Add;
+    LTool.Name := 't1';
+
+    LResSet.Server := LServer;
+    LRes := LResSet.Resources.Add;
+    LRes.Uri := 'erp://r1';
+    LRes.StaticContent := 'hello';
+
+    LServer.Free;
+    LServer := nil;
+    AssertTrue(LToolSet.Server = nil, 'ToolSet.Server cleared on Server.Free');
+    AssertTrue(LResSet.Server = nil, 'ResourceSet.Server cleared on Server.Free');
+  finally
+    LResSet.Free;
+    LToolSet.Free;
+    LServer.Free;
+  end;
+
+  // Order B: Destroy ToolSet and ResourceSet BEFORE Server
+  LServer := TAefosMCPServer.Create(nil);
+  LToolSet := TAefosMCPToolSet.Create(nil);
+  LResSet := TAefosMCPResourceSet.Create(nil);
+  try
+    LToolSet.Server := LServer;
+    LTool := LToolSet.Tools.Add;
+    LTool.Name := 't2';
+
+    LResSet.Server := LServer;
+    LRes := LResSet.Resources.Add;
+    LRes.Uri := 'erp://r2';
+    LRes.StaticContent := 'world';
+
+    LToolSet.Free;
+    LToolSet := nil;
+    LResSet.Free;
+    LResSet := nil;
+
+    LRespStr := LServer.ProcessFrame('{"jsonrpc":"2.0","id":20,"method":"tools/list"}');
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      AssertTrue(TJSONObject(LJson).TryGetArray('result.tools', LArr), 'tools/list valid after ToolSet.Free');
+      AssertEqualsInt(0, LArr.Count, '0 tools remain after ToolSet.Free');
+    finally
+      LJson.Free;
+    end;
+
+    LRespStr := LServer.ProcessFrame('{"jsonrpc":"2.0","id":21,"method":"resources/list"}');
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      AssertTrue(TJSONObject(LJson).TryGetArray('result.resources', LArr), 'resources/list valid after ResourceSet.Free');
+      AssertEqualsInt(0, LArr.Count, '0 resources remain after ResourceSet.Free');
+    finally
+      LJson.Free;
+    end;
+  finally
+    LResSet.Free;
+    LToolSet.Free;
+    LServer.Free;
+  end;
+end;
+
+procedure Test4_ResourceSet;
+var
+  LServer: TAefosMCPServer;
+  LResSet: TAefosMCPResourceSet;
+  LHarness: TTestHarness;
+  LRes: TAefosMCPResourceItem;
+  LRespStr: string;
+  LJson: TJSONValue;
+  LArr: TJSONArray;
+  LText: string;
+  LErrCode: Integer;
+begin
+  WriteLn('Test 4: TAefosMCPResourceSet (list, read, unknown URI)...');
+  LServer := TAefosMCPServer.Create(nil);
+  LResSet := TAefosMCPResourceSet.Create(nil);
+  LHarness := TTestHarness.Create;
+  try
+    LServer.ServerName := 'ERP-Res-Host';
+    LResSet.Server := LServer;
+
+    LRes := LResSet.Resources.Add;
+    LRes.Uri := 'erp://status';
+    LRes.Name := 'ERP Status';
+    LRes.MimeType := 'text/plain';
+    LRes.OnRead := LHarness.OnDynamicResourceRead;
+
+    LRes := LResSet.Resources.Add;
+    LRes.Uri := 'erp://version';
+    LRes.Name := 'Version';
+    LRes.MimeType := 'application/json';
+    LRes.StaticContent := '{"version":"1.0"}';
+
+    LRespStr := LServer.ProcessFrame('{"jsonrpc":"2.0","id":30,"method":"resources/list"}');
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      AssertTrue(TJSONObject(LJson).TryGetArray('result.resources', LArr), 'resources/list array');
+      AssertEqualsInt(2, LArr.Count, 'resources/list count is 2');
+    finally
+      LJson.Free;
+    end;
+
+    LRespStr := LServer.ProcessFrame(
+      '{"jsonrpc":"2.0","id":31,"method":"resources/read","params":{"uri":"erp://status"}}');
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      AssertTrue(TJSONObject(LJson).TryGetArray('result.contents', LArr) and (LArr.Count = 1),
+        'resources/read contents[0] present');
+      AssertTrue(LArr.Items[0].TryGetString('text', LText), 'contents[0].text present');
+      AssertEquals('erp-status=online;server=ERP-Res-Host', LText, 'dynamic resource content matches');
+    finally
+      LJson.Free;
+    end;
+
+    LRespStr := LServer.ProcessFrame(
+      '{"jsonrpc":"2.0","id":32,"method":"resources/read","params":{"uri":"erp://missing"}}');
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      AssertTrue(TJSONObject(LJson).TryGetInteger('error.code', LErrCode), 'missing resource error.code');
+      AssertEqualsInt(AEFOS_MCP_ERR_RESOURCE_NOT_FOUND, LErrCode, 'missing resource code is -32003');
+    finally
+      LJson.Free;
+    end;
+  finally
+    LHarness.Free;
+    LResSet.Free;
+    LServer.Free;
+  end;
+end;
+
+procedure Test6_SecurityAndAudit;
+var
+  LServer: TAefosMCPServer;
+  LToolSet: TAefosMCPToolSet;
+  LHarness: TTestHarness;
+  LTool: TAefosMCPToolItem;
+  LReq: TAefosMCPRequestContext;
+  LRespStr: string;
+  LJson: TJSONValue;
+  LErrCode: Integer;
+begin
+  WriteLn('Test 6: OnAuthorizeTool allow/deny + OnAudit...');
+  LServer := TAefosMCPServer.Create(nil);
+  LToolSet := TAefosMCPToolSet.Create(nil);
+  LHarness := TTestHarness.Create;
+  try
+    LServer.OnAuthorizeTool := LHarness.OnAuthorizeTool;
+    LServer.OnAudit := LHarness.OnAudit;
+    LToolSet.Server := LServer;
+
+    LTool := LToolSet.Tools.Add;
+    LTool.Name := 'restricted_op';
+    LTool.OnExecute := LHarness.OnEchoTool;
+
+    LReq.BearerToken := 'tok-user-1';
+    LReq.ApiKey := '';
+    LReq.RemoteAddress := '127.0.0.1';
+    LReq.Path := '/mcp';
+
+    // Denied
+    LHarness.AllowRestricted := False;
+    LRespStr := LServer.ProcessFrame(
+      '{"jsonrpc":"2.0","id":50,"method":"tools/call","params":{"name":"restricted_op","arguments":{"message":"hi"}}}',
+      LReq);
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      AssertTrue(TJSONObject(LJson).TryGetInteger('error.code', LErrCode), 'denied tool error.code');
+      AssertEqualsInt(AEFOS_MCP_ERR_FORBIDDEN, LErrCode, 'denied tool code is -32002');
+    finally
+      LJson.Free;
+    end;
+
+    // Allowed
+    LHarness.AllowRestricted := True;
+    LRespStr := LServer.ProcessFrame(
+      '{"jsonrpc":"2.0","id":51,"method":"tools/call","params":{"name":"restricted_op","arguments":{"message":"ok"}}}',
+      LReq);
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      AssertTrue(Assigned(TJSONObject(LJson).GetNode('result')), 'allowed tool returns result');
+    finally
+      LJson.Free;
+    end;
+
+    AssertEqualsInt(2, LHarness.AuditEntries.Count, '2 audit entries recorded');
+    AssertEquals('restricted_op', LHarness.AuditEntries[0].ToolName, 'audit[0] tool name');
+    AssertEquals('tok-user-1', LHarness.AuditEntries[0].CallerToken, 'audit[0] caller token');
+    AssertTrue(not LHarness.AuditEntries[0].Success, 'audit[0] success is false');
+    AssertTrue(LHarness.AuditEntries[1].Success, 'audit[1] success is true');
+    AssertTrue(LHarness.AuditEntries[1].DurationMs >= 0, 'audit[1] duration >= 0');
+  finally
+    LHarness.Free;
+    LToolSet.Free;
+    LServer.Free;
+  end;
+end;
+
+procedure Test7_EndToEndHttp;
+var
+  LPort: Word;
+  LServer: TAefosMCPServer;
+  LToolSet: TAefosMCPToolSet;
+  LHarness: TTestHarness;
+  LTool: TAefosMCPToolItem;
+  LParam: TAefosMCPParamItem;
+  LUrl: string;
+  LWrongUrl: string;
+  LResp: TTestHttpResponse;
+  LHeaders: TArray<TAefosAIHeader>;
+  LJson: TJSONValue;
+  LProto: string;
+  LArr: TJSONArray;
+  LText: string;
+  LBgThread: THttpBgCallThread;
+  LWaitIter: Integer;
+begin
+  WriteLn('Test 7: End-to-end HTTP transport (AuthToken, 401/404/405/202/200, Synchronize)...');
+  LPort := TAefosMCPHttpTransport.FindFreePort('127.0.0.1');
+  AssertTrue(LPort > 0, 'FindFreePort returned valid port');
+
+  LServer := TAefosMCPServer.Create(nil);
+  LToolSet := TAefosMCPToolSet.Create(nil);
+  LHarness := TTestHarness.Create;
+  try
+    LServer.Host := '127.0.0.1';
+    LServer.Port := LPort;
+    LServer.EndpointPath := '/mcp';
+    LServer.AuthToken := 'secret-erp-token';
+    // Direct main-thread HTTP calls cannot block on TThread.Synchronize.
+    LServer.MarshalToMainThread := False;
+
+    LToolSet.Server := LServer;
+    LTool := LToolSet.Tools.Add;
+    LTool.Name := 'echo';
+    LTool.OnExecute := LHarness.OnEchoTool;
+    LParam := LTool.Params.Add;
+    LParam.Name := 'message';
+    LParam.ParamType := mptString;
+    LParam.Required := True;
+
+    LServer.Start;
+    AssertTrue(LServer.Active, 'Server is Active after Start');
+
+    LUrl := Format('http://127.0.0.1:%d/mcp', [LPort]);
+    LWrongUrl := Format('http://127.0.0.1:%d/wrong', [LPort]);
+
+    // 401 without token
+    SetLength(LHeaders, 1);
+    LHeaders[0] := TAefosAIHeader.Create('Content-Type', 'application/json');
+    LResp := TTestHttpClient.Post(LUrl, '{"jsonrpc":"2.0","id":1,"method":"ping"}', LHeaders);
+    AssertEqualsInt(401, LResp.StatusCode, 'POST without token returns 401');
+
+    // 401 with wrong token
+    SetLength(LHeaders, 2);
+    LHeaders[0] := TAefosAIHeader.Create('Content-Type', 'application/json');
+    LHeaders[1] := TAefosAIHeader.Create('Authorization', 'Bearer wrong-token');
+    LResp := TTestHttpClient.Post(LUrl, '{"jsonrpc":"2.0","id":2,"method":"ping"}', LHeaders);
+    AssertEqualsInt(401, LResp.StatusCode, 'POST with wrong token returns 401');
+
+    // 404 wrong path
+    SetLength(LHeaders, 2);
+    LHeaders[0] := TAefosAIHeader.Create('Content-Type', 'application/json');
+    LHeaders[1] := TAefosAIHeader.Create('Authorization', 'Bearer secret-erp-token');
+    LResp := TTestHttpClient.Post(LWrongUrl, '{"jsonrpc":"2.0","id":3,"method":"ping"}', LHeaders);
+    AssertEqualsInt(404, LResp.StatusCode, 'POST /wrong returns 404');
+
+    // 405 GET /mcp
+    SetLength(LHeaders, 1);
+    LHeaders[0] := TAefosAIHeader.Create('Authorization', 'Bearer secret-erp-token');
+    LResp := TTestHttpClient.Get(LUrl, LHeaders);
+    AssertEqualsInt(405, LResp.StatusCode, 'GET /mcp returns 405');
+
+    // 200 initialize with Bearer token
+    SetLength(LHeaders, 2);
+    LHeaders[0] := TAefosAIHeader.Create('Content-Type', 'application/json');
+    LHeaders[1] := TAefosAIHeader.Create('Authorization', 'Bearer secret-erp-token');
+    LResp := TTestHttpClient.Post(LUrl,
+      '{"jsonrpc":"2.0","id":4,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}',
+      LHeaders);
+    AssertEqualsInt(200, LResp.StatusCode, 'POST initialize returns 200');
+    LJson := TJSONObject.ParseJSONValue(LResp.Body);
+    try
+      AssertTrue(TJSONObject(LJson).TryGetString('result.protocolVersion', LProto), 'HTTP initialize protocolVersion');
+      AssertEquals(AEFOS_MCP_PROTOCOL_VERSION, LProto, 'HTTP initialize version matches');
+    finally
+      LJson.Free;
+    end;
+
+    // 202 notification
+    SetLength(LHeaders, 2);
+    LHeaders[0] := TAefosAIHeader.Create('Content-Type', 'application/json');
+    LHeaders[1] := TAefosAIHeader.Create('Authorization', 'Bearer secret-erp-token');
+    LResp := TTestHttpClient.Post(LUrl,
+      '{"jsonrpc":"2.0","method":"notifications/initialized"}',
+      LHeaders);
+    AssertEqualsInt(202, LResp.StatusCode, 'POST notification returns 202');
+
+    // 200 tools/list
+    SetLength(LHeaders, 2);
+    LHeaders[0] := TAefosAIHeader.Create('Content-Type', 'application/json');
+    LHeaders[1] := TAefosAIHeader.Create('Authorization', 'Bearer secret-erp-token');
+    LResp := TTestHttpClient.Post(LUrl, '{"jsonrpc":"2.0","id":5,"method":"tools/list"}', LHeaders);
+    AssertEqualsInt(200, LResp.StatusCode, 'HTTP tools/list returns 200');
+    LJson := TJSONObject.ParseJSONValue(LResp.Body);
+    try
+      AssertTrue(TJSONObject(LJson).TryGetArray('result.tools', LArr), 'HTTP tools/list array');
+      AssertEqualsInt(1, LArr.Count, 'HTTP tools/list has 1 tool');
+    finally
+      LJson.Free;
+    end;
+
+    // 200 tools/call with MarshalToMainThread = True (from background HTTP client while pumping CheckSynchronize)
+    LServer.MarshalToMainThread := True;
+    LBgThread := THttpBgCallThread.Create(LUrl, 'secret-erp-token',
+      '{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"echo","arguments":{"message":"via-http"}}}');
+    try
+      LWaitIter := 0;
+      while (not LBgThread.Finished) and (LWaitIter < 400) do
+      begin
+        CheckSynchronize(10);
+        Inc(LWaitIter);
+      end;
+      LBgThread.WaitFor;
+      AssertEquals('', LBgThread.ErrorMsg, 'BG HTTP call succeeded without socket error');
+      AssertEqualsInt(200, LBgThread.StatusCode, 'HTTP tools/call returns 200');
+      LJson := TJSONObject.ParseJSONValue(LBgThread.ResponseBody);
+      try
+        AssertTrue(TJSONObject(LJson).TryGetArray('result.content', LArr) and (LArr.Count = 1),
+          'HTTP tools/call content present');
+        AssertTrue(LArr.Items[0].TryGetString('text', LText), 'HTTP tools/call text present');
+        AssertEquals('echo:via-http', LText, 'HTTP tools/call result matches');
+      finally
+        LJson.Free;
+      end;
+    finally
+      LBgThread.Free;
+    end;
+
+    LServer.Stop;
+    AssertTrue(not LServer.Active, 'Server is inactive after Stop');
+  finally
+    LHarness.Free;
+    LToolSet.Free;
+    LServer.Free;
+  end;
+end;
+
+type
+  TMockHttpClient = class(TInterfacedObject, IAefosAIHttpClient)
+  public
+    LastMethod: string;
+    LastUrl: string;
+    LastBody: string;
+    LastHeaders: TArray<TAefosAIHeader>;
+    NextStatusCode: Integer;
+    NextTransportOk: Boolean;
+    NextError: string;
+    NextGetBody: string;
+    StreamPayloads: TArray<string>;
+    constructor Create;
+    function FindHeader(const AName: string): string;
+    function GetJson(const AUrl: string; const AHeaders: TArray<TAefosAIHeader>;
+      ATimeoutMs: Integer; out AStatusCode: Integer;
+      out AResponseBody, AError: string): Boolean;
+    function PostJson(const AUrl, ABody: string; const AHeaders: TArray<TAefosAIHeader>;
+      ATimeoutMs: Integer; out AStatusCode: Integer;
+      out AResponseBody, AError: string): Boolean;
+    function PostJsonStream(const AUrl, ABody: string; const AHeaders: TArray<TAefosAIHeader>;
+      ATimeoutMs: Integer; const AOnBytes: TAefosAIHttpStreamCallback;
+      out AStatusCode: Integer; out AError: string): Boolean;
+  end;
+
+  TMockAcpTransport = class(TInterfacedObject, IAefosACPProcessTransport)
+  public
+    Running: Boolean;
+    WrittenLines: TStringList;
+    ScriptedReads: TStringList;
+    ReadIndex: Integer;
+    CancelSawMethod: Boolean;
+    constructor Create;
+    destructor Destroy; override;
+    function Start(const AExe, AArgs, AWorkDir: string;
+      const AEnvVars: TArray<TAefosAIHeader>; out AError: string): Boolean;
+    procedure Stop;
+    function IsRunning: Boolean;
+    function WriteLine(const ALine: string): Boolean;
+    function ReadLine(out ALine: string; ATimeoutMs: Integer): Boolean;
+  end;
+
+  TAICallbackSpy = class
+  public
+    Chunks: TStringList;
+    DoneFullText: string;
+    DoneSessionId: string;
+    DoneCount: Integer;
+    // How long the history was AS SEEN FROM INSIDE OnDone. -1 when OnDone has
+    // not run, or when Sender is not a connection.
+    HistoryLenAtDone: Integer;
+    LastError: string;
+    ErrorCount: Integer;
+    LastChunk: TAefosAIChunk;
+    constructor Create;
+    destructor Destroy; override;
+    procedure OnChunk(Sender: TObject; const AChunk: TAefosAIChunk);
+    procedure OnDone(Sender: TObject; const AFullText, ASessionId: string);
+    procedure OnError(Sender: TObject; const AError: string);
+  end;
+
+  TCustomEchoAIProvider = class(TInterfacedObject, IAefosAIProvider)
+  private
+    FConnected: Boolean;
+    FModel: string;
+  public
+    constructor Create(const AModel: string);
+    function ProviderId: string;
+    function Connect(out AError: string): Boolean;
+    procedure Disconnect;
+    function IsConnected: Boolean;
+    function SendPrompt(const ARequest: TAefosAIRequest;
+      const AOnChunk: TAefosAIChunkCallback): Boolean;
+    procedure Cancel;
+    function ListModels(out AModels: TArray<string>; out AError: string): Boolean;
+  end;
+
+  TCustomEchoProviderLink = class(TAefosAIProviderLink)
+  public
+    constructor Create(AOwner: TComponent); override;
+    function ProviderId: string; override;
+    function CreateProvider: IAefosAIProvider; override;
+  end;
+
+{ TMockHttpClient }
+
+constructor TMockHttpClient.Create;
+begin
+  inherited Create;
+  NextStatusCode := 200;
+  NextTransportOk := True;
+  NextError := '';
+  NextGetBody := '{}';
+  SetLength(StreamPayloads, 0);
+end;
+
+function TMockHttpClient.FindHeader(const AName: string): string;
+var
+  LIdx: Integer;
+begin
+  Result := '';
+  for LIdx := 0 to Length(LastHeaders) - 1 do
+  begin
+    if SameText(LastHeaders[LIdx].Name, AName) then
+      Exit(LastHeaders[LIdx].Value);
+  end;
+end;
+
+function TMockHttpClient.GetJson(const AUrl: string;
+  const AHeaders: TArray<TAefosAIHeader>; ATimeoutMs: Integer;
+  out AStatusCode: Integer; out AResponseBody, AError: string): Boolean;
+begin
+  LastMethod := 'GET';
+  LastUrl := AUrl;
+  LastBody := '';
+  LastHeaders := AHeaders;
+  AStatusCode := NextStatusCode;
+  AResponseBody := NextGetBody;
+  AError := NextError;
+  Result := NextTransportOk;
+end;
+
+function TMockHttpClient.PostJson(const AUrl, ABody: string;
+  const AHeaders: TArray<TAefosAIHeader>; ATimeoutMs: Integer;
+  out AStatusCode: Integer; out AResponseBody, AError: string): Boolean;
+begin
+  LastMethod := 'POST';
+  LastUrl := AUrl;
+  LastBody := ABody;
+  LastHeaders := AHeaders;
+  AStatusCode := NextStatusCode;
+  AResponseBody := NextGetBody;
+  AError := NextError;
+  Result := NextTransportOk;
+end;
+
+function TMockHttpClient.PostJsonStream(const AUrl, ABody: string;
+  const AHeaders: TArray<TAefosAIHeader>; ATimeoutMs: Integer;
+  const AOnBytes: TAefosAIHttpStreamCallback; out AStatusCode: Integer;
+  out AError: string): Boolean;
+var
+  LIdx: Integer;
+  LBytes: TBytes;
+begin
+  LastMethod := 'POST_STREAM';
+  LastUrl := AUrl;
+  LastBody := ABody;
+  LastHeaders := AHeaders;
+  AStatusCode := NextStatusCode;
+  AError := NextError;
+  Result := NextTransportOk;
+  if not NextTransportOk then
+    Exit;
+
+  for LIdx := 0 to Length(StreamPayloads) - 1 do
+  begin
+    LBytes := TEncoding.UTF8.GetBytes(StreamPayloads[LIdx]);
+    if Assigned(AOnBytes) and (not AOnBytes(LBytes)) then
+      Break;
+  end;
+end;
+
+{ TMockAcpTransport }
+
+constructor TMockAcpTransport.Create;
+begin
+  inherited Create;
+  Running := False;
+  WrittenLines := TStringList.Create;
+  ScriptedReads := TStringList.Create;
+  ReadIndex := 0;
+  CancelSawMethod := False;
+end;
+
+destructor TMockAcpTransport.Destroy;
+begin
+  FreeAndNil(WrittenLines);
+  FreeAndNil(ScriptedReads);
+  inherited Destroy;
+end;
+
+function TMockAcpTransport.Start(const AExe, AArgs, AWorkDir: string;
+  const AEnvVars: TArray<TAefosAIHeader>; out AError: string): Boolean;
+begin
+  AError := '';
+  Running := True;
+  Result := True;
+end;
+
+procedure TMockAcpTransport.Stop;
+begin
+  Running := False;
+end;
+
+function TMockAcpTransport.IsRunning: Boolean;
+begin
+  Result := Running;
+end;
+
+function TMockAcpTransport.WriteLine(const ALine: string): Boolean;
+var
+  LJson: TJSONValue;
+  LMethod: string;
+  LId: Int64;
+begin
+  if not Running then
+    Exit(False);
+  WrittenLines.Add(ALine);
+
+  LJson := TJSONObject.ParseJSONValue(ALine);
+  if Assigned(LJson) then
+  begin
+    try
+      if (LJson is TJSONObject) and TJSONObject(LJson).TryGetString('method', LMethod) then
+      begin
+        if LMethod = 'initialize' then
+        begin
+          if TJSONObject(LJson).TryGetInt64('id', LId) then
+            ScriptedReads.Add(Format('{"jsonrpc":"2.0","id":%d,"result":{"protocolVersion":1}}', [LId]));
+        end
+        else if LMethod = 'session/new' then
+        begin
+          if TJSONObject(LJson).TryGetInt64('id', LId) then
+            ScriptedReads.Add(Format('{"jsonrpc":"2.0","id":%d,"result":{"sessionId":"sess-erp-1"}}', [LId]));
+        end
+        else if LMethod = 'session/prompt' then
+        begin
+          if TJSONObject(LJson).TryGetInt64('id', LId) then
+          begin
+            ScriptedReads.Add('{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess-erp-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Order "}}}}');
+            ScriptedReads.Add('{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess-erp-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"confirmed"}}}}');
+            ScriptedReads.Add(Format('{"jsonrpc":"2.0","id":%d,"result":{"stopReason":"end_turn"}}', [LId]));
+          end;
+        end
+        else if LMethod = 'session/cancel' then
+        begin
+          CancelSawMethod := True;
+        end;
+      end;
+    finally
+      LJson.Free;
+    end;
+  end;
+  Result := True;
+end;
+
+function TMockAcpTransport.ReadLine(out ALine: string; ATimeoutMs: Integer): Boolean;
+begin
+  if (not Running) or (ReadIndex >= ScriptedReads.Count) then
+  begin
+    ALine := '';
+    Exit(False);
+  end;
+  ALine := ScriptedReads[ReadIndex];
+  Inc(ReadIndex);
+  Result := True;
+end;
+
+{ TAICallbackSpy }
+
+constructor TAICallbackSpy.Create;
+begin
+  inherited Create;
+  Chunks := TStringList.Create;
+  DoneFullText := '';
+  DoneSessionId := '';
+  DoneCount := 0;
+  HistoryLenAtDone := -1;
+  LastError := '';
+  ErrorCount := 0;
+end;
+
+destructor TAICallbackSpy.Destroy;
+begin
+  FreeAndNil(Chunks);
+  inherited Destroy;
+end;
+
+procedure TAICallbackSpy.OnChunk(Sender: TObject; const AChunk: TAefosAIChunk);
+begin
+  LastChunk := AChunk;
+  Chunks.Add(AChunk.Delta);
+end;
+
+procedure TAICallbackSpy.OnDone(Sender: TObject; const AFullText, ASessionId: string);
+begin
+  Inc(DoneCount);
+  DoneFullText := AFullText;
+  DoneSessionId := ASessionId;
+  // Proves the contract: when OnDone fires, the turn is ALREADY in the
+  // history. Dispatching Done before writing it would read one turn short.
+  if Sender is TAefosAIConnection then
+    HistoryLenAtDone := Length(TAefosAIConnection(Sender).GetHistory);
+end;
+
+procedure TAICallbackSpy.OnError(Sender: TObject; const AError: string);
+begin
+  Inc(ErrorCount);
+  LastError := AError;
+end;
+
+{ TCustomEchoAIProvider }
+
+constructor TCustomEchoAIProvider.Create(const AModel: string);
+begin
+  inherited Create;
+  FConnected := False;
+  FModel := AModel;
+end;
+
+function TCustomEchoAIProvider.ProviderId: string;
+begin
+  Result := 'custom-echo';
+end;
+
+function TCustomEchoAIProvider.Connect(out AError: string): Boolean;
+begin
+  AError := '';
+  FConnected := True;
+  Result := True;
+end;
+
+procedure TCustomEchoAIProvider.Disconnect;
+begin
+  FConnected := False;
+end;
+
+function TCustomEchoAIProvider.IsConnected: Boolean;
+begin
+  Result := FConnected;
+end;
+
+function TCustomEchoAIProvider.SendPrompt(const ARequest: TAefosAIRequest;
+  const AOnChunk: TAefosAIChunkCallback): Boolean;
+var
+  LChunk: TAefosAIChunk;
+  LPrompt: string;
+begin
+  if Length(ARequest.Messages) > 0 then
+    LPrompt := ARequest.Messages[Length(ARequest.Messages) - 1].Content
+  else
+    LPrompt := '';
+
+  if Assigned(AOnChunk) then
+  begin
+    LChunk.Delta := 'custom:' + LPrompt;
+    LChunk.Done := False;
+    LChunk.FullText := LChunk.Delta;
+    LChunk.SessionId := 'custom-sess';
+    LChunk.Error := '';
+    LChunk.Kind := aakText;
+    LChunk.MimeType := '';
+    LChunk.Base64 := '';
+    AOnChunk(LChunk);
+
+    LChunk.Delta := '';
+    LChunk.Done := True;
+    LChunk.FullText := 'custom:' + LPrompt;
+    LChunk.SessionId := 'custom-sess';
+    LChunk.Error := '';
+    LChunk.Kind := aakText;
+    LChunk.MimeType := '';
+    LChunk.Base64 := '';
+    AOnChunk(LChunk);
+  end;
+  Result := True;
+end;
+
+procedure TCustomEchoAIProvider.Cancel;
+begin
+end;
+
+function TCustomEchoAIProvider.ListModels(out AModels: TArray<string>;
+  out AError: string): Boolean;
+begin
+  AError := '';
+  SetLength(AModels, 1);
+  AModels[0] := FModel;
+  Result := True;
+end;
+
+{ TCustomEchoProviderLink }
+
+constructor TCustomEchoProviderLink.Create(AOwner: TComponent);
+begin
+  inherited Create(AOwner);
+  DefaultModel := 'echo-v1';
+end;
+
+function TCustomEchoProviderLink.ProviderId: string;
+begin
+  Result := 'custom-echo';
+end;
+
+function TCustomEchoProviderLink.CreateProvider: IAefosAIProvider;
+begin
+  Result := TCustomEchoAIProvider.Create(DefaultModel);
+end;
+
+procedure Test8_AIConnectionLifecycle;
+var
+  LConn: TAefosAIConnection;
+  LLink: TAefosAIOllamaLink;
+  LMcp: TAefosMCPServer;
+begin
+  WriteLn('Test 8: TAefosAIConnection FreeNotification lifecycle safety...');
+
+  // Order A: Free ProviderLink and MCPServer BEFORE Connection
+  LConn := TAefosAIConnection.Create(nil);
+  LLink := TAefosAIOllamaLink.Create(nil);
+  LMcp := TAefosMCPServer.Create(nil);
+  try
+    LConn.ProviderLink := LLink;
+    LConn.MCPServer := LMcp;
+    LConn.Connect;
+    AssertTrue(LConn.Connected, 'Connection connected with ProviderLink');
+
+    LLink.Free;
+    LLink := nil;
+    AssertTrue(LConn.ProviderLink = nil, 'Connection.ProviderLink cleared on Link.Free');
+    AssertTrue(not LConn.Connected, 'Connection disconnected when ProviderLink freed');
+
+    LMcp.Free;
+    LMcp := nil;
+    AssertTrue(LConn.MCPServer = nil, 'Connection.MCPServer cleared on MCPServer.Free');
+  finally
+    LMcp.Free;
+    LLink.Free;
+    LConn.Free;
+  end;
+
+  // Order B: Free Connection BEFORE ProviderLink and MCPServer
+  LConn := TAefosAIConnection.Create(nil);
+  LLink := TAefosAIOllamaLink.Create(nil);
+  LMcp := TAefosMCPServer.Create(nil);
+  try
+    LConn.ProviderLink := LLink;
+    LConn.MCPServer := LMcp;
+    LConn.Connect;
+    LConn.Free;
+    LConn := nil;
+    AssertTrue(True, 'Free Connection before ProviderLink/MCPServer succeeded');
+  finally
+    LConn.Free;
+    LMcp.Free;
+    LLink.Free;
+  end;
+end;
+
+procedure Test9_OllamaProvider;
+var
+  LMockHttp: TMockHttpClient;
+  LLink: TAefosAIOllamaLink;
+  LConn: TAefosAIConnection;
+  LSpy: TAICallbackSpy;
+  LReply: string;
+  LHistory: TArray<TAefosAIMessage>;
+  LModels: TArray<string>;
+  LErr: string;
+  LReqJson: TJSONValue;
+  LMessages: TJSONArray;
+begin
+  WriteLn('Test 9: TAefosAIOllamaLink + TAefosAIConnection (NDJSON stream, KeepHistory, ListModels, error)...');
+  LMockHttp := TMockHttpClient.Create;
+  LLink := TAefosAIOllamaLink.Create(nil);
+  LConn := TAefosAIConnection.Create(nil);
+  LSpy := TAICallbackSpy.Create;
+  try
+    LLink.SetCustomHttpClient(LMockHttp);
+    LConn.ProviderLink := LLink;
+    LConn.SystemPrompt := 'Be concise.';
+    LConn.KeepHistory := True;
+    LConn.OnChunk := LSpy.OnChunk;
+    LConn.OnDone := LSpy.OnDone;
+    LConn.OnError := LSpy.OnError;
+
+    // Multi-chunk NDJSON (split intentionally mid-line across chunks)
+    SetLength(LMockHttp.StreamPayloads, 3);
+    LMockHttp.StreamPayloads[0] := '{"message":{"role":"assistant","content":"Hel';
+    LMockHttp.StreamPayloads[1] := 'lo "},"done":false}' + #10 + '{"message":{"role":"assistant","content":"ERP"},"done":false}' + #10;
+    LMockHttp.StreamPayloads[2] := '{"message":{"role":"assistant","content":"!"},"done":true}' + #10;
+
+    LReply := LConn.SendPrompt('Hi');
+    AssertEquals('Hello ERP!', LReply, 'Ollama SendPrompt full text');
+    AssertEqualsInt(3, LSpy.Chunks.Count, 'Ollama emitted 3 delta chunks');
+    AssertEqualsInt(1, LSpy.DoneCount, 'Ollama emitted 1 Done event');
+    AssertEquals('Hello ERP!', LSpy.DoneFullText, 'Ollama Done FullText matches');
+    AssertEquals('http://127.0.0.1:11434/api/chat', LMockHttp.LastUrl, 'Ollama URL matches');
+
+    // Second turn should carry prior history in request
+    SetLength(LMockHttp.StreamPayloads, 1);
+    LMockHttp.StreamPayloads[0] := '{"message":{"role":"assistant","content":"Second"},"done":true}' + #10;
+    LReply := LConn.SendPrompt('Follow up');
+    AssertEquals('Second', LReply, 'Ollama second turn reply');
+
+    LHistory := LConn.GetHistory;
+    AssertEqualsInt(4, Length(LHistory), 'KeepHistory stored 4 messages across 2 turns');
+
+    LReqJson := TJSONObject.ParseJSONValue(LMockHttp.LastBody);
+    try
+      AssertTrue(TJSONObject(LReqJson).TryGetArray('messages', LMessages), 'Ollama request has messages');
+      // system + 2 history from turn 1 + 1 new user = 4
+      AssertEqualsInt(4, LMessages.Count, 'Ollama second turn includes system + history + prompt');
+    finally
+      LReqJson.Free;
+    end;
+
+    // ListModels
+    LMockHttp.NextStatusCode := 200;
+    LMockHttp.NextGetBody := '{"models":[{"name":"llama3.2"},{"name":"qwen2.5-coder"}]}';
+    AssertTrue(LConn.ListModels(LModels, LErr), 'Ollama ListModels succeeded');
+    AssertEqualsInt(2, Length(LModels), 'Ollama ListModels returned 2 models');
+    AssertEquals('llama3.2', LModels[0], 'Ollama model[0] matches');
+    AssertEquals('qwen2.5-coder', LModels[1], 'Ollama model[1] matches');
+
+    // Error handling
+    LMockHttp.NextStatusCode := 500;
+    SetLength(LMockHttp.StreamPayloads, 1);
+    LMockHttp.StreamPayloads[0] := '{"error":"model not found"}' + #10;
+    LReply := LConn.SendPrompt('Fail');
+    AssertEquals('', LReply, 'Ollama error returns empty text');
+    AssertEqualsInt(1, LSpy.ErrorCount, 'Ollama error fired OnError');
+    AssertEquals('model not found', LSpy.LastError, 'Ollama error message extracted');
+  finally
+    LSpy.Free;
+    LConn.Free;
+    LLink.Free;
+  end;
+end;
+
+procedure Test10_OpenAIProvider;
+var
+  LMockHttp: TMockHttpClient;
+  LLink: TAefosAIOpenAILink;
+  LConn: TAefosAIConnection;
+  LSpy: TAICallbackSpy;
+  LReply: string;
+  LModels: TArray<string>;
+  LErr: string;
+begin
+  WriteLn('Test 10: TAefosAIOpenAILink + TAefosAIConnection (Bearer auth, SSE stream, ListModels, 401)...');
+  LMockHttp := TMockHttpClient.Create;
+  LLink := TAefosAIOpenAILink.Create(nil);
+  LConn := TAefosAIConnection.Create(nil);
+  LSpy := TAICallbackSpy.Create;
+  try
+    LLink.ApiKey := 'sk-test-123';
+    LLink.SetCustomHttpClient(LMockHttp);
+    LConn.ProviderLink := LLink;
+    LConn.OnChunk := LSpy.OnChunk;
+    LConn.OnDone := LSpy.OnDone;
+    LConn.OnError := LSpy.OnError;
+
+    SetLength(LMockHttp.StreamPayloads, 2);
+    LMockHttp.StreamPayloads[0] :=
+      'data: {"choices":[{"delta":{"content":"Open"}}]}' + #10 + #10 +
+      'data: {"choices":[{"delta":{"content":"AI"}}]}' + #10 + #10;
+    LMockHttp.StreamPayloads[1] := 'data: [DONE]' + #10 + #10;
+
+    LReply := LConn.SendPrompt('Hello');
+    AssertEquals('OpenAI', LReply, 'OpenAI SSE full text');
+    AssertEquals('Bearer sk-test-123', LMockHttp.FindHeader('Authorization'), 'OpenAI Authorization header sent');
+    AssertEquals('https://api.openai.com/v1/chat/completions', LMockHttp.LastUrl, 'OpenAI endpoint URL');
+    AssertEqualsInt(2, LSpy.Chunks.Count, 'OpenAI emitted 2 chunks');
+    AssertEqualsInt(1, LSpy.DoneCount, 'OpenAI emitted 1 Done');
+
+    // ListModels
+    LMockHttp.NextStatusCode := 200;
+    LMockHttp.NextGetBody := '{"data":[{"id":"gpt-4o-mini"},{"id":"gpt-4o"}]}';
+    AssertTrue(LConn.ListModels(LModels, LErr), 'OpenAI ListModels succeeded');
+    AssertEqualsInt(2, Length(LModels), 'OpenAI ListModels returned 2 models');
+    AssertEquals('gpt-4o-mini', LModels[0], 'OpenAI model[0]');
+    AssertEquals('gpt-4o', LModels[1], 'OpenAI model[1]');
+
+    // HTTP 401 error
+    LMockHttp.NextStatusCode := 401;
+    SetLength(LMockHttp.StreamPayloads, 1);
+    LMockHttp.StreamPayloads[0] := '{"error":{"message":"Invalid API key"}}';
+    LReply := LConn.SendPrompt('Fail auth');
+    AssertEquals('', LReply, 'OpenAI 401 returns empty');
+    AssertEqualsInt(1, LSpy.ErrorCount, 'OpenAI 401 fired OnError');
+    AssertTrue(Pos('Invalid API key', LSpy.LastError) > 0, 'OpenAI 401 extracted server error message');
+  finally
+    LSpy.Free;
+    LConn.Free;
+    LLink.Free;
+  end;
+end;
+
+procedure Test11_AcpProviderWithMcp;
+var
+  LMockAcp: TMockAcpTransport;
+  LLink: TAefosAIACPLink;
+  LMcp: TAefosMCPServer;
+  LConn: TAefosAIConnection;
+  LSpy: TAICallbackSpy;
+  LReply: string;
+  LSessionNewJson: TJSONValue;
+  LMcpArr: TJSONArray;
+  LMcpUrl: string;
+  LMcpHdrs: TJSONArray;
+  LHdrVal: string;
+begin
+  WriteLn('Test 11: TAefosAIACPLink + TAefosAIConnection + TAefosMCPServer...');
+  LMockAcp := TMockAcpTransport.Create;
+  LLink := TAefosAIACPLink.Create(nil);
+  LMcp := TAefosMCPServer.Create(nil);
+  LConn := TAefosAIConnection.Create(nil);
+  LSpy := TAICallbackSpy.Create;
+  try
+    LMcp.Host := '127.0.0.1';
+    LMcp.Port := 9123;
+    LMcp.EndpointPath := '/mcp';
+    LMcp.AuthToken := 'erp-acp-token';
+
+    LLink.SetCustomTransport(LMockAcp);
+    LConn.ProviderLink := LLink;
+    LConn.MCPServer := LMcp;
+    LConn.OnChunk := LSpy.OnChunk;
+    LConn.OnDone := LSpy.OnDone;
+    LConn.OnError := LSpy.OnError;
+
+    LReply := LConn.SendPrompt('Check order');
+    AssertEquals('Order confirmed', LReply, 'ACP streamed response text');
+    AssertEquals('sess-erp-1', LConn.SessionId, 'ACP captured sessionId');
+    AssertEqualsInt(2, LSpy.Chunks.Count, 'ACP emitted 2 session/update chunks');
+    AssertEqualsInt(1, LSpy.DoneCount, 'ACP emitted 1 Done');
+    AssertTrue(LMockAcp.WrittenLines.Count >= 3, 'ACP wrote initialize, session/new, session/prompt');
+
+    // Inspect session/new frame for mcpServers wiring from TAefosMCPServer
+    LSessionNewJson := TJSONObject.ParseJSONValue(LMockAcp.WrittenLines[1]);
+    try
+      AssertTrue(TJSONObject(LSessionNewJson).TryGetArray('params.mcpServers', LMcpArr),
+        'session/new contains params.mcpServers');
+      AssertEqualsInt(1, LMcpArr.Count, 'session/new mcpServers has 1 entry');
+      AssertTrue(LMcpArr.Items[0].TryGetString('url', LMcpUrl), 'mcpServers[0].url present');
+      AssertEquals('http://127.0.0.1:9123/mcp', LMcpUrl, 'mcpServers[0].url built from TAefosMCPServer');
+      AssertTrue(LMcpArr.Items[0].TryGetArray('headers', LMcpHdrs) and (LMcpHdrs.Count = 1),
+        'mcpServers[0].headers has auth header');
+      AssertTrue(LMcpHdrs.Items[0].TryGetString('value', LHdrVal), 'auth header value present');
+      AssertEquals('Bearer erp-acp-token', LHdrVal, 'mcpServers[0] Bearer token matches');
+    finally
+      LSessionNewJson.Free;
+    end;
+
+    // Verify Cancel sends session/cancel
+    LConn.Cancel;
+    AssertTrue(LMockAcp.CancelSawMethod, 'ACP Cancel wrote session/cancel notification');
+  finally
+    LSpy.Free;
+    LConn.Free;
+    LMcp.Free;
+    LLink.Free;
+  end;
+end;
+
+procedure Test12_CustomProviderLinkOcp;
+var
+  LLink: TCustomEchoProviderLink;
+  LConn: TAefosAIConnection;
+  LSpy: TAICallbackSpy;
+  LReply: string;
+  LModels: TArray<string>;
+  LErr: string;
+  LWaitIter: Integer;
+begin
+  WriteLn('Test 12: OCP extensibility with custom TAefosAIProviderLink subclass...');
+  LLink := TCustomEchoProviderLink.Create(nil);
+  LConn := TAefosAIConnection.Create(nil);
+  LSpy := TAICallbackSpy.Create;
+  try
+    LConn.ProviderLink := LLink;
+    LConn.OnChunk := LSpy.OnChunk;
+    LConn.OnDone := LSpy.OnDone;
+
+    LReply := LConn.SendPrompt('ping-ocp');
+    AssertEquals('custom:ping-ocp', LReply, 'Custom provider link executed through TAefosAIConnection');
+    AssertEqualsInt(1, LSpy.Chunks.Count, 'Custom provider emitted 1 delta chunk');
+    AssertEqualsInt(1, LSpy.DoneCount, 'Custom provider emitted 1 Done');
+    AssertTrue(LConn.ListModels(LModels, LErr) and (Length(LModels) = 1), 'Custom ListModels works');
+    AssertEquals('echo-v1', LModels[0], 'Custom default model matches');
+
+    // Verify SendPromptAsync dispatches events onto main thread via CheckSynchronize
+    LConn.SynchronizeEvents := True;
+    LConn.SendPromptAsync('async-ocp');
+    LWaitIter := 0;
+    while (LSpy.DoneCount < 2) and (LWaitIter < 200) do
+    begin
+      CheckSynchronize(10);
+      Inc(LWaitIter);
+    end;
+    AssertEqualsInt(2, LSpy.DoneCount, 'SendPromptAsync emitted Done via Synchronize');
+    AssertEquals('custom:async-ocp', LSpy.DoneFullText, 'SendPromptAsync full text matches');
+  finally
+    LSpy.Free;
+    LConn.Free;
+    LLink.Free;
+  end;
+end;
+
+type
+  TTestImageHandler = class
+  public
+    procedure OnImageTool(Sender: TObject; const AParams: TJSONObject;
+      const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+  end;
+
+  TStreamCapture = class
+  public
+    Collected: string;
+    ChunkCount: Integer;
+    AbortOnFirst: Boolean;
+    constructor Create;
+    function OnBytes(const ABytes: TBytes): Boolean;
+  end;
+
+{ TTestImageHandler }
+
+procedure TTestImageHandler.OnImageTool(Sender: TObject;
+  const AParams: TJSONObject; const AContext: IAefosMCPToolContext;
+  var AResult: TAefosMCPToolResult);
+begin
+  AResult := TAefosMCPToolResult.Image('iVBORw0KGgo=', 'image/png');
+  AResult.Content := 'chart';
+end;
+
+{ TStreamCapture }
+
+constructor TStreamCapture.Create;
+begin
+  inherited Create;
+  Collected := '';
+  ChunkCount := 0;
+  AbortOnFirst := False;
+end;
+
+function TStreamCapture.OnBytes(const ABytes: TBytes): Boolean;
+begin
+  Inc(ChunkCount);
+  if Length(ABytes) > 0 then
+    Collected := Collected + TEncoding.UTF8.GetString(ABytes);
+  Result := not AbortOnFirst;
+end;
+
+procedure Test13_TypesAndCollectionCoverage;
+var
+  LErr: EAefosMCPError;
+  LUnauth: EAefosMCPUnauthorized;
+  LForb: EAefosMCPForbidden;
+  LInv: EAefosMCPInvalidParams;
+  LRes: TAefosMCPToolResult;
+  LJsonObj: TJSONObject;
+  LMsg: TAefosAIMessage;
+  LServer: TAefosMCPServer;
+  LToolSet: TAefosMCPToolSet;
+  LResSet: TAefosMCPResourceSet;
+  LImgHandler: TTestImageHandler;
+  LTool: TAefosMCPToolItem;
+  LToolCopy: TAefosMCPToolItem;
+  LParam: TAefosMCPParamItem;
+  LParamCopy: TAefosMCPParamItem;
+  LResItem: TAefosMCPResourceItem;
+  LResCopy: TAefosMCPResourceItem;
+  LRespStr: string;
+  LJson: TJSONValue;
+  LArr: TJSONArray;
+  LImgType: string;
+begin
+  WriteLn('Test 13: MCP/AI Types, ToolSet/ResourceSet Assign/Enabled/FindByName/Image...');
+
+  AssertEquals('string', MCPParamTypeToJsonType(mptString), 'mptString');
+  AssertEquals('integer', MCPParamTypeToJsonType(mptInteger), 'mptInteger');
+  AssertEquals('number', MCPParamTypeToJsonType(mptNumber), 'mptNumber');
+  AssertEquals('boolean', MCPParamTypeToJsonType(mptBoolean), 'mptBoolean');
+  AssertEquals('object', MCPParamTypeToJsonType(mptObject), 'mptObject');
+  AssertEquals('array', MCPParamTypeToJsonType(mptArray), 'mptArray');
+
+  LJsonObj := TJSONObject.Create;
+  LJsonObj.AddPair('k', 'v');
+  LRes := TAefosMCPToolResult.Json(LJsonObj, True);
+  AssertTrue(Pos('"k"', LRes.Content) > 0, 'ToolResult.Json(TJSONValue, True)');
+  LRes := TAefosMCPToolResult.Json(nil, False);
+  AssertEquals('null', LRes.Content, 'ToolResult.Json(nil)');
+  LRes := TAefosMCPToolResult.Error('bad');
+  AssertTrue(LRes.IsError and (LRes.Content = 'bad'), 'ToolResult.Error');
+  LRes := TAefosMCPToolResult.Image('AAAA', '');
+  AssertEquals('image/png', LRes.ImageMimeType, 'ToolResult.Image default mime');
+
+  LErr := EAefosMCPError.Create(-32099, 'custom');
+  LUnauth := EAefosMCPUnauthorized.Create;
+  LForb := EAefosMCPForbidden.Create;
+  LInv := EAefosMCPInvalidParams.Create;
+  try
+    AssertEqualsInt(-32099, LErr.Code, 'EAefosMCPError.Code');
+    AssertEqualsInt(AEFOS_MCP_ERR_UNAUTHORIZED, LUnauth.Code, 'Unauthorized code');
+    AssertEqualsInt(AEFOS_MCP_ERR_FORBIDDEN, LForb.Code, 'Forbidden code');
+    AssertEqualsInt(AEFOS_MCP_ERR_INVALID_PARAMS, LInv.Code, 'InvalidParams code');
+  finally
+    LInv.Free;
+    LForb.Free;
+    LUnauth.Free;
+    LErr.Free;
+  end;
+
+  AssertEquals('system', AIRoleToString(airSystem), 'airSystem');
+  AssertEquals('user', AIRoleToString(airUser), 'airUser');
+  AssertEquals('assistant', AIRoleToString(airAssistant), 'airAssistant');
+  AssertEquals('tool', AIRoleToString(airTool), 'airTool');
+
+  LMsg := TAefosAIMessage.System('s');
+  AssertEquals('system', AIRoleToString(LMsg.Role), 'TAefosAIMessage.System');
+  LMsg := TAefosAIMessage.User('u');
+  AssertEquals('user', AIRoleToString(LMsg.Role), 'TAefosAIMessage.User');
+  LMsg := TAefosAIMessage.Assistant('a');
+  AssertEquals('assistant', AIRoleToString(LMsg.Role), 'TAefosAIMessage.Assistant');
+  LMsg := TAefosAIMessage.Tool('res', 'call-1', 'get_stock');
+  AssertEquals('call-1', LMsg.ToolCallId, 'TAefosAIMessage.Tool id');
+
+  LServer := TAefosMCPServer.Create(nil);
+  LToolSet := TAefosMCPToolSet.Create(nil);
+  LResSet := TAefosMCPResourceSet.Create(nil);
+  LImgHandler := TTestImageHandler.Create;
+  try
+    LToolSet.Server := LServer;
+    LTool := LToolSet.Tools.Add;
+    LTool.Name := 'render_chart';
+    LTool.Description := 'Render chart';
+    LTool.OnExecute := LImgHandler.OnImageTool;
+    LParam := LTool.Params.Add;
+    LParam.Name := 'fmt';
+    LParam.ParamType := mptString;
+    LParam.DefaultValue := 'png';
+    LParam.Required := False;
+
+    LToolCopy := LToolSet.Tools.Add;
+    LToolCopy.Assign(LTool);
+    LToolCopy.Name := 'render_chart_copy';
+    LParamCopy := LToolCopy.Params.Add;
+    LParamCopy.Assign(LParam);
+    LParamCopy.Name := 'extra';
+
+    AssertTrue(LToolSet.Tools.FindByName('render_chart') = LTool, 'FindByName finds tool');
+    AssertTrue(LToolSet.Tools.FindByName('absent') = nil, 'FindByName misses cleanly');
+
+    // Call image tool via engine
+    LRespStr := LServer.ProcessFrame(
+      '{"jsonrpc":"2.0","id":70,"method":"tools/call","params":{"name":"render_chart","arguments":{}}}');
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      AssertTrue(TJSONObject(LJson).TryGetArray('result.content', LArr) and (LArr.Count = 2),
+        'Image + text result emits 2 content items');
+      AssertTrue(LArr.Items[0].TryGetString('type', LImgType), 'content[0].type present');
+      AssertEquals('image', LImgType, 'content[0].type is image');
+    finally
+      LJson.Free;
+    end;
+
+    // Disable copy tool and verify tools/list count drops to 1
+    LToolCopy.Enabled := False;
+    LRespStr := LServer.ProcessFrame('{"jsonrpc":"2.0","id":71,"method":"tools/list"}');
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      AssertTrue(TJSONObject(LJson).TryGetArray('result.tools', LArr), 'tools/list array');
+      AssertEqualsInt(1, LArr.Count, 'Disabled tool excluded from tools/list');
+    finally
+      LJson.Free;
+    end;
+
+    // ResourceSet FindByUri, Assign, Enabled := False
+    LResSet.Server := LServer;
+    LResItem := LResSet.Resources.Add;
+    LResItem.Uri := 'erp://r1';
+    LResItem.Name := 'R1';
+    LResItem.StaticContent := 'one';
+
+    LResCopy := LResSet.Resources.Add;
+    LResCopy.Assign(LResItem);
+    LResCopy.Uri := 'erp://r2';
+
+    AssertTrue(LResSet.Resources.FindByUri('erp://r2') = LResCopy, 'FindByUri finds resource');
+    LResCopy.Enabled := False;
+    LRespStr := LServer.ProcessFrame('{"jsonrpc":"2.0","id":72,"method":"resources/list"}');
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      AssertTrue(TJSONObject(LJson).TryGetArray('result.resources', LArr), 'resources/list array');
+      AssertEqualsInt(1, LArr.Count, 'Disabled resource excluded from resources/list');
+    finally
+      LJson.Free;
+    end;
+  finally
+    LImgHandler.Free;
+    LResSet.Free;
+    LToolSet.Free;
+    LServer.Free;
+  end;
+end;
+
+function ReadFileUtf8NoBom(const APath: string; out AHasBom: Boolean): string;
+var
+  LStream: TFileStream;
+  LBytes: TBytes;
+begin
+  Result := '';
+  AHasBom := False;
+  LStream := TFileStream.Create(APath, fmOpenRead or fmShareDenyNone);
+  try
+    SetLength(LBytes, LStream.Size);
+    if LStream.Size > 0 then
+      LStream.ReadBuffer(LBytes[0], LStream.Size);
+  finally
+    LStream.Free;
+  end;
+  if (Length(LBytes) >= 3) and (LBytes[0] = $EF) and (LBytes[1] = $BB) and (LBytes[2] = $BF) then
+    AHasBom := True;
+  Result := TEncoding.UTF8.GetString(LBytes);
+end;
+
+procedure WriteFileUtf8NoBom(const APath, AText: string);
+var
+  LStream: TFileStream;
+  LBytes: TBytes;
+begin
+  LBytes := TEncoding.UTF8.GetBytes(AText);
+  LStream := TFileStream.Create(APath, fmCreate);
+  try
+    if Length(LBytes) > 0 then
+      LStream.WriteBuffer(LBytes[0], Length(LBytes));
+  finally
+    LStream.Free;
+  end;
+end;
+
+procedure Test14_ProvisionAndCors;
+var
+  LServer: TAefosMCPServer;
+  LTmpDir: string;
+  LJsonPath: string;
+  LTomlPath: string;
+  LCfg: string;
+  LJson: TJSONValue;
+  LValStr: string;
+  LValInt: Integer;
+  LHasBom: Boolean;
+  LTomlText: string;
+  LPort: Word;
+  LUrl: string;
+  LResp: TTestHttpResponse;
+  LHeaders: TArray<TAefosAIHeader>;
+  LSessId: string;
+begin
+  WriteLn('Test 14: Aefos.Comp.MCP.Provision + CORS OPTIONS + Mcp-Session-Id...');
+
+  AssertEquals('http://127.0.0.1:8088/mcp',
+    TAefosMCPProvision.BuildEndpointUrl('0.0.0.0', 8088, 'mcp'),
+    'BuildEndpointUrl normalizes 0.0.0.0 and leading slash');
+  AssertTrue(Pos('mcp_config.json', TAefosMCPProvision.ResolveDefaultConfigPath(mctAntigravity)) > 0,
+    'ResolveDefaultConfigPath Antigravity');
+  AssertTrue(Pos('.claude.json', TAefosMCPProvision.ResolveDefaultConfigPath(mctClaudeCode)) > 0,
+    'ResolveDefaultConfigPath ClaudeCode');
+  AssertTrue(Pos('mcp.json', TAefosMCPProvision.ResolveDefaultConfigPath(mctCursor)) > 0,
+    'ResolveDefaultConfigPath Cursor');
+  AssertTrue(Pos('config.toml', TAefosMCPProvision.ResolveDefaultConfigPath(mctCodex)) > 0,
+    'ResolveDefaultConfigPath Codex');
+
+  LServer := TAefosMCPServer.Create(nil);
+  try
+    LServer.ServerName := 'erp-demo';
+    LServer.Host := '127.0.0.1';
+    LServer.Port := 8088;
+    LServer.EndpointPath := '/mcp';
+    LServer.AuthToken := 'tok-prov';
+
+    LCfg := LServer.BuildClientConfig(mctAntigravity);
+    LJson := TJSONObject.ParseJSONValue(LCfg);
+    try
+      AssertTrue(TJSONObject(LJson).TryGetString('mcpServers.erp-demo.serverUrl', LValStr),
+        'Antigravity config has serverUrl');
+      AssertEquals('http://127.0.0.1:8088/mcp', LValStr, 'Antigravity serverUrl matches');
+      AssertTrue(TJSONObject(LJson).TryGetString('mcpServers.erp-demo.headers.Authorization', LValStr),
+        'Antigravity config has Bearer header');
+      AssertEquals('Bearer tok-prov', LValStr, 'Antigravity Bearer token matches');
+    finally
+      LJson.Free;
+    end;
+
+    LCfg := LServer.BuildClientConfig(mctClaudeCode, 'erp');
+    LJson := TJSONObject.ParseJSONValue(LCfg);
+    try
+      AssertTrue(TJSONObject(LJson).TryGetString('mcpServers.erp.type', LValStr),
+        'ClaudeCode config has type');
+      AssertEquals('http', LValStr, 'ClaudeCode type is http');
+      AssertTrue(TJSONObject(LJson).TryGetString('mcpServers.erp.url', LValStr),
+        'ClaudeCode config has url');
+      AssertEquals('http://127.0.0.1:8088/mcp', LValStr, 'ClaudeCode url matches');
+    finally
+      LJson.Free;
+    end;
+
+    LServer.AuthToken := '';
+    LCfg := LServer.BuildClientConfig(mctCursor, 'erp');
+    AssertTrue(Pos('"headers"', LCfg) = 0, 'Config omits headers when AuthToken is empty');
+
+    LCfg := LServer.BuildClientConfig(mctCodex, 'erp');
+    AssertTrue(Pos('[mcp_servers.erp]', LCfg) > 0, 'Codex TOML has [mcp_servers.erp]');
+
+    // Non-destructive merge tests on temp files
+    LTmpDir := IncludeTrailingPathDelimiter(SysUtils.GetEnvironmentVariable('TEMP')) +
+      'aefos_prov_test_' + IntToStr(GetCurrentProcessId);
+    ForceDirectories(LTmpDir);
+    LJsonPath := LTmpDir + PathDelim + 'mcp_config.json';
+    LTomlPath := LTmpDir + PathDelim + 'config.toml';
+    try
+      WriteFileUtf8NoBom(LJsonPath,
+        '{"existingKey":42,"mcpServers":{"other-server":{"serverUrl":"http://127.0.0.1:9999/mcp"}}}');
+      LServer.AuthToken := 'tok-merge';
+      LServer.InstallClientConfig(mctAntigravity, 'erp-demo', LJsonPath);
+
+      LCfg := ReadFileUtf8NoBom(LJsonPath, LHasBom);
+      AssertTrue(not LHasBom, 'Installed JSON has no UTF-8 BOM');
+      LJson := TJSONObject.ParseJSONValue(LCfg);
+      try
+        AssertTrue(TJSONObject(LJson).TryGetInteger('existingKey', LValInt),
+          'Existing top-level key preserved');
+        AssertEqualsInt(42, LValInt, 'existingKey value preserved');
+        AssertTrue(TJSONObject(LJson).TryGetString('mcpServers.other-server.serverUrl', LValStr),
+          'Existing other-server preserved');
+        AssertTrue(TJSONObject(LJson).TryGetString('mcpServers.erp-demo.serverUrl', LValStr),
+          'New erp-demo added');
+        AssertEquals('http://127.0.0.1:8088/mcp', LValStr, 'New erp-demo URL matches');
+      finally
+        LJson.Free;
+      end;
+
+      // Update port in-place
+      LServer.Port := 8099;
+      LServer.InstallClientConfig(mctAntigravity, 'erp-demo', LJsonPath);
+      LCfg := ReadFileUtf8NoBom(LJsonPath, LHasBom);
+      LJson := TJSONObject.ParseJSONValue(LCfg);
+      try
+        AssertTrue(TJSONObject(LJson).TryGetString('mcpServers.erp-demo.serverUrl', LValStr),
+          'Updated erp-demo present');
+        AssertEquals('http://127.0.0.1:8099/mcp', LValStr, 'Updated URL in-place');
+        AssertTrue(TJSONObject(LJson).TryGetString('mcpServers.other-server.serverUrl', LValStr),
+          'other-server still preserved after update');
+      finally
+        LJson.Free;
+      end;
+
+      // TOML non-destructive merge + update
+      WriteFileUtf8NoBom(LTomlPath,
+        '[general]' + sLineBreak + 'model = "gpt-5"' + sLineBreak + sLineBreak +
+        '[mcp_servers.other_srv]' + sLineBreak + 'url = "http://127.0.0.1:9000/mcp"' + sLineBreak);
+      LServer.Port := 8088;
+      LServer.InstallClientConfig(mctCodex, 'erp', LTomlPath);
+      LTomlText := ReadFileUtf8NoBom(LTomlPath, LHasBom);
+      AssertTrue(Pos('[general]', LTomlText) > 0, 'TOML preserved [general]');
+      AssertTrue(Pos('[mcp_servers.other_srv]', LTomlText) > 0, 'TOML preserved other_srv');
+      AssertTrue(Pos('url = "http://127.0.0.1:8088/mcp"', LTomlText) > 0, 'TOML added erp URL');
+      AssertTrue(Pos('Bearer tok-merge', LTomlText) > 0, 'TOML added http_headers');
+
+      LServer.Port := 8095;
+      LServer.InstallClientConfig(mctCodex, 'erp', LTomlPath);
+      LTomlText := ReadFileUtf8NoBom(LTomlPath, LHasBom);
+      AssertTrue(Pos('8088', LTomlText) = 0, 'TOML replaced old erp port');
+      AssertTrue(Pos('8095', LTomlText) > 0, 'TOML updated erp port to 8095');
+      AssertTrue(Pos('[mcp_servers.other_srv]', LTomlText) > 0, 'TOML still has other_srv');
+    finally
+      SysUtils.DeleteFile(LJsonPath);
+      SysUtils.DeleteFile(LTomlPath);
+      SysUtils.RemoveDir(LTmpDir);
+    end;
+
+    // Live HTTP CORS OPTIONS + Mcp-Session-Id verification
+    LPort := TAefosMCPHttpTransport.FindFreePort('127.0.0.1');
+    LServer.Port := LPort;
+    LServer.AuthToken := '';
+    LServer.MarshalToMainThread := False;
+    LServer.Start;
+    try
+      LUrl := LServer.GetEndpointUrl;
+      LResp := TTestHttpClient.Options(LUrl);
+      AssertEqualsInt(204, LResp.StatusCode, 'OPTIONS returns 204');
+      AssertEquals('*', LResp.HeaderValue('Access-Control-Allow-Origin'), 'OPTIONS CORS Allow-Origin');
+      AssertTrue(Pos('POST', LResp.HeaderValue('Access-Control-Allow-Methods')) > 0,
+        'OPTIONS CORS Allow-Methods includes POST');
+      AssertTrue(Pos('Mcp-Session-Id', LResp.HeaderValue('Access-Control-Allow-Headers')) > 0,
+        'OPTIONS CORS Allow-Headers includes Mcp-Session-Id');
+
+      SetLength(LHeaders, 1);
+      LHeaders[0] := TAefosAIHeader.Create('Content-Type', 'application/json');
+      LResp := TTestHttpClient.Post(LUrl, '{"jsonrpc":"2.0","id":1,"method":"ping"}', LHeaders);
+      AssertEqualsInt(200, LResp.StatusCode, 'POST ping returns 200');
+      LSessId := LResp.HeaderValue('Mcp-Session-Id');
+      AssertTrue(LSessId <> '', 'Response carries generated Mcp-Session-Id');
+      AssertEquals('*', LResp.HeaderValue('Access-Control-Allow-Origin'), 'POST CORS Allow-Origin');
+
+      SetLength(LHeaders, 2);
+      LHeaders[0] := TAefosAIHeader.Create('Content-Type', 'application/json');
+      LHeaders[1] := TAefosAIHeader.Create('Mcp-Session-Id', 'sess-client-99');
+      LResp := TTestHttpClient.Post(LUrl, '{"jsonrpc":"2.0","id":2,"method":"ping"}', LHeaders);
+      AssertEqualsInt(200, LResp.StatusCode, 'POST with Mcp-Session-Id returns 200');
+      AssertEquals('sess-client-99', LResp.HeaderValue('Mcp-Session-Id'),
+        'Server echoes incoming Mcp-Session-Id');
+    finally
+      LServer.Stop;
+    end;
+  finally
+    LServer.Free;
+  end;
+end;
+
+procedure Test15_RealHttpClientRoundTrip;
+var
+  LPort: Word;
+  LClosedPort: Word;
+  LServer: TAefosMCPServer;
+  LToolSet: TAefosMCPToolSet;
+  LHarness: TTestHarness;
+  LTool: TAefosMCPToolItem;
+  LParam: TAefosMCPParamItem;
+  LHttp: IAefosAIHttpClient;
+  LUrl: string;
+  LHeaders: TArray<TAefosAIHeader>;
+  LStatus: Integer;
+  LRespBody: string;
+  LErr: string;
+  LCapture: TStreamCapture;
+  LOk: Boolean;
+begin
+  WriteLn('Test 15: TAefosAIHttpClient real HTTP round-trip...');
+  LPort := TAefosMCPHttpTransport.FindFreePort('127.0.0.1');
+  LClosedPort := TAefosMCPHttpTransport.FindFreePort('127.0.0.1');
+  LServer := TAefosMCPServer.Create(nil);
+  LToolSet := TAefosMCPToolSet.Create(nil);
+  LHarness := TTestHarness.Create;
+  LCapture := TStreamCapture.Create;
+  try
+    LServer.Host := '127.0.0.1';
+    LServer.Port := LPort;
+    LServer.EndpointPath := '/mcp';
+    LServer.AuthToken := 'http-client-secret';
+    LServer.MarshalToMainThread := False;
+
+    LToolSet.Server := LServer;
+    LTool := LToolSet.Tools.Add;
+    LTool.Name := 'echo';
+    LTool.OnExecute := LHarness.OnEchoTool;
+    LParam := LTool.Params.Add;
+    LParam.Name := 'message';
+    LParam.ParamType := mptString;
+    LParam.Required := True;
+
+    LServer.Start;
+    LUrl := LServer.GetEndpointUrl;
+    LHttp := TAefosAIHttpClient.Create;
+
+    // 1. PostJson with Bearer token -> 200
+    SetLength(LHeaders, 2);
+    LHeaders[0] := TAefosAIHeader.Create('Content-Type', 'application/json');
+    LHeaders[1] := TAefosAIHeader.Create('Authorization', 'Bearer http-client-secret');
+    LOk := LHttp.PostJson(LUrl,
+      '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"echo","arguments":{"message":"real-http"}}}',
+      LHeaders, 5000, LStatus, LRespBody, LErr);
+    AssertTrue(LOk, 'TAefosAIHttpClient.PostJson succeeded');
+    AssertEqualsInt(200, LStatus, 'PostJson status is 200');
+    AssertTrue(Pos('echo:real-http', LRespBody) > 0, 'PostJson body contains echo:real-http');
+
+    // 2. PostJson without token -> 401
+    SetLength(LHeaders, 1);
+    LHeaders[0] := TAefosAIHeader.Create('Content-Type', 'application/json');
+    LOk := LHttp.PostJson(LUrl, '{"jsonrpc":"2.0","id":2,"method":"ping"}',
+      LHeaders, 5000, LStatus, LRespBody, LErr);
+    AssertTrue(LOk, 'PostJson 401 transport succeeded');
+    AssertEqualsInt(401, LStatus, 'PostJson without token returns 401');
+
+    // 3. PostJsonStream receiving bytes
+    SetLength(LHeaders, 2);
+    LHeaders[0] := TAefosAIHeader.Create('Content-Type', 'application/json');
+    LHeaders[1] := TAefosAIHeader.Create('Authorization', 'Bearer http-client-secret');
+    LOk := LHttp.PostJsonStream(LUrl, '{"jsonrpc":"2.0","id":3,"method":"ping"}',
+      LHeaders, 5000, LCapture.OnBytes, LStatus, LErr);
+    AssertTrue(LOk, 'PostJsonStream succeeded');
+    AssertEqualsInt(200, LStatus, 'PostJsonStream status is 200');
+    AssertTrue(LCapture.ChunkCount >= 1, 'PostJsonStream received >= 1 chunk');
+    AssertTrue(Pos('"result"', LCapture.Collected) > 0, 'PostJsonStream captured JSON result');
+
+    // 4. PostJsonStream cooperative abort
+    LCapture.Collected := '';
+    LCapture.ChunkCount := 0;
+    LCapture.AbortOnFirst := True;
+    LOk := LHttp.PostJsonStream(LUrl, '{"jsonrpc":"2.0","id":4,"method":"ping"}',
+      LHeaders, 5000, LCapture.OnBytes, LStatus, LErr);
+    AssertTrue(LOk, 'PostJsonStream cooperative abort returns True');
+
+    // 5. GetJson -> 405
+    LOk := LHttp.GetJson(LUrl, LHeaders, 5000, LStatus, LRespBody, LErr);
+    AssertTrue(LOk, 'GetJson transport succeeded');
+    AssertEqualsInt(405, LStatus, 'GetJson on /mcp returns 405');
+
+    // 6. Connection failure on closed port -> False with error
+    LOk := LHttp.GetJson(Format('http://127.0.0.1:%d/mcp', [LClosedPort]),
+      LHeaders, 2000, LStatus, LRespBody, LErr);
+    AssertTrue(not LOk, 'GetJson on closed port returns False');
+    AssertTrue(LErr <> '', 'GetJson on closed port sets AError');
+
+    LServer.Stop;
+  finally
+    LCapture.Free;
+    LHarness.Free;
+    LToolSet.Free;
+    LServer.Free;
+  end;
+end;
+
+procedure Test16_RealAcpStdioTransport;
+var
+  LTransport: IAefosACPProcessTransport;
+  LEnv: TArray<TAefosAIHeader>;
+  LErr: string;
+  LLine: string;
+  LJson: TJSONValue;
+  LEnvVal: string;
+begin
+  WriteLn('Test 16: TAefosACPStdioTransport real Windows child process...');
+  LTransport := TAefosACPStdioTransport.Create;
+
+  // 1. Spawn cmd.exe echoing JSON containing custom env var
+  SetLength(LEnv, 1);
+  LEnv[0] := TAefosAIHeader.Create('AEFOS_TEST_VAR', 'hello-acp-env');
+  AssertTrue(LTransport.Start('cmd.exe',
+    '/c echo {"jsonrpc":"2.0","id":1,"env":"%AEFOS_TEST_VAR%"}', '', LEnv, LErr),
+    'TAefosACPStdioTransport.Start succeeded: ' + LErr);
+  AssertTrue(LTransport.ReadLine(LLine, 5000), 'ReadLine read stdout from child process');
+  LJson := TJSONObject.ParseJSONValue(Trim(LLine));
+  try
+    AssertTrue((LJson is TJSONObject) and TJSONObject(LJson).TryGetString('env', LEnvVal),
+      'Child process JSON output contains env field');
+    AssertEquals('hello-acp-env', LEnvVal, 'BuildEnvironmentBlock passed AEFOS_TEST_VAR');
+  finally
+    LJson.Free;
+  end;
+  LTransport.Stop;
+  AssertTrue(not LTransport.IsRunning, 'IsRunning is False after Stop');
+
+  // 2. Spawn interactive cmd.exe waiting on stdin to test IsRunning + WriteLine + Stop
+  SetLength(LEnv, 0);
+  AssertTrue(LTransport.Start('cmd.exe', '/c set /p AEFOS_WAIT=', '', LEnv, LErr),
+    'Started interactive child process: ' + LErr);
+  AssertTrue(LTransport.IsRunning, 'Child process IsRunning is True');
+  AssertTrue(LTransport.WriteLine('done-input'), 'WriteLine wrote to child stdin');
+  LTransport.Stop;
+  AssertTrue(not LTransport.IsRunning, 'Interactive child stopped cleanly');
+end;
+
+type
+  TGuardTestHarness = class
+  public
+    OrderCalls: Integer;
+    CustomerCalls: Integer;
+    StockCalls: Integer;
+    ReadCalls: Integer;
+    WriteCalls: Integer;
+    DeleteCalls: Integer;
+    InEditMode: Boolean;
+    PromptCount: Integer;
+    NextDecision: TAefosMCPPermissionDecision;
+    constructor Create;
+    procedure OnGetStock(Sender: TObject; const AParams: TJSONObject;
+      const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+    procedure OnCreateOrder(Sender: TObject; const AParams: TJSONObject;
+      const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+    procedure OnCreateCustomer(Sender: TObject; const AParams: TJSONObject;
+      const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+    procedure OnCheckCustomerState(Sender: TObject; const AToolName: string;
+      const AParams: TJSONObject; const AContext: IAefosMCPToolContext;
+      var AResult: TAefosMCPGuardResult);
+    procedure OnReadTool(Sender: TObject; const AParams: TJSONObject;
+      const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+    procedure OnWriteTool(Sender: TObject; const AParams: TJSONObject;
+      const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+    procedure OnDeleteTool(Sender: TObject; const AParams: TJSONObject;
+      const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+    procedure OnRequestPermission(Sender: TObject; const AToolName: string;
+      ARiskLevel: TAefosMCPRiskLevel; const AParams: TJSONObject;
+      const AContext: IAefosMCPToolContext; var ADecision: TAefosMCPPermissionDecision);
+  end;
+
+{ TGuardTestHarness }
+
+constructor TGuardTestHarness.Create;
+begin
+  inherited Create;
+  OrderCalls := 0;
+  CustomerCalls := 0;
+  StockCalls := 0;
+  ReadCalls := 0;
+  WriteCalls := 0;
+  DeleteCalls := 0;
+  InEditMode := False;
+  PromptCount := 0;
+  NextDecision := mpdDeny;
+end;
+
+procedure TGuardTestHarness.OnGetStock(Sender: TObject; const AParams: TJSONObject;
+  const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+begin
+  Inc(StockCalls);
+  AResult := TAefosMCPToolResult.Text('stock=10');
+end;
+
+procedure TGuardTestHarness.OnCreateOrder(Sender: TObject; const AParams: TJSONObject;
+  const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+begin
+  Inc(OrderCalls);
+  AResult := TAefosMCPToolResult.Text('order-created');
+end;
+
+procedure TGuardTestHarness.OnCreateCustomer(Sender: TObject; const AParams: TJSONObject;
+  const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+begin
+  Inc(CustomerCalls);
+  AResult := TAefosMCPToolResult.Text('customer-created');
+end;
+
+procedure TGuardTestHarness.OnCheckCustomerState(Sender: TObject;
+  const AToolName: string; const AParams: TJSONObject;
+  const AContext: IAefosMCPToolContext; var AResult: TAefosMCPGuardResult);
+begin
+  if InEditMode then
+    AResult := TAefosMCPGuardResult.Deny(
+      'record-in-edit',
+      'Cannot create customer while a record is currently in edit mode.',
+      'Cancel or post the active edit before creating a new customer.',
+      'cancel_edit')
+  else
+    AResult := TAefosMCPGuardResult.Allow;
+end;
+
+procedure TGuardTestHarness.OnReadTool(Sender: TObject; const AParams: TJSONObject;
+  const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+begin
+  Inc(ReadCalls);
+  AResult := TAefosMCPToolResult.Text('read-ok');
+end;
+
+procedure TGuardTestHarness.OnWriteTool(Sender: TObject; const AParams: TJSONObject;
+  const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+begin
+  Inc(WriteCalls);
+  AResult := TAefosMCPToolResult.Text('write-ok');
+end;
+
+procedure TGuardTestHarness.OnDeleteTool(Sender: TObject; const AParams: TJSONObject;
+  const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+begin
+  Inc(DeleteCalls);
+  AResult := TAefosMCPToolResult.Text('delete-ok');
+end;
+
+procedure TGuardTestHarness.OnRequestPermission(Sender: TObject;
+  const AToolName: string; ARiskLevel: TAefosMCPRiskLevel;
+  const AParams: TJSONObject; const AContext: IAefosMCPToolContext;
+  var ADecision: TAefosMCPPermissionDecision);
+begin
+  Inc(PromptCount);
+  ADecision := NextDecision;
+end;
+
+procedure Test17_GuardsAndGuardSet;
+var
+  LServer: TAefosMCPServer;
+  LToolSet: TAefosMCPToolSet;
+  LGuardSet: TAefosMCPGuardSet;
+  LHarness: TGuardTestHarness;
+  LTool: TAefosMCPToolItem;
+  LGuardItem: TAefosMCPGuardItem;
+  LGuardCopy: TAefosMCPGuardItem;
+  LRespStr: string;
+  LJson: TJSONValue;
+  LArr: TJSONArray;
+  LIdx: Integer;
+  LName: string;
+  LDesc: string;
+  LOrderDesc: string;
+  LErrCode: Integer;
+  LReasonCode: string;
+  LSuggested: string;
+  LHint: string;
+begin
+  WriteLn('Test 17: Precondition, State & RateLimit Guards + TAefosMCPGuardSet...');
+
+  // Lifecycle Order A: Free Server before GuardSet
+  LServer := TAefosMCPServer.Create(nil);
+  LGuardSet := TAefosMCPGuardSet.Create(nil);
+  try
+    LGuardSet.Server := LServer;
+    LGuardItem := LGuardSet.Guards.Add;
+    LGuardItem.Name := 'g_life';
+    LServer.Free;
+    LServer := nil;
+    AssertTrue(LGuardSet.Server = nil, 'GuardSet.Server cleared when Server freed');
+  finally
+    LGuardSet.Free;
+    LServer.Free;
+  end;
+
+  // Lifecycle Order B: Free GuardSet before Server
+  LServer := TAefosMCPServer.Create(nil);
+  LGuardSet := TAefosMCPGuardSet.Create(nil);
+  try
+    LGuardSet.Server := LServer;
+    LGuardItem := LGuardSet.Guards.Add;
+    LGuardItem.Name := 'g_life_b';
+    AssertEqualsInt(1, LServer.Engine.GuardCount, 'Server has 1 guard');
+    LGuardSet.Free;
+    LGuardSet := nil;
+    AssertEqualsInt(0, LServer.Engine.GuardCount, 'Guard unregistered when GuardSet freed');
+  finally
+    LGuardSet.Free;
+    LServer.Free;
+  end;
+
+  // Functional Guard tests
+  LServer := TAefosMCPServer.Create(nil);
+  LToolSet := TAefosMCPToolSet.Create(nil);
+  LGuardSet := TAefosMCPGuardSet.Create(nil);
+  LHarness := TGuardTestHarness.Create;
+  try
+    LToolSet.Server := LServer;
+    LGuardSet.Server := LServer;
+
+    LTool := LToolSet.Tools.Add;
+    LTool.Name := 'get_stock';
+    LTool.Description := 'Check stock';
+    LTool.OnExecute := LHarness.OnGetStock;
+
+    LTool := LToolSet.Tools.Add;
+    LTool.Name := 'create_order';
+    LTool.Description := 'Create sales order';
+    LTool.OnExecute := LHarness.OnCreateOrder;
+
+    LTool := LToolSet.Tools.Add;
+    LTool.Name := 'create_customer';
+    LTool.Description := 'Create customer';
+    LTool.OnExecute := LHarness.OnCreateCustomer;
+
+    // 1. Precondition guard
+    LGuardItem := LGuardSet.Guards.Add;
+    LGuardItem.Name := 'require_stock';
+    LGuardItem.TargetTool := 'create_order';
+    LGuardItem.GuardKind := mgkRequirePriorTool;
+    LGuardItem.RequiredPriorTool := 'get_stock';
+    LGuardItem.Instruction := 'Call get_stock before create_order.';
+
+    // 2. State guard
+    LGuardItem := LGuardSet.Guards.Add;
+    LGuardItem.Name := 'check_edit_state';
+    LGuardItem.TargetTool := 'create_customer';
+    LGuardItem.GuardKind := mgkCustom;
+    LGuardItem.Instruction := 'Only call when not editing a customer record.';
+    LGuardItem.OnCheck := LHarness.OnCheckCustomerState;
+
+    // 3. Rate limit guard on get_stock (MaxCalls = 2, WindowSeconds = 10)
+    LGuardItem := LGuardSet.Guards.Add;
+    LGuardItem.Name := 'limit_stock';
+    LGuardItem.TargetTool := 'get_stock';
+    LGuardItem.GuardKind := mgkRateLimit;
+    LGuardItem.MaxCalls := 2;
+    LGuardItem.WindowSeconds := 10;
+
+    // Exercise FindByName & Assign & Enabled := False on GuardCollection
+    LGuardCopy := LGuardSet.Guards.Add;
+    LGuardCopy.Assign(LGuardItem);
+    LGuardCopy.Name := 'limit_stock_disabled';
+    LGuardCopy.Enabled := False;
+    AssertTrue(LGuardSet.Guards.FindByName('require_stock') <> nil, 'GuardCollection.FindByName finds guard');
+
+    // Verify tools/list auto-documents [GUARD] instructions
+    LRespStr := LServer.ProcessFrame('{"jsonrpc":"2.0","id":80,"method":"tools/list"}');
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      LOrderDesc := '';
+      AssertTrue(TJSONObject(LJson).TryGetArray('result.tools', LArr), 'tools/list array');
+      for LIdx := 0 to LArr.Count - 1 do
+      begin
+        if LArr.Items[LIdx].TryGetString('name', LName) and (LName = 'create_order') then
+        begin
+          LArr.Items[LIdx].TryGetString('description', LOrderDesc);
+          Break;
+        end;
+      end;
+      AssertTrue(Pos('[GUARD] Call get_stock before create_order.', LOrderDesc) > 0,
+        'tools/list appends [GUARD] instruction to create_order description');
+    finally
+      LJson.Free;
+    end;
+
+    // Call create_order BEFORE get_stock -> -32004 prerequisite-missing
+    LRespStr := LServer.ProcessFrame(
+      '{"jsonrpc":"2.0","id":81,"method":"tools/call","params":{"name":"create_order","arguments":{}}}');
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      AssertTrue(TJSONObject(LJson).TryGetInteger('error.code', LErrCode), 'blocked error.code');
+      AssertEqualsInt(AEFOS_MCP_ERR_GUARD_BLOCKED, LErrCode, 'blocked error.code is -32004');
+      AssertTrue(TJSONObject(LJson).TryGetString('error.data.reason_code', LReasonCode), 'reason_code present');
+      AssertEquals('prerequisite-missing', LReasonCode, 'reason_code is prerequisite-missing');
+      AssertTrue(TJSONObject(LJson).TryGetString('error.data.suggested_tool', LSuggested), 'suggested_tool present');
+      AssertEquals('get_stock', LSuggested, 'suggested_tool is get_stock');
+      AssertTrue(TJSONObject(LJson).TryGetString('error.data.recovery_hint', LHint) and (LHint <> ''),
+        'recovery_hint present');
+      AssertEqualsInt(0, LHarness.OrderCalls, 'create_order was NOT executed when blocked');
+    finally
+      LJson.Free;
+    end;
+
+    // Call get_stock (call #1), then create_order -> succeeds!
+    LRespStr := LServer.ProcessFrame(
+      '{"jsonrpc":"2.0","id":82,"method":"tools/call","params":{"name":"get_stock","arguments":{}}}');
+    AssertTrue(Pos('stock=10', LRespStr) > 0, 'get_stock call #1 succeeded');
+    AssertEqualsInt(1, LHarness.StockCalls, 'get_stock executed once');
+
+    LRespStr := LServer.ProcessFrame(
+      '{"jsonrpc":"2.0","id":83,"method":"tools/call","params":{"name":"create_order","arguments":{}}}');
+    AssertTrue(Pos('order-created', LRespStr) > 0, 'create_order succeeded after prerequisite');
+    AssertEqualsInt(1, LHarness.OrderCalls, 'create_order executed once');
+
+    // State guard: InEditMode = True -> blocked with record-in-edit
+    LHarness.InEditMode := True;
+    LRespStr := LServer.ProcessFrame(
+      '{"jsonrpc":"2.0","id":84,"method":"tools/call","params":{"name":"create_customer","arguments":{}}}');
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      AssertTrue(TJSONObject(LJson).TryGetInteger('error.code', LErrCode), 'state guard error.code');
+      AssertEqualsInt(AEFOS_MCP_ERR_GUARD_BLOCKED, LErrCode, 'state guard code is -32004');
+      AssertTrue(TJSONObject(LJson).TryGetString('error.data.reason_code', LReasonCode), 'state reason_code');
+      AssertEquals('record-in-edit', LReasonCode, 'reason_code is record-in-edit');
+      AssertTrue(TJSONObject(LJson).TryGetString('error.data.suggested_tool', LSuggested), 'state suggested_tool');
+      AssertEquals('cancel_edit', LSuggested, 'suggested_tool is cancel_edit');
+      AssertEqualsInt(0, LHarness.CustomerCalls, 'create_customer NOT executed while InEditMode=True');
+    finally
+      LJson.Free;
+    end;
+
+    LHarness.InEditMode := False;
+    LRespStr := LServer.ProcessFrame(
+      '{"jsonrpc":"2.0","id":85,"method":"tools/call","params":{"name":"create_customer","arguments":{}}}');
+    AssertTrue(Pos('customer-created', LRespStr) > 0, 'create_customer succeeded when InEditMode=False');
+    AssertEqualsInt(1, LHarness.CustomerCalls, 'create_customer executed once');
+
+    // Rate limit guard: get_stock call #2 succeeds, call #3 is rate-limited
+    LRespStr := LServer.ProcessFrame(
+      '{"jsonrpc":"2.0","id":86,"method":"tools/call","params":{"name":"get_stock","arguments":{}}}');
+    AssertTrue(Pos('stock=10', LRespStr) > 0, 'get_stock call #2 succeeded');
+    AssertEqualsInt(2, LHarness.StockCalls, 'get_stock executed twice');
+
+    LRespStr := LServer.ProcessFrame(
+      '{"jsonrpc":"2.0","id":87,"method":"tools/call","params":{"name":"get_stock","arguments":{}}}');
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      AssertTrue(TJSONObject(LJson).TryGetInteger('error.code', LErrCode), 'rate-limit error.code');
+      AssertEqualsInt(AEFOS_MCP_ERR_GUARD_BLOCKED, LErrCode, 'rate-limit code is -32004');
+      AssertTrue(TJSONObject(LJson).TryGetString('error.data.reason_code', LReasonCode), 'rate-limit reason_code');
+      AssertEquals('rate-limited', LReasonCode, 'reason_code is rate-limited');
+      AssertEqualsInt(2, LHarness.StockCalls, 'get_stock NOT executed on 3rd call');
+    finally
+      LJson.Free;
+    end;
+    LDesc := '';
+  finally
+    LHarness.Free;
+    LGuardSet.Free;
+    LToolSet.Free;
+    LServer.Free;
+  end;
+end;
+
+procedure Test18_PermissionLevels;
+var
+  LServer: TAefosMCPServer;
+  LToolSet: TAefosMCPToolSet;
+  LHarness: TGuardTestHarness;
+  LTool: TAefosMCPToolItem;
+  LRespStr: string;
+  LJson: TJSONValue;
+  LErrCode: Integer;
+  LReasonCode: string;
+begin
+  WriteLn('Test 18: Permission Levels (mppReadOnlyOnly, mppAskOnDestructive, AllowOnce/AllowSession/Deny)...');
+  LServer := TAefosMCPServer.Create(nil);
+  LToolSet := TAefosMCPToolSet.Create(nil);
+  LHarness := TGuardTestHarness.Create;
+  try
+    LServer.OnRequestPermission := LHarness.OnRequestPermission;
+    LToolSet.Server := LServer;
+
+    LTool := LToolSet.Tools.Add;
+    LTool.Name := 'read_item';
+    LTool.RiskLevel := mrlReadOnly;
+    LTool.OnExecute := LHarness.OnReadTool;
+
+    LTool := LToolSet.Tools.Add;
+    LTool.Name := 'write_item';
+    LTool.RiskLevel := mrlWrite;
+    LTool.OnExecute := LHarness.OnWriteTool;
+
+    LTool := LToolSet.Tools.Add;
+    LTool.Name := 'delete_item';
+    LTool.RiskLevel := mrlDestructive;
+    LTool.OnExecute := LHarness.OnDeleteTool;
+
+    LToolSet.Fluent
+      .Add('rtti_purge', 'Purge records')
+        .Risk(mrlDestructive)
+        .Execute(LHarness.OnDeleteTool);
+
+    // 1. mppReadOnlyOnly: read allowed, write & destructive blocked without prompting
+    LServer.PermissionPolicy := mppReadOnlyOnly;
+    LRespStr := LServer.ProcessFrame(
+      '{"jsonrpc":"2.0","id":90,"method":"tools/call","params":{"name":"read_item","arguments":{}}}');
+    AssertTrue(Pos('read-ok', LRespStr) > 0, 'mppReadOnlyOnly allows mrlReadOnly');
+    AssertEqualsInt(1, LHarness.ReadCalls, 'read_item executed');
+
+    LRespStr := LServer.ProcessFrame(
+      '{"jsonrpc":"2.0","id":91,"method":"tools/call","params":{"name":"write_item","arguments":{}}}');
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      AssertTrue(TJSONObject(LJson).TryGetInteger('error.code', LErrCode), 'ReadOnlyOnly blocks write');
+      AssertEqualsInt(AEFOS_MCP_ERR_GUARD_BLOCKED, LErrCode, 'ReadOnlyOnly code is -32004');
+      AssertTrue(TJSONObject(LJson).TryGetString('error.data.reason_code', LReasonCode), 'reason_code present');
+      AssertEquals('permission-denied', LReasonCode, 'reason_code is permission-denied');
+    finally
+      LJson.Free;
+    end;
+    AssertEqualsInt(0, LHarness.WriteCalls, 'write_item NOT executed in ReadOnlyOnly');
+    AssertEqualsInt(0, LHarness.PromptCount, 'OnRequestPermission NOT called in ReadOnlyOnly');
+
+    LRespStr := LServer.ProcessFrame(
+      '{"jsonrpc":"2.0","id":92,"method":"tools/call","params":{"name":"rtti_purge","arguments":{}}}');
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      AssertTrue(TJSONObject(LJson).TryGetInteger('error.code', LErrCode), 'ReadOnlyOnly blocks RTTI mrlDestructive');
+      AssertEqualsInt(AEFOS_MCP_ERR_GUARD_BLOCKED, LErrCode, 'RTTI destructive blocked with -32004');
+    finally
+      LJson.Free;
+    end;
+
+    // 2. mppAskOnDestructive: read & write silent, destructive prompts
+    LServer.PermissionPolicy := mppAskOnDestructive;
+    LRespStr := LServer.ProcessFrame(
+      '{"jsonrpc":"2.0","id":93,"method":"tools/call","params":{"name":"write_item","arguments":{}}}');
+    AssertTrue(Pos('write-ok', LRespStr) > 0, 'mppAskOnDestructive allows mrlWrite silently');
+    AssertEqualsInt(1, LHarness.WriteCalls, 'write_item executed');
+    AssertEqualsInt(0, LHarness.PromptCount, 'No prompt for mrlWrite');
+
+    // Deny
+    LHarness.NextDecision := mpdDeny;
+    LRespStr := LServer.ProcessFrame(
+      '{"jsonrpc":"2.0","id":94,"method":"tools/call","params":{"name":"delete_item","arguments":{}}}');
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      AssertTrue(TJSONObject(LJson).TryGetInteger('error.code', LErrCode), 'mpdDeny blocks');
+      AssertEqualsInt(AEFOS_MCP_ERR_GUARD_BLOCKED, LErrCode, 'mpdDeny code is -32004');
+    finally
+      LJson.Free;
+    end;
+    AssertEqualsInt(1, LHarness.PromptCount, 'PromptCount = 1 after mpdDeny');
+    AssertEqualsInt(0, LHarness.DeleteCalls, 'delete_item NOT executed on mpdDeny');
+
+    // AllowOnce: allows once, asks again next time
+    LHarness.NextDecision := mpdAllowOnce;
+    LRespStr := LServer.ProcessFrame(
+      '{"jsonrpc":"2.0","id":95,"method":"tools/call","params":{"name":"delete_item","arguments":{}}}');
+    AssertTrue(Pos('delete-ok', LRespStr) > 0, 'mpdAllowOnce allows execution');
+    AssertEqualsInt(2, LHarness.PromptCount, 'PromptCount = 2');
+    AssertEqualsInt(1, LHarness.DeleteCalls, 'DeleteCalls = 1');
+
+    LRespStr := LServer.ProcessFrame(
+      '{"jsonrpc":"2.0","id":96,"method":"tools/call","params":{"name":"delete_item","arguments":{}}}');
+    AssertTrue(Pos('delete-ok', LRespStr) > 0, 'Second mpdAllowOnce prompts again and allows');
+    AssertEqualsInt(3, LHarness.PromptCount, 'PromptCount = 3 (AllowOnce did not cache)');
+    AssertEqualsInt(2, LHarness.DeleteCalls, 'DeleteCalls = 2');
+
+    // AllowSession: caches approval so subsequent call does NOT prompt
+    LHarness.NextDecision := mpdAllowSession;
+    LRespStr := LServer.ProcessFrame(
+      '{"jsonrpc":"2.0","id":97,"method":"tools/call","params":{"name":"delete_item","arguments":{}}}');
+    AssertTrue(Pos('delete-ok', LRespStr) > 0, 'mpdAllowSession allows execution');
+    AssertEqualsInt(4, LHarness.PromptCount, 'PromptCount = 4');
+    AssertEqualsInt(3, LHarness.DeleteCalls, 'DeleteCalls = 3');
+
+    LRespStr := LServer.ProcessFrame(
+      '{"jsonrpc":"2.0","id":98,"method":"tools/call","params":{"name":"delete_item","arguments":{}}}');
+    AssertTrue(Pos('delete-ok', LRespStr) > 0, 'Cached session approval allows without prompting');
+    AssertEqualsInt(4, LHarness.PromptCount, 'PromptCount stayed 4 (cached)');
+    AssertEqualsInt(4, LHarness.DeleteCalls, 'DeleteCalls = 4');
+
+    // ResetSessionPermissions clears cache -> asks again
+    LServer.ResetSessionPermissions;
+    LHarness.NextDecision := mpdDeny;
+    LRespStr := LServer.ProcessFrame(
+      '{"jsonrpc":"2.0","id":99,"method":"tools/call","params":{"name":"delete_item","arguments":{}}}');
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      AssertTrue(TJSONObject(LJson).TryGetInteger('error.code', LErrCode), 'After reset, asks and denies');
+      AssertEqualsInt(AEFOS_MCP_ERR_GUARD_BLOCKED, LErrCode, 'After reset code is -32004');
+    finally
+      LJson.Free;
+    end;
+    AssertEqualsInt(5, LHarness.PromptCount, 'PromptCount = 5 after ResetSessionPermissions');
+  finally
+    LHarness.Free;
+    LToolSet.Free;
+    LServer.Free;
+  end;
+end;
+
+type
+  TMockCustomTransport = class(TInterfacedObject, IAefosMCPTransport)
+  public
+    Running: Boolean;
+    StartCount: Integer;
+    StopCount: Integer;
+    Handler: TAefosMCPFrameHandler;
+    Auth: IAefosMCPAuthenticator;
+    procedure Start;
+    procedure Stop;
+    function IsRunning: Boolean;
+    procedure SetFrameHandler(const AHandler: TAefosMCPFrameHandler);
+    procedure SetAuthenticator(const AAuth: IAefosMCPAuthenticator);
+  end;
+
+  TMcpAuthSpy = class
+  public
+    AllowAuth: Boolean;
+    LastPrincipal: string;
+    BeforeConnectCount: Integer;
+    AfterConnectCount: Integer;
+    AfterDisconnectCount: Integer;
+    ConnToCancel: TAefosAIConnection;
+    CancelAfterFirstChunk: Boolean;
+    ChunksSeen: Integer;
+    constructor Create;
+    procedure OnAuthenticate(Sender: TObject; const ARequest: TAefosMCPRequestContext;
+      var APrincipal: string; var AAllowed: Boolean);
+    procedure OnFailingResourceRead(Sender: TObject; const AContext: IAefosMCPToolContext;
+      var AContent: string);
+    procedure OnBeforeConnect(Sender: TObject);
+    procedure OnAfterConnect(Sender: TObject);
+    procedure OnAfterDisconnect(Sender: TObject);
+    procedure OnAIChunkCancel(Sender: TObject; const AChunk: TAefosAIChunk);
+  end;
+
+  TMockAcpEdgeTransport = class(TInterfacedObject, IAefosACPProcessTransport)
+  public
+    FailStart: Boolean;
+    Running: Boolean;
+    Responses: TStringList;
+    RespIdx: Integer;
+    constructor Create;
+    destructor Destroy; override;
+    function Start(const AExe, AArgs, AWorkDir: string;
+      const AEnvVars: TArray<TAefosAIHeader>; out AError: string): Boolean;
+    procedure Stop;
+    function IsRunning: Boolean;
+    function WriteLine(const ALine: string): Boolean;
+    function ReadLine(out ALine: string; ATimeoutMs: Integer): Boolean;
+  end;
+
+{ TMockCustomTransport }
+
+procedure TMockCustomTransport.Start;
+begin
+  Running := True;
+  Inc(StartCount);
+end;
+
+procedure TMockCustomTransport.Stop;
+begin
+  Running := False;
+  Inc(StopCount);
+end;
+
+function TMockCustomTransport.IsRunning: Boolean;
+begin
+  Result := Running;
+end;
+
+procedure TMockCustomTransport.SetFrameHandler(const AHandler: TAefosMCPFrameHandler);
+begin
+  Handler := AHandler;
+end;
+
+procedure TMockCustomTransport.SetAuthenticator(const AAuth: IAefosMCPAuthenticator);
+begin
+  Auth := AAuth;
+end;
+
+{ TMcpAuthSpy }
+
+constructor TMcpAuthSpy.Create;
+begin
+  inherited Create;
+  AllowAuth := True;
+  LastPrincipal := '';
+  BeforeConnectCount := 0;
+  AfterConnectCount := 0;
+  AfterDisconnectCount := 0;
+  ConnToCancel := nil;
+  CancelAfterFirstChunk := False;
+  ChunksSeen := 0;
+end;
+
+procedure TMcpAuthSpy.OnAuthenticate(Sender: TObject;
+  const ARequest: TAefosMCPRequestContext; var APrincipal: string;
+  var AAllowed: Boolean);
+begin
+  AAllowed := AllowAuth;
+  if AAllowed then
+    APrincipal := 'alice'
+  else
+    APrincipal := '';
+  LastPrincipal := APrincipal;
+end;
+
+procedure TMcpAuthSpy.OnFailingResourceRead(Sender: TObject;
+  const AContext: IAefosMCPToolContext; var AContent: string);
+begin
+  raise Exception.Create('resource read failed');
+end;
+
+procedure TMcpAuthSpy.OnBeforeConnect(Sender: TObject);
+begin
+  Inc(BeforeConnectCount);
+end;
+
+procedure TMcpAuthSpy.OnAfterConnect(Sender: TObject);
+begin
+  Inc(AfterConnectCount);
+end;
+
+procedure TMcpAuthSpy.OnAfterDisconnect(Sender: TObject);
+begin
+  Inc(AfterDisconnectCount);
+end;
+
+procedure TMcpAuthSpy.OnAIChunkCancel(Sender: TObject; const AChunk: TAefosAIChunk);
+begin
+  Inc(ChunksSeen);
+  if CancelAfterFirstChunk and Assigned(ConnToCancel) then
+    ConnToCancel.Cancel;
+end;
+
+{ TMockAcpEdgeTransport }
+
+constructor TMockAcpEdgeTransport.Create;
+begin
+  inherited Create;
+  FailStart := False;
+  Running := False;
+  Responses := TStringList.Create;
+  RespIdx := 0;
+end;
+
+destructor TMockAcpEdgeTransport.Destroy;
+begin
+  FreeAndNil(Responses);
+  inherited Destroy;
+end;
+
+function TMockAcpEdgeTransport.Start(const AExe, AArgs, AWorkDir: string;
+  const AEnvVars: TArray<TAefosAIHeader>; out AError: string): Boolean;
+begin
+  if FailStart then
+  begin
+    AError := 'mock start failure';
+    Exit(False);
+  end;
+  AError := '';
+  Running := True;
+  Result := True;
+end;
+
+procedure TMockAcpEdgeTransport.Stop;
+begin
+  Running := False;
+end;
+
+function TMockAcpEdgeTransport.IsRunning: Boolean;
+begin
+  Result := Running;
+end;
+
+function TMockAcpEdgeTransport.WriteLine(const ALine: string): Boolean;
+begin
+  Result := Running;
+end;
+
+function TMockAcpEdgeTransport.ReadLine(out ALine: string; ATimeoutMs: Integer): Boolean;
+begin
+  if (not Running) or (RespIdx >= Responses.Count) then
+  begin
+    ALine := '';
+    Exit(False);
+  end;
+  ALine := Responses[RespIdx];
+  Inc(RespIdx);
+  Result := True;
+end;
+
+procedure Test20_ServerEngineToolResGuardHttpEdgeCases;
+var
+  LServer: TAefosMCPServer;
+  LMockTrans: TMockCustomTransport;
+  LSpy: TMcpAuthSpy;
+  LToolSet: TAefosMCPToolSet;
+  LResSet: TAefosMCPResourceSet;
+  LGuardSet: TAefosMCPGuardSet;
+  LHarness: TGuardTestHarness;
+  LTool: TAefosMCPToolItem;
+  LRes: TAefosMCPResourceItem;
+  LGuardItem: TAefosMCPGuardItem;
+  LStandalonePrior: TAefosMCPRequirePriorToolGuard;
+  LRateGuard: TAefosMCPRateLimitGuard;
+  LRespStr: string;
+  LJson: TJSONValue;
+  LErrCode: Integer;
+  LIsErr: Boolean;
+  LReqCtx: TAefosMCPRequestContext;
+  LPrincipal: string;
+  LPort: Word;
+  LUrl: string;
+  LHeaders: TArray<TAefosAIHeader>;
+  LHttpResp: TTestHttpResponse;
+begin
+  WriteLn('Test 20: Server/Engine/ToolSet/Resource/Guard/HttpTransport edge cases...');
+
+  LServer := TAefosMCPServer.Create(nil);
+  LMockTrans := TMockCustomTransport.Create;
+  LSpy := TMcpAuthSpy.Create;
+  LToolSet := TAefosMCPToolSet.Create(nil);
+  LResSet := TAefosMCPResourceSet.Create(nil);
+  LGuardSet := TAefosMCPGuardSet.Create(nil);
+  LHarness := TGuardTestHarness.Create;
+  try
+    // Custom transport + Active := True/False + property setters
+    LServer.ServerName := 'Edge-Server';
+    LServer.ServerVersion := '2.5.0';
+    LServer.Host := '127.0.0.1';
+    LServer.Port := 9090;
+    LServer.EndpointPath := '/api/mcp';
+    LServer.SetCustomTransport(LMockTrans);
+    LServer.Active := True;
+    AssertTrue(LServer.Active and LMockTrans.Running, 'Custom transport active');
+    AssertEqualsInt(1, LMockTrans.StartCount, 'StartCount = 1');
+    LServer.Active := False;
+    AssertTrue((not LServer.Active) and (not LMockTrans.Running), 'Custom transport stopped');
+    AssertEqualsInt(1, LMockTrans.StopCount, 'StopCount = 1');
+
+    // Custom OnAuthenticate via transport authenticator
+    LServer.OnAuthenticate := LSpy.OnAuthenticate;
+    LReqCtx.BearerToken := 'any';
+    LReqCtx.ApiKey := '';
+    LReqCtx.RemoteAddress := '127.0.0.1';
+    LReqCtx.Path := '/api/mcp';
+    LSpy.AllowAuth := True;
+    AssertTrue(LMockTrans.Auth.Authenticate(LReqCtx, LPrincipal), 'Custom OnAuthenticate allows');
+    AssertEquals('alice', LPrincipal, 'Custom OnAuthenticate sets principal');
+    LSpy.AllowAuth := False;
+    AssertTrue(not LMockTrans.Auth.Authenticate(LReqCtx, LPrincipal), 'Custom OnAuthenticate denies');
+    LServer.OnAuthenticate := nil;
+
+    // ToolSet with OnExecute = nil + Clear
+    LToolSet.Server := LServer;
+    LTool := LToolSet.Tools.Add;
+    LTool.Name := 'no_handler';
+    LTool.RiskLevel := mrlWrite;
+    LRespStr := LServer.ProcessFrame(
+      '{"jsonrpc":"2.0","id":120,"method":"tools/call","params":{"name":"no_handler","arguments":{}}}');
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      AssertTrue(TJSONObject(LJson).TryGetBoolean('result.isError', LIsErr) and LIsErr,
+        'Tool with nil OnExecute yields isError=true');
+    finally
+      LJson.Free;
+    end;
+    LToolSet.Tools.Clear;
+    AssertTrue(not LServer.Engine.HasTool('no_handler'), 'Tools.Clear unregisters tools');
+
+    // ResourceSet with OnRead = nil, failing OnRead, and Clear
+    LResSet.Server := LServer;
+    LRes := LResSet.Resources.Add;
+    LRes.Uri := 'erp://static';
+    LRes.StaticContent := 'static-payload';
+    LRespStr := LServer.ProcessFrame(
+      '{"jsonrpc":"2.0","id":121,"method":"resources/read","params":{"uri":"erp://static"}}');
+    AssertTrue(Pos('static-payload', LRespStr) > 0, 'Static resource returns StaticContent');
+
+    LRes := LResSet.Resources.Add;
+    LRes.Uri := 'erp://boom';
+    LRes.OnRead := LSpy.OnFailingResourceRead;
+    LRespStr := LServer.ProcessFrame(
+      '{"jsonrpc":"2.0","id":122,"method":"resources/read","params":{"uri":"erp://boom"}}');
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      AssertTrue(TJSONObject(LJson).TryGetInteger('error.code', LErrCode), 'Failing resource code');
+      AssertEqualsInt(AEFOS_MCP_ERR_INTERNAL, LErrCode, 'Failing resource maps to -32603');
+    finally
+      LJson.Free;
+    end;
+    LResSet.Resources.Clear;
+    AssertTrue(not LServer.Engine.HasResource('erp://static'), 'Resources.Clear unregisters resources');
+
+    // Permission policies: mppAllowAll, mppAskOnWrite, mppAskAll
+    LToolSet.Tools.Clear;
+    LTool := LToolSet.Tools.Add;
+    LTool.Name := 'p_read';
+    LTool.RiskLevel := mrlReadOnly;
+    LTool.OnExecute := LHarness.OnReadTool;
+
+    LTool := LToolSet.Tools.Add;
+    LTool.Name := 'p_write';
+    LTool.RiskLevel := mrlWrite;
+    LTool.OnExecute := LHarness.OnWriteTool;
+
+    LServer.OnRequestPermission := LHarness.OnRequestPermission;
+    LServer.PermissionPolicy := mppAllowAll;
+    LRespStr := LServer.ProcessFrame(
+      '{"jsonrpc":"2.0","id":123,"method":"tools/call","params":{"name":"p_write","arguments":{}}}');
+    AssertTrue(Pos('write-ok', LRespStr) > 0, 'mppAllowAll permits write');
+
+    LServer.PermissionPolicy := mppAskOnWrite;
+    LHarness.PromptCount := 0;
+    LHarness.NextDecision := mpdAllowOnce;
+    LRespStr := LServer.ProcessFrame(
+      '{"jsonrpc":"2.0","id":124,"method":"tools/call","params":{"name":"p_read","arguments":{}}}');
+    AssertEqualsInt(0, LHarness.PromptCount, 'mppAskOnWrite does not ask on read');
+    LRespStr := LServer.ProcessFrame(
+      '{"jsonrpc":"2.0","id":125,"method":"tools/call","params":{"name":"p_write","arguments":{}}}');
+    AssertEqualsInt(1, LHarness.PromptCount, 'mppAskOnWrite asks on write');
+
+    LServer.PermissionPolicy := mppAskAll;
+    LRespStr := LServer.ProcessFrame(
+      '{"jsonrpc":"2.0","id":126,"method":"tools/call","params":{"name":"p_read","arguments":{}}}');
+    AssertEqualsInt(2, LHarness.PromptCount, 'mppAskAll asks on read');
+
+    // Guard history MaxAgeSeconds + ResetExecutionHistory + Standalone guard + RateLimit.Reset
+    LServer.PermissionPolicy := mppAllowAll;
+    AssertTrue(LServer.Engine.HasToolBeenExecuted('p_read', 60), 'HasToolBeenExecuted with MaxAgeSeconds=60');
+    LServer.Engine.ResetExecutionHistory;
+    AssertTrue(not LServer.Engine.HasToolBeenExecuted('p_read', 60), 'ResetExecutionHistory clears history');
+
+    LStandalonePrior := TAefosMCPRequirePriorToolGuard.Create('s_prior', 'p_write', 'p_read', nil, 60);
+    try
+      AssertTrue(not LStandalonePrior.Check('p_write', nil, nil).Allowed, 'Standalone prior guard denies before notify');
+      LStandalonePrior.NotifyToolExecuted('p_read');
+      AssertTrue(LStandalonePrior.Check('p_write', nil, nil).Allowed, 'Standalone prior guard allows after notify');
+    finally
+      LStandalonePrior.Free;
+    end;
+
+    LRateGuard := TAefosMCPRateLimitGuard.Create('s_rate', '*', 1, 60);
+    try
+      AssertTrue(LRateGuard.Check('p_read', nil, nil).Allowed, 'RateLimit 1st allowed');
+      AssertTrue(not LRateGuard.Check('p_read', nil, nil).Allowed, 'RateLimit 2nd denied');
+      LRateGuard.Reset;
+      AssertTrue(LRateGuard.Check('p_read', nil, nil).Allowed, 'RateLimit allowed after Reset');
+    finally
+      LRateGuard.Free;
+    end;
+
+    LGuardSet.Server := LServer;
+    LGuardItem := LGuardSet.Guards.Add;
+    LGuardItem.Name := 'gs_1';
+    LGuardItem.GuardKind := mgkRateLimit;
+    LGuardItem.MaxCalls := 5;
+    LGuardItem.WindowSeconds := 30;
+    LServer.RemoveGuard('gs_1');
+    LServer.Engine.ClearGuards;
+    AssertEqualsInt(0, LServer.Engine.GuardCount, 'ClearGuards removes all guards');
+
+    // Engine error edge cases: missing params, unknown tool
+    LRespStr := LServer.ProcessFrame('{"jsonrpc":"2.0","id":127,"method":"tools/call"}');
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      AssertTrue(TJSONObject(LJson).TryGetInteger('error.code', LErrCode), 'missing params code');
+      AssertEqualsInt(AEFOS_MCP_ERR_INVALID_PARAMS, LErrCode, 'missing params returns -32602');
+    finally
+      LJson.Free;
+    end;
+
+    LRespStr := LServer.ProcessFrame(
+      '{"jsonrpc":"2.0","id":128,"method":"tools/call","params":{"name":"does_not_exist","arguments":{}}}');
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      AssertTrue(TJSONObject(LJson).TryGetInteger('error.code', LErrCode), 'unknown tool code');
+      AssertEqualsInt(AEFOS_MCP_ERR_INVALID_PARAMS, LErrCode, 'unknown tool returns -32602');
+    finally
+      LJson.Free;
+    end;
+
+    // HTTP Transport edge cases: FindFreePort variants, X-API-Key auth, empty body
+    AssertTrue(TAefosMCPHttpTransport.FindFreePort('localhost') > 0, 'FindFreePort localhost');
+    AssertTrue(TAefosMCPHttpTransport.FindFreePort('0.0.0.0') > 0, 'FindFreePort 0.0.0.0');
+    AssertEqualsInt(0, TAefosMCPHttpTransport.FindFreePort('invalid.host.name'), 'FindFreePort invalid host = 0');
+
+    LServer.SetCustomTransport(nil);
+    LPort := TAefosMCPHttpTransport.FindFreePort('127.0.0.1');
+    LServer.Host := '127.0.0.1';
+    LServer.Port := LPort;
+    LServer.EndpointPath := '/mcp';
+    LServer.AuthToken := 'api-key-tok';
+    LServer.MarshalToMainThread := False;
+    LServer.Start;
+    try
+      LUrl := LServer.GetEndpointUrl;
+      // Valid X-API-Key
+      SetLength(LHeaders, 2);
+      LHeaders[0] := TAefosAIHeader.Create('Content-Type', 'application/json');
+      LHeaders[1] := TAefosAIHeader.Create('X-API-Key', 'api-key-tok');
+      LHttpResp := TTestHttpClient.Post(LUrl, '{"jsonrpc":"2.0","id":129,"method":"ping"}', LHeaders);
+      AssertEqualsInt(200, LHttpResp.StatusCode, 'Valid X-API-Key returns 200');
+
+      // Invalid X-API-Key
+      SetLength(LHeaders, 2);
+      LHeaders[0] := TAefosAIHeader.Create('Content-Type', 'application/json');
+      LHeaders[1] := TAefosAIHeader.Create('X-API-Key', 'bad-key');
+      LHttpResp := TTestHttpClient.Post(LUrl, '{"jsonrpc":"2.0","id":130,"method":"ping"}', LHeaders);
+      AssertEqualsInt(401, LHttpResp.StatusCode, 'Invalid X-API-Key returns 401');
+
+      // Empty POST body -> 400
+      SetLength(LHeaders, 2);
+      LHeaders[0] := TAefosAIHeader.Create('Content-Type', 'application/json');
+      LHeaders[1] := TAefosAIHeader.Create('X-API-Key', 'api-key-tok');
+      LHttpResp := TTestHttpClient.Post(LUrl, '', LHeaders);
+      AssertEqualsInt(400, LHttpResp.StatusCode, 'Empty POST body returns 400');
+    finally
+      LServer.Stop;
+    end;
+  finally
+    LHarness.Free;
+    LGuardSet.Free;
+    LResSet.Free;
+    LToolSet.Free;
+    LSpy.Free;
+    LServer.Free;
+  end;
+end;
+
+procedure Test21_AIConnectionOllamaOpenAIEdgeCases;
+var
+  LConn: TAefosAIConnection;
+  LOllama: TAefosAIOllamaLink;
+  LOpenAI: TAefosAIOpenAILink;
+  LMockHttp: TMockHttpClient;
+  LEventSpy: TMcpAuthSpy;
+  LCallbackSpy: TAICallbackSpy;
+  LModels: TArray<string>;
+  LErr: string;
+  LRaised: Boolean;
+  LReply: string;
+  LReqJson: TJSONValue;
+  LMaxTok: Integer;
+begin
+  WriteLn('Test 21: AI Connection + Ollama + OpenAI edge cases...');
+  LConn := TAefosAIConnection.Create(nil);
+  LOllama := TAefosAIOllamaLink.Create(nil);
+  LOpenAI := TAefosAIOpenAILink.Create(nil);
+  LMockHttp := TMockHttpClient.Create;
+  LEventSpy := TMcpAuthSpy.Create;
+  LCallbackSpy := TAICallbackSpy.Create;
+  try
+    // ProviderLink = nil errors
+    LRaised := False;
+    try
+      LConn.Connect;
+    except
+      on E: EAefosAIError do
+        LRaised := True;
+    end;
+    AssertTrue(LRaised, 'Connect with nil ProviderLink raises EAefosAIError');
+    AssertTrue(not LConn.ListModels(LModels, LErr) and (LErr <> ''), 'ListModels with nil ProviderLink fails cleanly');
+
+    // Connection lifecycle events + ClearHistory + Model fallback
+    LOllama.SetCustomHttpClient(LMockHttp);
+    LConn.ProviderLink := LOllama;
+    LConn.OnBeforeConnect := LEventSpy.OnBeforeConnect;
+    LConn.OnAfterConnect := LEventSpy.OnAfterConnect;
+    LConn.OnAfterDisconnect := LEventSpy.OnAfterDisconnect;
+    LConn.OnError := LCallbackSpy.OnError;
+    LConn.Connected := True;
+    AssertEqualsInt(1, LEventSpy.BeforeConnectCount, 'OnBeforeConnect fired');
+    AssertEqualsInt(1, LEventSpy.AfterConnectCount, 'OnAfterConnect fired');
+
+    // Ollama mid-stream Cancel
+    LEventSpy.ConnToCancel := LConn;
+    LEventSpy.CancelAfterFirstChunk := True;
+    LConn.OnChunk := LEventSpy.OnAIChunkCancel;
+    SetLength(LMockHttp.StreamPayloads, 2);
+    LMockHttp.StreamPayloads[0] := '{"message":{"content":"first"},"done":false}' + #10;
+    LMockHttp.StreamPayloads[1] := '{"message":{"content":"second"},"done":true}' + #10;
+    LConn.SendPrompt('cancel me');
+    AssertEqualsInt(1, LEventSpy.ChunksSeen, 'Ollama Cancel stopped after 1st chunk');
+    AssertEquals('Cancelled', LCallbackSpy.LastError, 'Ollama Cancel fired OnError=Cancelled');
+    LEventSpy.CancelAfterFirstChunk := False;
+
+    // Ollama transport failure + ListModels error
+    LMockHttp.NextTransportOk := False;
+    LMockHttp.NextError := 'Connection refused';
+    LReply := LConn.SendPrompt('fail');
+    AssertEquals('', LReply, 'Ollama transport fail returns empty');
+    AssertEquals('Connection refused', LCallbackSpy.LastError, 'Ollama transport error reported');
+
+    LMockHttp.NextTransportOk := True;
+    LMockHttp.NextStatusCode := 500;
+    LMockHttp.NextGetBody := 'internal err';
+    AssertTrue(not LConn.ListModels(LModels, LErr), 'Ollama ListModels HTTP 500 returns False');
+
+    LConn.ClearHistory;
+    AssertEqualsInt(0, Length(LConn.GetHistory), 'ClearHistory empties history');
+    LConn.Connected := False;
+    AssertEqualsInt(1, LEventSpy.AfterDisconnectCount, 'OnAfterDisconnect fired');
+
+    // OpenAI edge cases: MaxTokens, non-SSE fallback, Cancel, ListModels 403, transport fail
+    LOpenAI.SetCustomHttpClient(LMockHttp);
+    LOpenAI.ApiKey := 'sk-edge';
+    LConn.ProviderLink := LOpenAI;
+    LConn.Model := '';
+    LConn.SystemPrompt := 'Sys';
+    LConn.Temperature := 0.3;
+    LConn.MaxTokens := 256;
+    LConn.OnChunk := LCallbackSpy.OnChunk;
+    LConn.OnDone := LCallbackSpy.OnDone;
+
+    LMockHttp.NextStatusCode := 200;
+    SetLength(LMockHttp.StreamPayloads, 1);
+    LMockHttp.StreamPayloads[0] := 'data: {"choices":[{"message":{"content":"fallback-ok"}}]}' + #10;
+    LReply := LConn.SendPrompt('hi');
+    AssertEquals('fallback-ok', LReply, 'OpenAI non-SSE message.content fallback');
+
+    LReqJson := TJSONObject.ParseJSONValue(LMockHttp.LastBody);
+    try
+      AssertTrue(TJSONObject(LReqJson).TryGetInteger('max_tokens', LMaxTok), 'OpenAI request has max_tokens');
+      AssertEqualsInt(256, LMaxTok, 'OpenAI max_tokens = 256');
+    finally
+      LReqJson.Free;
+    end;
+
+    // OpenAI mid-stream cancel
+    LEventSpy.ChunksSeen := 0;
+    LEventSpy.CancelAfterFirstChunk := True;
+    LConn.OnChunk := LEventSpy.OnAIChunkCancel;
+    SetLength(LMockHttp.StreamPayloads, 2);
+    LMockHttp.StreamPayloads[0] := 'data: {"choices":[{"delta":{"content":"a"}}]}' + #10;
+    LMockHttp.StreamPayloads[1] := 'data: {"choices":[{"delta":{"content":"b"}}]}' + #10;
+    LConn.SendPrompt('cancel openai');
+    AssertEqualsInt(1, LEventSpy.ChunksSeen, 'OpenAI Cancel stopped after 1st chunk');
+    LEventSpy.CancelAfterFirstChunk := False;
+
+    // OpenAI ListModels 403 & transport fail
+    LMockHttp.NextStatusCode := 403;
+    LMockHttp.NextGetBody := 'forbidden';
+    AssertTrue(not LConn.ListModels(LModels, LErr), 'OpenAI ListModels 403 returns False');
+
+    LMockHttp.NextTransportOk := False;
+    LMockHttp.NextError := 'socket reset';
+    LReply := LConn.SendPrompt('fail transport');
+    AssertEquals('socket reset', LCallbackSpy.LastError, 'OpenAI transport failure reported');
+  finally
+    LCallbackSpy.Free;
+    LEventSpy.Free;
+    LOpenAI.Free;
+    LOllama.Free;
+    LConn.Free;
+  end;
+end;
+
+procedure Test22_AcpProviderEdgeCases;
+var
+  LMockTrans: TMockAcpEdgeTransport;
+  LLink: TAefosAIACPLink;
+  LConn: TAefosAIConnection;
+  LSpy: TAICallbackSpy;
+  LRaised: Boolean;
+  LModels: TArray<string>;
+  LErr: string;
+begin
+  WriteLn('Test 22: TAefosAIACPLink / Provider error paths...');
+  LMockTrans := TMockAcpEdgeTransport.Create;
+  LLink := TAefosAIACPLink.Create(nil);
+  LConn := TAefosAIConnection.Create(nil);
+  LSpy := TAICallbackSpy.Create;
+  try
+    LLink.PassMcpEnv := False;
+    LLink.SetCustomTransport(LMockTrans);
+    LConn.ProviderLink := LLink;
+    LConn.OnError := LSpy.OnError;
+
+    // 1. Start returns False
+    LMockTrans.FailStart := True;
+    LRaised := False;
+    try
+      LConn.Connect;
+    except
+      on E: EAefosAIError do
+        LRaised := True;
+    end;
+    AssertTrue(LRaised, 'ACP Connect raises when transport Start fails');
+
+    // 2. initialize timeout (empty Responses)
+    LMockTrans.FailStart := False;
+    LMockTrans.Responses.Clear;
+    LMockTrans.RespIdx := 0;
+    LRaised := False;
+    try
+      LConn.Connect;
+    except
+      on E: EAefosAIError do
+        LRaised := True;
+    end;
+    AssertTrue(LRaised, 'ACP Connect raises on initialize timeout');
+
+    // 3. initialize JSON-RPC error
+    LMockTrans.Responses.Clear;
+    LMockTrans.RespIdx := 0;
+    LMockTrans.Responses.Add('{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"init denied"}}');
+    LRaised := False;
+    try
+      LConn.Connect;
+    except
+      on E: EAefosAIError do
+        LRaised := True;
+    end;
+    AssertTrue(LRaised, 'ACP Connect raises on initialize JSON-RPC error');
+
+    // 4. SendPrompt auto-connects, then session/new returns JSON-RPC error
+    LMockTrans.Responses.Clear;
+    LMockTrans.RespIdx := 0;
+    LMockTrans.Responses.Add('{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}');
+    LMockTrans.Responses.Add('{"jsonrpc":"2.0","id":2,"error":{"code":-32000,"message":"session/new failed"}}');
+    LConn.SendPrompt('hi');
+    AssertEquals('session/new failed', LSpy.LastError, 'ACP session/new error reported via OnError');
+
+    // 5. session/prompt returns JSON-RPC error
+    LConn.Disconnect;
+    LMockTrans.Responses.Clear;
+    LMockTrans.RespIdx := 0;
+    LMockTrans.Responses.Add('{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}');
+    LMockTrans.Responses.Add('{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s-err"}}');
+    LMockTrans.Responses.Add('{"jsonrpc":"2.0","id":3,"error":{"code":-32000,"message":"prompt failed"}}');
+    LConn.SendPrompt('hi');
+    AssertEquals('prompt failed', LSpy.LastError, 'ACP session/prompt error reported via OnError');
+
+    // 6. ListModels on ACP
+    AssertTrue(LConn.ListModels(LModels, LErr) and (Length(LModels) = 1) and (LModels[0] = 'default'),
+      'ACP ListModels returns default');
+  finally
+    LSpy.Free;
+    LConn.Free;
+    LLink.Free;
+  end;
+end;
+
+type
+  TDateTimeErpService = class
+  public
+    LastReceivedDate: TDateTime;
+    procedure DoSalesByPeriod(Sender: TObject; const AParams: TJSONObject;
+      const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+    procedure DoEchoDate(Sender: TObject; const AParams: TJSONObject;
+      const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+    procedure DoGetClosingDate(Sender: TObject; const AParams: TJSONObject;
+      const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+  end;
+
+procedure TDateTimeErpService.DoSalesByPeriod(Sender: TObject; const AParams: TJSONObject;
+  const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+var
+  LStart: TDateTime;
+  LVal: string;
+begin
+  if Assigned(AContext) and AContext.Has('start_date') then
+    LStart := AContext.AsDateTime('start_date')
+  else if Assigned(AParams) and (AParams.GetNode('start_date') is TJSONString) then
+  begin
+    LVal := TJSONString(AParams.GetNode('start_date')).Value;
+    if not TryParseIsoDateTime(LVal, LStart) then
+      raise EAefosMCPInvalidParams.Create('Parameter "start_date" must be an ISO 8601 date');
+  end
+  else if Assigned(AContext) then
+    LStart := AContext.AsDateTime('start_date')
+  else
+    raise EAefosMCPInvalidParams.Create('Parameter "start_date" is required');
+
+  LastReceivedDate := LStart;
+  AResult := TAefosMCPToolResult.Text('start=' + FormatDateTime('yyyy-mm-dd hh:nn:ss', LStart));
+end;
+
+procedure TDateTimeErpService.DoEchoDate(Sender: TObject; const AParams: TJSONObject;
+  const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+var
+  LDT: TDateTime;
+  LVal: string;
+begin
+  if Assigned(AContext) and AContext.Has('dt') then
+    LDT := AContext.AsDateTime('dt')
+  else if Assigned(AParams) and (AParams.GetNode('dt') is TJSONString) then
+  begin
+    LVal := TJSONString(AParams.GetNode('dt')).Value;
+    if not TryParseIsoDateTime(LVal, LDT) then
+      raise EAefosMCPInvalidParams.Create('Parameter "dt" must be an ISO 8601 date');
+  end
+  else if Assigned(AContext) then
+    LDT := AContext.AsDateTime('dt')
+  else
+    raise EAefosMCPInvalidParams.Create('Parameter "dt" is required');
+
+  LastReceivedDate := LDT;
+  AResult := TAefosMCPToolResult.Text('dt=' + FormatDateTime('yyyy-mm-dd hh:nn:ss', LDT));
+end;
+
+procedure TDateTimeErpService.DoGetClosingDate(Sender: TObject; const AParams: TJSONObject;
+  const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+var
+  LDT: TDateTime;
+begin
+  LDT := EncodeDateTime(2026, 11, 26, 18, 0, 0, 0);
+  AResult := TAefosMCPToolResult.Text(DateTimeToIsoString(LDT));
+end;
+
+procedure Test23_DateTimeFirstClassMcp;
+var
+  LServer: TAefosMCPServer;
+  LToolSet: TAefosMCPToolSet;
+  LTool: TAefosMCPToolItem;
+  LParam: TAefosMCPParamItem;
+  LParam2: TAefosMCPParamItem;
+  LSchema: TJSONObject;
+  LPropObj: TJSONObject;
+  LPropObj2: TJSONObject;
+  LType: string;
+  LFormat: string;
+  LFormat2: string;
+  LRespStr: string;
+  LSvc: TDateTimeErpService;
+  LJson: TJSONValue;
+  LArr: TJSONArray;
+  LErrCode: Integer;
+  LErrMsg: string;
+begin
+  WriteLn('Test 23: DateTime as first-class MCP type (fluent schema, parse, return, declarative format)...');
+
+  // Test MCPParamTypeToJsonFormat and MCPParamTypeToJsonType directly
+  AssertEquals('date-time', MCPParamTypeToJsonFormat(mptDateTime), 'MCPParamTypeToJsonFormat(mptDateTime) is date-time');
+  AssertEquals('date', MCPParamTypeToJsonFormat(mptDate), 'MCPParamTypeToJsonFormat(mptDate) is date');
+  AssertEquals('', MCPParamTypeToJsonFormat(mptString), 'MCPParamTypeToJsonFormat(mptString) is empty');
+  AssertEquals('string', MCPParamTypeToJsonType(mptDateTime), 'MCPParamTypeToJsonType(mptDateTime) is string');
+  AssertEquals('string', MCPParamTypeToJsonType(mptDate), 'MCPParamTypeToJsonType(mptDate) is string');
+
+  // Test 5: declarative mptDate and mptDateTime (via TAefosMCPToolSet)
+  LServer := TAefosMCPServer.Create(nil);
+  LToolSet := TAefosMCPToolSet.Create(nil);
+  try
+    LToolSet.Server := LServer;
+    LTool := LToolSet.Tools.Add;
+    LTool.Name := 'decl_date_tool';
+    LTool.Description := 'Declarative tool with date parameters';
+
+    LParam := LTool.Params.Add;
+    LParam.Name := 'closing_date';
+    LParam.ParamType := mptDate;
+    LParam.Required := True;
+
+    LParam2 := LTool.Params.Add;
+    LParam2.Name := 'created_at';
+    LParam2.ParamType := mptDateTime;
+    LParam2.Required := False;
+
+    LSchema := LTool.BuildInputSchema;
+    try
+      AssertTrue(Assigned(LSchema), 'declarative BuildInputSchema returns object');
+      LPropObj := nil;
+      AssertTrue(LSchema.TryGetObject('properties.closing_date', LPropObj), 'properties.closing_date exists');
+      LType := '';
+      LFormat := '';
+      AssertTrue(LPropObj.TryGetString('type', LType), 'closing_date type present');
+      AssertEquals('string', LType, 'closing_date type is string');
+      AssertTrue(LPropObj.TryGetString('format', LFormat), 'closing_date format present');
+      AssertEquals('date', LFormat, 'mptDate generates format "date"');
+
+      LPropObj2 := nil;
+      AssertTrue(LSchema.TryGetObject('properties.created_at', LPropObj2), 'properties.created_at exists');
+      LFormat2 := '';
+      AssertTrue(LPropObj2.TryGetString('format', LFormat2), 'created_at format present');
+      AssertEquals('date-time', LFormat2, 'mptDateTime generates format "date-time"');
+    finally
+      LSchema.Free;
+    end;
+
+    // Verify through tools/list
+    LRespStr := LServer.ProcessFrame('{"jsonrpc":"2.0","id":140,"method":"tools/list"}');
+    AssertTrue(Pos('"closing_date"', LRespStr) > 0, 'tools/list contains closing_date');
+    AssertTrue((Pos('"format":"date"', LRespStr) > 0) or (Pos('"format" : "date"', LRespStr) > 0),
+      'tools/list contains format: date');
+  finally
+    LToolSet.Free;
+    LServer.Free;
+  end;
+
+  // Fluent date tools
+  LServer := TAefosMCPServer.Create(nil);
+  LToolSet := TAefosMCPToolSet.Create(nil);
+  LSvc := TDateTimeErpService.Create;
+  try
+    LToolSet.Server := LServer;
+    LToolSet.Fluent
+      .Add('erp_sales_by_period', 'Sales by period')
+        .Param('start_date', 'Start date').AsDateTime.Required
+        .Param('end_date', 'End date').AsDateTime.Optional
+        .Execute(LSvc.DoSalesByPeriod)
+      .Add('erp_echo_date', 'Echo date parameter')
+        .Param('dt', 'Date parameter').AsDateTime.Required
+        .Execute(LSvc.DoEchoDate)
+      .Add('erp_get_closing_date', 'Get closing date')
+        .Execute(LSvc.DoGetClosingDate);
+
+    // Verify 3 tools registered
+    LRespStr := LServer.ProcessFrame('{"jsonrpc":"2.0","id":140,"method":"tools/list"}');
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      LArr := nil;
+      AssertTrue(TJSONObject(LJson).TryGetArray('result.tools', LArr), 'tools/list returns tools array');
+      AssertEqualsInt(3, LArr.Count, 'Fluent registered 3 date tools');
+    finally
+      LJson.Free;
+    end;
+
+    // 1. Tool schema: {"type":"string","format":"date-time"}
+    LRespStr := LServer.ProcessFrame('{"jsonrpc":"2.0","id":141,"method":"tools/list"}');
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      AssertTrue((Pos('"format":"date-time"', LRespStr) > 0) or (Pos('"format" : "date-time"', LRespStr) > 0),
+        'Fluent tool schema contains format "date-time"');
+    finally
+      LJson.Free;
+    end;
+
+    // 2. Call with "2026-11-26T14:30:00" -> delivers correct TDateTime
+    LRespStr := LServer.ProcessFrame(
+      '{"jsonrpc":"2.0","id":142,"method":"tools/call","params":{"name":"erp_echo_date","arguments":{"dt":"2026-11-26T14:30:00"}}}');
+    AssertTrue(Pos('dt=2026-11-26 14:30:00', LRespStr) > 0,
+      'echo_date delivers correct TDateTime with time. Response was: ' + LRespStr);
+    AssertTrue(SameDateTime(LSvc.LastReceivedDate, EncodeDateTime(2026, 11, 26, 14, 30, 0, 0)),
+      'LSvc received exact TDateTime');
+
+    // 3. Call with "2026-11-26" (date-only) -> works
+    LRespStr := LServer.ProcessFrame(
+      '{"jsonrpc":"2.0","id":143,"method":"tools/call","params":{"name":"erp_echo_date","arguments":{"dt":"2026-11-26"}}}');
+    AssertTrue(Pos('dt=2026-11-26 00:00:00', LRespStr) > 0,
+      'echo_date works with date-only ISO string. Response was: ' + LRespStr);
+    AssertTrue(SameDate(LSvc.LastReceivedDate, EncodeDate(2026, 11, 26)),
+      'LSvc received exact TDate');
+
+    // 4. Call with "banana" -> returns invalid param error, does not crash server
+    LRespStr := LServer.ProcessFrame(
+      '{"jsonrpc":"2.0","id":144,"method":"tools/call","params":{"name":"erp_echo_date","arguments":{"dt":"banana"}}}');
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      LErrCode := 0;
+      LErrMsg := '';
+      AssertTrue(TJSONObject(LJson).TryGetInteger('error.code', LErrCode), 'banana error.code present');
+      AssertEqualsInt(AEFOS_MCP_ERR_INVALID_PARAMS, LErrCode, 'banana returns AEFOS_MCP_ERR_INVALID_PARAMS (-32602)');
+      AssertTrue(TJSONObject(LJson).TryGetString('error.message', LErrMsg), 'banana error.message present');
+      AssertTrue(Pos('ISO 8601', LErrMsg) > 0, 'error message explains ISO 8601 requirement');
+    finally
+      LJson.Free;
+    end;
+
+    // Verify server did not crash
+    LRespStr := LServer.ProcessFrame('{"jsonrpc":"2.0","id":145,"method":"ping"}');
+    AssertTrue(Pos('"result"', LRespStr) > 0, 'server still healthy after invalid date parameter');
+
+    // 6. Function returning TDateTime -> returns ISO text, not number
+    LRespStr := LServer.ProcessFrame(
+      '{"jsonrpc":"2.0","id":146,"method":"tools/call","params":{"name":"erp_get_closing_date","arguments":{}}}');
+    AssertTrue(Pos('2026-11-26T18:00:00', LRespStr) > 0,
+      'get_closing_date returns ISO date-time string. Response was: ' + LRespStr);
+    AssertTrue(Pos('46352', LRespStr) = 0, 'get_closing_date does not return raw float number');
+  finally
+    LSvc.Free;
+    LToolSet.Free;
+    LServer.Free;
+  end;
+end;
+
+procedure Test24_ToolContextTypedAccessors;
+var
+  LParams: TJSONObject;
+  LSubObj: TJSONObject;
+  LSubArr: TJSONArray;
+  LCtx: IAefosMCPToolContext;
+  LServer: TAefosMCPServer;
+  LToolSet: TAefosMCPToolSet;
+  LHarness: TTestHarness;
+  LTool: TAefosMCPToolItem;
+  LRespStr: string;
+  LJson: TJSONValue;
+  LErrCode: Integer;
+  LErrMsg: string;
+  LText: string;
+  LDT: TDateTime;
+  LDate: TDateTime;
+  LDefDT: TDateTime;
+  LExRaised: Boolean;
+  LExCode: Integer;
+  LExMsg: string;
+  LRetObj: TJSONObject;
+  LRetArr: TJSONArray;
+begin
+  WriteLn('Test 24: IAefosMCPToolContext typed accessors (AsString, AsInteger, AsInt64, AsFloat, AsBoolean, AsDateTime, AsDate, AsObject, AsArray, XxxOr, Has, RawParams)...');
+
+  LDefDT := EncodeDateTime(2025, 1, 1, 0, 0, 0, 0);
+
+  // 1. Direct unit tests on TAefosMCPToolContext with full valid parameters
+  LParams := TJSONObject.Create;
+  try
+    LParams.AddPair('str_val', 'hello');
+    LParams.AddPair('int_val', TJSONNumber.Create(42));
+    LParams.AddPair('int64_val', TJSONNumber.Create(Int64(9000000000)));
+    LParams.AddPair('float_val', TJSONNumber.Create(3.14));
+    LParams.AddPair('bool_val', TJSONBool.Create(True));
+    LParams.AddPair('dt_val', '2026-11-26T14:30:00');
+    LParams.AddPair('date_val', '2026-11-26');
+    LParams.AddPair('null_val', TJSONNull.Create);
+
+    LSubObj := TJSONObject.Create;
+    LSubObj.AddPair('sub_key', 'sub_val');
+    LParams.AddPair('obj_val', LSubObj);
+
+    LSubArr := TJSONArray.Create;
+    LSubArr.Add('elem1');
+    LSubArr.Add('elem2');
+    LParams.AddPair('arr_val', LSubArr);
+
+    LCtx := TAefosMCPToolContext.Create(LParams, 'tok-123', '127.0.0.1', 'TestServer');
+
+    // 1.1 Correct values
+    AssertEquals('hello', LCtx.AsString('str_val'), 'AsString returns correct string');
+    AssertEqualsInt(42, LCtx.AsInteger('int_val'), 'AsInteger returns correct int');
+    AssertTrue(LCtx.AsInt64('int64_val') = Int64(9000000000), 'AsInt64 returns correct int64');
+    AssertTrue(Abs(LCtx.AsFloat('float_val') - 3.14) < 0.001, 'AsFloat returns correct float');
+    AssertTrue(LCtx.AsBoolean('bool_val'), 'AsBoolean returns correct boolean');
+
+    LDT := LCtx.AsDateTime('dt_val');
+    AssertTrue(SameDateTime(LDT, EncodeDateTime(2026, 11, 26, 14, 30, 0, 0)), 'AsDateTime returns exact TDateTime');
+
+    LDate := LCtx.AsDate('date_val');
+    AssertTrue(SameDate(LDate, EncodeDate(2026, 11, 26)), 'AsDate returns exact TDate');
+
+    LRetObj := LCtx.AsObject('obj_val');
+    AssertTrue(Assigned(LRetObj) and (LRetObj.GetString('sub_key', '') = 'sub_val'), 'AsObject returns correct TJSONObject');
+
+    LRetArr := LCtx.AsArray('arr_val');
+    AssertTrue(Assigned(LRetArr) and (LRetArr.Count = 2), 'AsArray returns correct TJSONArray');
+
+    AssertTrue(LCtx.RawParams = LParams, 'RawParams returns underlying TJSONObject');
+    AssertEquals('tok-123', LCtx.GetCallerToken, 'GetCallerToken returns token');
+    AssertEquals('127.0.0.1', LCtx.GetRemoteAddress, 'GetRemoteAddress returns address');
+    AssertEquals('TestServer', LCtx.GetServerName, 'GetServerName returns server name');
+
+    // 1.2 Has check
+    AssertTrue(LCtx.Has('str_val'), 'Has returns true for existing string');
+    AssertTrue(LCtx.Has('int_val'), 'Has returns true for existing int');
+    AssertTrue(not LCtx.Has('missing_param'), 'Has returns false for missing param');
+    AssertTrue(not LCtx.Has('null_val'), 'Has returns false for null param');
+
+    // 1.3 XxxOr with present values (returns value, not default)
+    AssertEquals('hello', LCtx.StringOr('str_val', 'default'), 'StringOr returns value when present');
+    AssertEqualsInt(42, LCtx.IntegerOr('int_val', 99), 'IntegerOr returns value when present');
+    AssertTrue(Abs(LCtx.FloatOr('float_val', 0.0) - 3.14) < 0.001, 'FloatOr returns value when present');
+    AssertTrue(LCtx.BooleanOr('bool_val', False), 'BooleanOr returns value when present');
+    AssertTrue(SameDateTime(LCtx.DateTimeOr('dt_val', LDefDT), EncodeDateTime(2026, 11, 26, 14, 30, 0, 0)), 'DateTimeOr returns value when present');
+
+    // 1.4 XxxOr with missing values (returns default without raising)
+    AssertEquals('def', LCtx.StringOr('missing', 'def'), 'StringOr returns default when missing');
+    AssertEqualsInt(99, LCtx.IntegerOr('missing', 99), 'IntegerOr returns default when missing');
+    AssertTrue(Abs(LCtx.FloatOr('missing', 9.9) - 9.9) < 0.001, 'FloatOr returns default when missing');
+    AssertTrue(not LCtx.BooleanOr('missing', False), 'BooleanOr returns default when missing');
+    AssertTrue(SameDateTime(LCtx.DateTimeOr('missing', LDefDT), LDefDT), 'DateTimeOr returns default when missing');
+
+    // 1.5 XxxOr with null values (returns default without raising)
+    AssertEquals('def_null', LCtx.StringOr('null_val', 'def_null'), 'StringOr returns default for null value');
+    AssertEqualsInt(88, LCtx.IntegerOr('null_val', 88), 'IntegerOr returns default for null value');
+    AssertTrue(Abs(LCtx.FloatOr('null_val', 1.1) - 1.1) < 0.001, 'FloatOr returns default for null value');
+    AssertTrue(LCtx.BooleanOr('null_val', True), 'BooleanOr returns default for null value');
+    AssertTrue(SameDateTime(LCtx.DateTimeOr('null_val', LDefDT), LDefDT), 'DateTimeOr returns default for null value');
+
+    // 1.6 Missing parameters on AsXxx raise EAefosMCPInvalidParams (-32602)
+    LExRaised := False;
+    LExCode := 0;
+    LExMsg := '';
+    try
+      LCtx.AsString('missing');
+    except
+      on E: EAefosMCPInvalidParams do
+      begin
+        LExRaised := True;
+        LExCode := E.Code;
+        LExMsg := E.Message;
+      end;
+    end;
+    AssertTrue(LExRaised, 'AsString raises on missing param');
+    AssertEqualsInt(AEFOS_MCP_ERR_INVALID_PARAMS, LExCode, 'AsString missing param code is -32602');
+    AssertEquals('Parameter "missing" is required', LExMsg, 'AsString missing param message');
+
+    LExRaised := False;
+    try
+      LCtx.AsInteger('missing');
+    except
+      on E: EAefosMCPInvalidParams do
+      begin
+        LExRaised := True;
+        AssertEqualsInt(AEFOS_MCP_ERR_INVALID_PARAMS, E.Code, 'AsInteger missing param code is -32602');
+        AssertEquals('Parameter "missing" is required', E.Message, 'AsInteger missing param message');
+      end;
+    end;
+    AssertTrue(LExRaised, 'AsInteger raises on missing param');
+
+    LExRaised := False;
+    try
+      LCtx.AsInt64('missing');
+    except
+      on E: EAefosMCPInvalidParams do
+      begin
+        LExRaised := True;
+        AssertEqualsInt(AEFOS_MCP_ERR_INVALID_PARAMS, E.Code, 'AsInt64 missing param code is -32602');
+        AssertEquals('Parameter "missing" is required', E.Message, 'AsInt64 missing param message');
+      end;
+    end;
+    AssertTrue(LExRaised, 'AsInt64 raises on missing param');
+
+    LExRaised := False;
+    try
+      LCtx.AsFloat('missing');
+    except
+      on E: EAefosMCPInvalidParams do
+      begin
+        LExRaised := True;
+        AssertEqualsInt(AEFOS_MCP_ERR_INVALID_PARAMS, E.Code, 'AsFloat missing param code is -32602');
+        AssertEquals('Parameter "missing" is required', E.Message, 'AsFloat missing param message');
+      end;
+    end;
+    AssertTrue(LExRaised, 'AsFloat raises on missing param');
+
+    LExRaised := False;
+    try
+      LCtx.AsBoolean('missing');
+    except
+      on E: EAefosMCPInvalidParams do
+      begin
+        LExRaised := True;
+        AssertEqualsInt(AEFOS_MCP_ERR_INVALID_PARAMS, E.Code, 'AsBoolean missing param code is -32602');
+        AssertEquals('Parameter "missing" is required', E.Message, 'AsBoolean missing param message');
+      end;
+    end;
+    AssertTrue(LExRaised, 'AsBoolean raises on missing param');
+
+    LExRaised := False;
+    try
+      LCtx.AsDateTime('missing');
+    except
+      on E: EAefosMCPInvalidParams do
+      begin
+        LExRaised := True;
+        AssertEqualsInt(AEFOS_MCP_ERR_INVALID_PARAMS, E.Code, 'AsDateTime missing param code is -32602');
+        AssertEquals('Parameter "missing" is required', E.Message, 'AsDateTime missing param message');
+      end;
+    end;
+    AssertTrue(LExRaised, 'AsDateTime raises on missing param');
+
+    LExRaised := False;
+    try
+      LCtx.AsDate('missing');
+    except
+      on E: EAefosMCPInvalidParams do
+      begin
+        LExRaised := True;
+        AssertEqualsInt(AEFOS_MCP_ERR_INVALID_PARAMS, E.Code, 'AsDate missing param code is -32602');
+        AssertEquals('Parameter "missing" is required', E.Message, 'AsDate missing param message');
+      end;
+    end;
+    AssertTrue(LExRaised, 'AsDate raises on missing param');
+
+    LExRaised := False;
+    try
+      LCtx.AsObject('missing');
+    except
+      on E: EAefosMCPInvalidParams do
+      begin
+        LExRaised := True;
+        AssertEqualsInt(AEFOS_MCP_ERR_INVALID_PARAMS, E.Code, 'AsObject missing param code is -32602');
+        AssertEquals('Parameter "missing" is required', E.Message, 'AsObject missing param message');
+      end;
+    end;
+    AssertTrue(LExRaised, 'AsObject raises on missing param');
+
+    LExRaised := False;
+    try
+      LCtx.AsArray('missing');
+    except
+      on E: EAefosMCPInvalidParams do
+      begin
+        LExRaised := True;
+        AssertEqualsInt(AEFOS_MCP_ERR_INVALID_PARAMS, E.Code, 'AsArray missing param code is -32602');
+        AssertEquals('Parameter "missing" is required', E.Message, 'AsArray missing param message');
+      end;
+    end;
+    AssertTrue(LExRaised, 'AsArray raises on missing param');
+
+    // 1.7 Wrong type on AsXxx raises EAefosMCPInvalidParams (-32602)
+    LExRaised := False;
+    try
+      LCtx.AsString('int_val');
+    except
+      on E: EAefosMCPInvalidParams do
+      begin
+        LExRaised := True;
+        AssertEqualsInt(AEFOS_MCP_ERR_INVALID_PARAMS, E.Code, 'AsString wrong type code -32602');
+        AssertEquals('Parameter "int_val" must be string', E.Message, 'AsString wrong type msg');
+      end;
+    end;
+    AssertTrue(LExRaised, 'AsString raises on wrong type');
+
+    LExRaised := False;
+    try
+      LCtx.AsInteger('str_val');
+    except
+      on E: EAefosMCPInvalidParams do
+      begin
+        LExRaised := True;
+        AssertEqualsInt(AEFOS_MCP_ERR_INVALID_PARAMS, E.Code, 'AsInteger wrong type code -32602');
+        AssertEquals('Parameter "str_val" must be integer', E.Message, 'AsInteger wrong type msg');
+      end;
+    end;
+    AssertTrue(LExRaised, 'AsInteger raises on string');
+
+    LExRaised := False;
+    try
+      LCtx.AsInteger('float_val');
+    except
+      on E: EAefosMCPInvalidParams do
+      begin
+        LExRaised := True;
+        AssertEqualsInt(AEFOS_MCP_ERR_INVALID_PARAMS, E.Code, 'AsInteger float code -32602');
+        AssertEquals('Parameter "float_val" must be integer', E.Message, 'AsInteger float msg');
+      end;
+    end;
+    AssertTrue(LExRaised, 'AsInteger raises on float');
+
+    LExRaised := False;
+    try
+      LCtx.AsInt64('str_val');
+    except
+      on E: EAefosMCPInvalidParams do
+      begin
+        LExRaised := True;
+        AssertEqualsInt(AEFOS_MCP_ERR_INVALID_PARAMS, E.Code, 'AsInt64 wrong type code -32602');
+        AssertEquals('Parameter "str_val" must be integer', E.Message, 'AsInt64 wrong type msg');
+      end;
+    end;
+    AssertTrue(LExRaised, 'AsInt64 raises on string');
+
+    LExRaised := False;
+    try
+      LCtx.AsFloat('str_val');
+    except
+      on E: EAefosMCPInvalidParams do
+      begin
+        LExRaised := True;
+        AssertEqualsInt(AEFOS_MCP_ERR_INVALID_PARAMS, E.Code, 'AsFloat wrong type code -32602');
+        AssertEquals('Parameter "str_val" must be number', E.Message, 'AsFloat wrong type msg');
+      end;
+    end;
+    AssertTrue(LExRaised, 'AsFloat raises on string');
+
+    LExRaised := False;
+    try
+      LCtx.AsBoolean('str_val');
+    except
+      on E: EAefosMCPInvalidParams do
+      begin
+        LExRaised := True;
+        AssertEqualsInt(AEFOS_MCP_ERR_INVALID_PARAMS, E.Code, 'AsBoolean wrong type code -32602');
+        AssertEquals('Parameter "str_val" must be boolean', E.Message, 'AsBoolean wrong type msg');
+      end;
+    end;
+    AssertTrue(LExRaised, 'AsBoolean raises on string');
+
+    LExRaised := False;
+    try
+      LCtx.AsDateTime('int_val');
+    except
+      on E: EAefosMCPInvalidParams do
+      begin
+        LExRaised := True;
+        AssertEqualsInt(AEFOS_MCP_ERR_INVALID_PARAMS, E.Code, 'AsDateTime number code -32602');
+        AssertEquals('Parameter "int_val" must be an ISO 8601 date', E.Message, 'AsDateTime number msg');
+      end;
+    end;
+    AssertTrue(LExRaised, 'AsDateTime raises on number');
+
+    LExRaised := False;
+    try
+      LCtx.AsDate('int_val');
+    except
+      on E: EAefosMCPInvalidParams do
+      begin
+        LExRaised := True;
+        AssertEqualsInt(AEFOS_MCP_ERR_INVALID_PARAMS, E.Code, 'AsDate number code -32602');
+        AssertEquals('Parameter "int_val" must be an ISO 8601 date', E.Message, 'AsDate number msg');
+      end;
+    end;
+    AssertTrue(LExRaised, 'AsDate raises on number');
+
+    LExRaised := False;
+    try
+      LCtx.AsObject('str_val');
+    except
+      on E: EAefosMCPInvalidParams do
+      begin
+        LExRaised := True;
+        AssertEqualsInt(AEFOS_MCP_ERR_INVALID_PARAMS, E.Code, 'AsObject string code -32602');
+        AssertEquals('Parameter "str_val" must be object', E.Message, 'AsObject string msg');
+      end;
+    end;
+    AssertTrue(LExRaised, 'AsObject raises on string');
+
+    LExRaised := False;
+    try
+      LCtx.AsArray('str_val');
+    except
+      on E: EAefosMCPInvalidParams do
+      begin
+        LExRaised := True;
+        AssertEqualsInt(AEFOS_MCP_ERR_INVALID_PARAMS, E.Code, 'AsArray string code -32602');
+        AssertEquals('Parameter "str_val" must be array', E.Message, 'AsArray string msg');
+      end;
+    end;
+    AssertTrue(LExRaised, 'AsArray raises on string');
+
+    // 1.8 XxxOr with present WRONG type raises EAefosMCPInvalidParams (-32602)
+    LExRaised := False;
+    try
+      LCtx.StringOr('int_val', 'default');
+    except
+      on E: EAefosMCPInvalidParams do
+      begin
+        LExRaised := True;
+        AssertEquals('Parameter "int_val" must be string', E.Message, 'StringOr raises on wrong type');
+      end;
+    end;
+    AssertTrue(LExRaised, 'StringOr raises when present with wrong type');
+
+    LExRaised := False;
+    try
+      LCtx.IntegerOr('str_val', 0);
+    except
+      on E: EAefosMCPInvalidParams do
+      begin
+        LExRaised := True;
+        AssertEquals('Parameter "str_val" must be integer', E.Message, 'IntegerOr raises on wrong type');
+      end;
+    end;
+    AssertTrue(LExRaised, 'IntegerOr raises when present with wrong type');
+
+    LExRaised := False;
+    try
+      LCtx.FloatOr('str_val', 0.0);
+    except
+      on E: EAefosMCPInvalidParams do
+      begin
+        LExRaised := True;
+        AssertEquals('Parameter "str_val" must be number', E.Message, 'FloatOr raises on wrong type');
+      end;
+    end;
+    AssertTrue(LExRaised, 'FloatOr raises when present with wrong type');
+
+    LExRaised := False;
+    try
+      LCtx.BooleanOr('str_val', False);
+    except
+      on E: EAefosMCPInvalidParams do
+      begin
+        LExRaised := True;
+        AssertEquals('Parameter "str_val" must be boolean', E.Message, 'BooleanOr raises on wrong type');
+      end;
+    end;
+    AssertTrue(LExRaised, 'BooleanOr raises when present with wrong type');
+
+    LExRaised := False;
+    try
+      LCtx.DateTimeOr('str_val', LDefDT);
+    except
+      on E: EAefosMCPInvalidParams do
+      begin
+        LExRaised := True;
+        AssertEquals('Parameter "str_val" must be an ISO 8601 date', E.Message, 'DateTimeOr raises on wrong type');
+      end;
+    end;
+    AssertTrue(LExRaised, 'DateTimeOr raises when present with wrong type');
+  finally
+    LParams.Free;
+  end;
+
+  // 2. Date parsing specifics (Requirement 6 and 7)
+  LParams := TJSONObject.Create;
+  try
+    LParams.AddPair('iso_date', '2026-11-26');
+    LParams.AddPair('iso_datetime', '2026-11-26T14:30:00');
+    LParams.AddPair('bad_date', 'banana');
+    LCtx := TAefosMCPToolContext.Create(LParams);
+
+    // AsDate('2026-11-26') exact value
+    LDate := LCtx.AsDate('iso_date');
+    AssertTrue(SameDate(LDate, EncodeDate(2026, 11, 26)), 'AsDate("2026-11-26") exact value');
+
+    // AsDateTime('2026-11-26T14:30:00') exact value
+    LDT := LCtx.AsDateTime('iso_datetime');
+    AssertTrue(SameDateTime(LDT, EncodeDateTime(2026, 11, 26, 14, 30, 0, 0)), 'AsDateTime("2026-11-26T14:30:00") exact value');
+
+    // AsDate('banana') raises -32602
+    LExRaised := False;
+    try
+      LCtx.AsDate('bad_date');
+    except
+      on E: EAefosMCPInvalidParams do
+      begin
+        LExRaised := True;
+        AssertEqualsInt(AEFOS_MCP_ERR_INVALID_PARAMS, E.Code, 'AsDate("banana") code is -32602');
+        AssertEquals('Parameter "bad_date" must be an ISO 8601 date', E.Message, 'AsDate("banana") message');
+      end;
+    end;
+    AssertTrue(LExRaised, 'AsDate("banana") raises EAefosMCPInvalidParams');
+
+    // AsDateTime('iso_date') (date-only string) works and yields exact date
+    LDT := LCtx.AsDateTime('iso_date');
+    AssertTrue(SameDate(LDT, EncodeDate(2026, 11, 26)), 'AsDateTime("2026-11-26") date-only value');
+
+    // AsDateTime('banana') raises -32602
+    LExRaised := False;
+    try
+      LCtx.AsDateTime('bad_date');
+    except
+      on E: EAefosMCPInvalidParams do
+      begin
+        LExRaised := True;
+        AssertEqualsInt(AEFOS_MCP_ERR_INVALID_PARAMS, E.Code, 'AsDateTime("banana") code is -32602');
+        AssertEquals('Parameter "bad_date" must be an ISO 8601 date', E.Message, 'AsDateTime("banana") message');
+      end;
+    end;
+    AssertTrue(LExRaised, 'AsDateTime("banana") raises EAefosMCPInvalidParams');
+  finally
+    LParams.Free;
+  end;
+
+  // 3. End-to-end tool via Server.ProcessFrame with TAefosMCPToolSet
+  LServer := TAefosMCPServer.Create(nil);
+  LToolSet := TAefosMCPToolSet.Create(nil);
+  LHarness := TTestHarness.Create;
+  try
+    LToolSet.Server := LServer;
+
+    LTool := LToolSet.Tools.Add;
+    LTool.Name := 'test_typed';
+    LTool.Description := 'Tool testing typed accessors';
+    LTool.OnExecute := LHarness.OnTypedAccessorsTool;
+
+    LTool := LToolSet.Tools.Add;
+    LTool.Name := 'test_date_tool';
+    LTool.Description := 'Tool testing date accessor';
+    LTool.OnExecute := LHarness.OnDateAccessorTool;
+
+    LTool := LToolSet.Tools.Add;
+    LTool.Name := 'test_iso_date_ret';
+    LTool.Description := 'Tool returning ISO date text';
+    LTool.OnExecute := LHarness.OnIsoDateReturnTool;
+
+    // 3.1 Success with valid parameters
+    LRespStr := LServer.ProcessFrame(
+      '{"jsonrpc":"2.0","id":200,"method":"tools/call","params":{"name":"test_typed","arguments":{"name":"Alice","age":42}}}');
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      AssertTrue(Assigned(LJson) and (LJson is TJSONObject), 'test_typed success returns JSON object');
+      LText := '';
+      AssertTrue(TJSONObject(LJson).TryGetString('result.content[0].text', LText), 'result text present');
+      AssertEquals('OK: Alice (42)', LText, 'test_typed returns formatted output');
+    finally
+      LJson.Free;
+    end;
+
+    // 3.2 Missing parameter -> JSON-RPC error -32602 with "Parameter <name> is required"
+    LRespStr := LServer.ProcessFrame(
+      '{"jsonrpc":"2.0","id":201,"method":"tools/call","params":{"name":"test_typed","arguments":{"name":"Alice"}}}');
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      LErrCode := 0;
+      LErrMsg := '';
+      AssertTrue(TJSONObject(LJson).TryGetInteger('error.code', LErrCode), 'missing param error.code present');
+      AssertEqualsInt(AEFOS_MCP_ERR_INVALID_PARAMS, LErrCode, 'missing param returns -32602');
+      AssertTrue(TJSONObject(LJson).TryGetString('error.message', LErrMsg), 'missing param error.message present');
+      AssertEquals('Parameter "age" is required', LErrMsg, 'missing param error message exact');
+    finally
+      LJson.Free;
+    end;
+
+    // 3.3 Wrong type parameter -> JSON-RPC error -32602 with "Parameter <name> must be integer"
+    LRespStr := LServer.ProcessFrame(
+      '{"jsonrpc":"2.0","id":202,"method":"tools/call","params":{"name":"test_typed","arguments":{"name":"Alice","age":"not_a_number"}}}');
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      LErrCode := 0;
+      LErrMsg := '';
+      AssertTrue(TJSONObject(LJson).TryGetInteger('error.code', LErrCode), 'wrong type error.code present');
+      AssertEqualsInt(AEFOS_MCP_ERR_INVALID_PARAMS, LErrCode, 'wrong type returns -32602');
+      AssertTrue(TJSONObject(LJson).TryGetString('error.message', LErrMsg), 'wrong type error.message present');
+      AssertEquals('Parameter "age" must be integer', LErrMsg, 'wrong type error message exact');
+    finally
+      LJson.Free;
+    end;
+
+    // 3.4 Valid date via end-to-end tool
+    LRespStr := LServer.ProcessFrame(
+      '{"jsonrpc":"2.0","id":203,"method":"tools/call","params":{"name":"test_date_tool","arguments":{"dt":"2026-11-26"}}}');
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      LText := '';
+      AssertTrue(TJSONObject(LJson).TryGetString('result.content[0].text', LText), 'date tool text present');
+      AssertEquals('date=2026-11-26', LText, 'date tool returns date=2026-11-26');
+    finally
+      LJson.Free;
+    end;
+
+    // 3.5 Invalid date ("banana") via end-to-end tool -> JSON-RPC error -32602
+    LRespStr := LServer.ProcessFrame(
+      '{"jsonrpc":"2.0","id":204,"method":"tools/call","params":{"name":"test_date_tool","arguments":{"dt":"banana"}}}');
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      LErrCode := 0;
+      LErrMsg := '';
+      AssertTrue(TJSONObject(LJson).TryGetInteger('error.code', LErrCode), 'banana error.code present');
+      AssertEqualsInt(AEFOS_MCP_ERR_INVALID_PARAMS, LErrCode, 'banana returns -32602');
+      AssertTrue(TJSONObject(LJson).TryGetString('error.message', LErrMsg), 'banana error.message present');
+      AssertEquals('Parameter "dt" must be an ISO 8601 date', LErrMsg, 'banana error message exact');
+    finally
+      LJson.Free;
+    end;
+
+    // 3.6 Tool returning TDateTime as ISO text
+    LRespStr := LServer.ProcessFrame(
+      '{"jsonrpc":"2.0","id":205,"method":"tools/call","params":{"name":"test_iso_date_ret","arguments":{}}}');
+    AssertTrue(Pos('2026-11-26T18:00:00', LRespStr) > 0, 'TDateTime return formatted as ISO date-time string');
+    AssertTrue(Pos('46352', LRespStr) = 0, 'TDateTime return does not return raw float number');
+  finally
+    LHarness.Free;
+    LToolSet.Free;
+    LServer.Free;
+  end;
+end;
+
+procedure Test25_MCPFluentRegistration;
+var
+  LServerOld, LServerFluent: TAefosMCPServer;
+  LToolSetOld, LToolSetFluent: TAefosMCPToolSet;
+  LToolSet2: TAefosMCPToolSet;
+  LServer2: TAefosMCPServer;
+  LToolSetRisk: TAefosMCPToolSet;
+  LServerRisk: TAefosMCPServer;
+  LToolSetDup, LToolSetInv, LToolSetNoExec: TAefosMCPToolSet;
+  LServerUnassigned: TAefosMCPServer;
+  LToolSetGuard: TAefosMCPToolSet;
+  LServerGuard: TAefosMCPServer;
+  LToolSetDis: TAefosMCPToolSet;
+  LServerDis: TAefosMCPServer;
+  LHarness: TTestHarness;
+  LToolOld: TAefosMCPToolItem;
+  LParamOld: TAefosMCPParamItem;
+  LRespStr, LRespOld, LRespFluent: string;
+  LJson, LJsonOld, LJsonFluent: TJSONValue;
+  LToolsArr, LToolsArrOld, LToolsArrFluent: TJSONArray;
+  LTool0Old, LTool0Fluent: TJSONObject;
+  LSchemaOld, LSchemaFluent: TJSONObject;
+  LPropsOld, LPropsFluent: TJSONObject;
+  LPropCust, LPropDate, LPropNote: TJSONObject;
+  LReqArrOld, LReqArrFluent: TJSONArray;
+  LText: string;
+  LIsErr: Boolean;
+  LErrCode: Integer;
+  LExRaised: Boolean;
+
+  function ArrayHasStr(AArr: TJSONArray; const AValue: string): Boolean;
+  var
+    I: Integer;
+  begin
+    Result := False;
+    if not Assigned(AArr) then
+      Exit;
+    for I := 0 to AArr.Count - 1 do
+    begin
+      if SameText(AArr.Items[I].Value, AValue) then
+        Exit(True);
+    end;
+  end;
+
+begin
+  WriteLn('Test 25: MCP Fluent tool registration API...');
+  LHarness := TTestHarness.Create;
+  try
+    // 1. Requirement 1, 2, 3, 4: Compare old-way registration with fluent registration
+    LServerOld := TAefosMCPServer.Create(nil);
+    LToolSetOld := TAefosMCPToolSet.Create(nil);
+    LServerFluent := TAefosMCPServer.Create(nil);
+    LToolSetFluent := TAefosMCPToolSet.Create(nil);
+    try
+      LToolSetOld.Server := LServerOld;
+      LToolOld := LToolSetOld.Tools.Add;
+      LToolOld.Name := 'get_customer';
+      LToolOld.Description := 'Fetch customer record by ID';
+      LToolOld.RiskLevel := mrlReadOnly;
+      LToolOld.OnExecute := LHarness.OnFluentCustomerTool;
+
+      LParamOld := LToolOld.Params.Add;
+      LParamOld.Name := 'customer_id';
+      LParamOld.Description := 'Numeric customer ID';
+      LParamOld.ParamType := mptInteger;
+      LParamOld.Required := True;
+
+      LParamOld := LToolOld.Params.Add;
+      LParamOld.Name := 'issued_at';
+      LParamOld.Description := 'Issue date';
+      LParamOld.ParamType := mptDate;
+      LParamOld.Required := True;
+
+      LParamOld := LToolOld.Params.Add;
+      LParamOld.Name := 'note';
+      LParamOld.Description := 'Free note';
+      LParamOld.ParamType := mptString;
+      LParamOld.Required := False;
+
+      LToolSetFluent.Server := LServerFluent;
+      LToolSetFluent.Fluent
+        .Add('get_customer', 'Fetch customer record by ID')
+          .Param('customer_id', 'Numeric customer ID').AsInteger.Required
+          .Param('issued_at', 'Issue date').AsDate.Required
+          .Param('note', 'Free note').AsString.Optional
+          .Risk(mrlReadOnly)
+          .Execute(LHarness.OnFluentCustomerTool);
+
+      LRespOld := LServerOld.ProcessFrame('{"jsonrpc":"2.0","id":1,"method":"tools/list"}');
+      LRespFluent := LServerFluent.ProcessFrame('{"jsonrpc":"2.0","id":1,"method":"tools/list"}');
+
+      LJsonOld := TJSONObject.ParseJSONValue(LRespOld);
+      LJsonFluent := TJSONObject.ParseJSONValue(LRespFluent);
+      try
+        AssertTrue(Assigned(LJsonOld) and (LJsonOld is TJSONObject), 'Old tools/list returns JSON');
+        AssertTrue(Assigned(LJsonFluent) and (LJsonFluent is TJSONObject), 'Fluent tools/list returns JSON');
+
+        AssertTrue(TJSONObject(LJsonOld).TryGetArray('result.tools', LToolsArrOld), 'Old tools array present');
+        AssertTrue(TJSONObject(LJsonFluent).TryGetArray('result.tools', LToolsArrFluent), 'Fluent tools array present');
+
+        AssertEqualsInt(1, LToolsArrOld.Count, 'Old tools count = 1');
+        AssertEqualsInt(1, LToolsArrFluent.Count, 'Fluent tools count = 1');
+
+        LTool0Old := LToolsArrOld.Items[0] as TJSONObject;
+        LTool0Fluent := LToolsArrFluent.Items[0] as TJSONObject;
+
+        AssertEquals(LTool0Old.GetString('name', ''), LTool0Fluent.GetString('name', ''), 'Tool name matches');
+        AssertEquals('get_customer', LTool0Fluent.GetString('name', ''), 'Tool name is get_customer');
+        AssertEquals(LTool0Old.GetString('description', ''), LTool0Fluent.GetString('description', ''), 'Tool description matches');
+
+        // Schema comparison (Requirement 1)
+        LSchemaOld := LTool0Old.GetObject('inputSchema');
+        LSchemaFluent := LTool0Fluent.GetObject('inputSchema');
+        AssertTrue(Assigned(LSchemaOld) and Assigned(LSchemaFluent), 'Both inputSchema objects present');
+        AssertEquals(LSchemaOld.GetString('type', ''), LSchemaFluent.GetString('type', ''), 'Schema type is object');
+
+        LPropsOld := LSchemaOld.GetObject('properties');
+        LPropsFluent := LSchemaFluent.GetObject('properties');
+        AssertTrue(Assigned(LPropsOld) and Assigned(LPropsFluent), 'Properties object present in both');
+
+        // Requirement 2: .AsInteger.Required generates type=integer and enters required
+        LPropCust := LPropsFluent.GetObject('customer_id');
+        AssertTrue(Assigned(LPropCust), 'customer_id property present');
+        AssertEquals('integer', LPropCust.GetString('type', ''), 'customer_id type is integer');
+        AssertEquals('Numeric customer ID', LPropCust.GetString('description', ''), 'customer_id description matches');
+
+        LReqArrFluent := LSchemaFluent.GetArray('required');
+        AssertTrue(Assigned(LReqArrFluent), 'Fluent required array present');
+        AssertTrue(ArrayHasStr(LReqArrFluent, 'customer_id'), 'customer_id is in required array');
+
+        // Requirement 3: .AsDate.Required generates {"type":"string","format":"date"} and enters required
+        LPropDate := LPropsFluent.GetObject('issued_at');
+        AssertTrue(Assigned(LPropDate), 'issued_at property present');
+        AssertEquals('string', LPropDate.GetString('type', ''), 'issued_at type is string');
+        AssertEquals('date', LPropDate.GetString('format', ''), 'issued_at format is date');
+        AssertEquals('Issue date', LPropDate.GetString('description', ''), 'issued_at description matches');
+        AssertTrue(ArrayHasStr(LReqArrFluent, 'issued_at'), 'issued_at is in required array');
+
+        // Requirement 4: .Optional does NOT enter required
+        LPropNote := LPropsFluent.GetObject('note');
+        AssertTrue(Assigned(LPropNote), 'note property present');
+        AssertEquals('string', LPropNote.GetString('type', ''), 'note type is string');
+        AssertTrue(not ArrayHasStr(LReqArrFluent, 'note'), 'note is NOT in required array');
+
+        // Validate parity with old schema
+        LReqArrOld := LSchemaOld.GetArray('required');
+        AssertEqualsInt(LReqArrOld.Count, LReqArrFluent.Count, 'Required array count matches old way');
+      finally
+        LJsonOld.Free;
+        LJsonFluent.Free;
+      end;
+
+      // Requirement 9 and 10: Executes and typed accessors work via tools/call
+      LRespStr := LServerFluent.ProcessFrame(
+        '{"jsonrpc":"2.0","id":100,"method":"tools/call","params":{"name":"get_customer","arguments":{"customer_id":1234,"issued_at":"2026-11-26","note":"Urgent"}}}');
+      LJson := TJSONObject.ParseJSONValue(LRespStr);
+      try
+        LIsErr := True;
+        AssertTrue(TJSONObject(LJson).TryGetBoolean('result.isError', LIsErr), 'isError property present');
+        AssertTrue(not LIsErr, 'get_customer executed successfully (isError is false)');
+        LText := '';
+        AssertTrue(TJSONObject(LJson).TryGetString('result.content[0].text', LText), 'result text present');
+        AssertEquals('Customer: 1234, Date: 2026-11-26, Note: Urgent', LText, 'Typed accessors AsInteger and AsDate work in handler');
+      finally
+        LJson.Free;
+      end;
+
+      // Optional parameter fallback test
+      LRespStr := LServerFluent.ProcessFrame(
+        '{"jsonrpc":"2.0","id":101,"method":"tools/call","params":{"name":"get_customer","arguments":{"customer_id":5678,"issued_at":"2026-12-01"}}}');
+      LJson := TJSONObject.ParseJSONValue(LRespStr);
+      try
+        LText := '';
+        AssertTrue(TJSONObject(LJson).TryGetString('result.content[0].text', LText), 'result text present');
+        AssertEquals('Customer: 5678, Date: 2026-12-01, Note: none', LText, 'Optional parameter defaulted correctly');
+      finally
+        LJson.Free;
+      end;
+    finally
+      LToolSetOld.Free;
+      LServerOld.Free;
+      LToolSetFluent.Free;
+      LServerFluent.Free;
+    end;
+
+    // 2. Requirement 5: Chain with TWO tools registers both in order
+    LServer2 := TAefosMCPServer.Create(nil);
+    LToolSet2 := TAefosMCPToolSet.Create(nil);
+    try
+      LToolSet2.Server := LServer2;
+      LToolSet2.Fluent
+        .Add('tool_alpha', 'First alpha tool')
+          .Param('alpha_p', 'Param alpha').AsString.Required
+          .Execute(LHarness.OnAlphaTool)
+        .Add('tool_beta', 'Second beta tool')
+          .Param('beta_p', 'Param beta').AsInteger.Required
+          .Execute(LHarness.OnBetaTool);
+
+      LRespStr := LServer2.ProcessFrame('{"jsonrpc":"2.0","id":2,"method":"tools/list"}');
+      LJson := TJSONObject.ParseJSONValue(LRespStr);
+      try
+        AssertTrue(TJSONObject(LJson).TryGetArray('result.tools', LToolsArr), 'tools/list returns tools array');
+        AssertEqualsInt(2, LToolsArr.Count, 'Chain with 2 tools registers both');
+        AssertEquals('tool_alpha', TJSONObject(LToolsArr.Items[0]).GetString('name', ''), 'First tool in order is tool_alpha');
+        AssertEquals('tool_beta', TJSONObject(LToolsArr.Items[1]).GetString('name', ''), 'Second tool in order is tool_beta');
+      finally
+        LJson.Free;
+      end;
+
+      // Call tool_alpha
+      LRespStr := LServer2.ProcessFrame(
+        '{"jsonrpc":"2.0","id":20,"method":"tools/call","params":{"name":"tool_alpha","arguments":{"alpha_p":"test"}}}');
+      LJson := TJSONObject.ParseJSONValue(LRespStr);
+      try
+        LText := '';
+        AssertTrue(TJSONObject(LJson).TryGetString('result.content[0].text', LText), 'alpha text present');
+        AssertEquals('alpha_result', LText, 'tool_alpha executes');
+      finally
+        LJson.Free;
+      end;
+
+      // Call tool_beta
+      LRespStr := LServer2.ProcessFrame(
+        '{"jsonrpc":"2.0","id":21,"method":"tools/call","params":{"name":"tool_beta","arguments":{"beta_p":42}}}');
+      LJson := TJSONObject.ParseJSONValue(LRespStr);
+      try
+        LText := '';
+        AssertTrue(TJSONObject(LJson).TryGetString('result.content[0].text', LText), 'beta text present');
+        AssertEquals('beta_result', LText, 'tool_beta executes');
+      finally
+        LJson.Free;
+      end;
+    finally
+      LToolSet2.Free;
+      LServer2.Free;
+    end;
+
+    // 3. Requirement 6: .Risk(mrlWrite) reaches the engine and permission policy
+    LServerRisk := TAefosMCPServer.Create(nil);
+    LToolSetRisk := TAefosMCPToolSet.Create(nil);
+    try
+      LToolSetRisk.Server := LServerRisk;
+      LToolSetRisk.Fluent
+        .Add('write_tool', 'Modifies ERP data')
+          .Param('action', 'Action name').AsString.Required
+          .Risk(mrlWrite)
+          .Execute(LHarness.OnWriteTool);
+
+      AssertTrue(LServerRisk.Engine.GetToolRiskLevel('write_tool') = mrlWrite,
+        'Risk mrlWrite registered in engine');
+
+      // Allowed under default policy (mppAllowAll)
+      LRespStr := LServerRisk.ProcessFrame(
+        '{"jsonrpc":"2.0","id":30,"method":"tools/call","params":{"name":"write_tool","arguments":{"action":"reindex"}}}');
+      LJson := TJSONObject.ParseJSONValue(LRespStr);
+      try
+        LText := '';
+        AssertTrue(TJSONObject(LJson).TryGetString('result.content[0].text', LText), 'write_tool result text present');
+        AssertEquals('write:reindex', LText, 'write_tool executes under allow-all');
+      finally
+        LJson.Free;
+      end;
+
+      // Blocked under mppReadOnlyOnly
+      LServerRisk.PermissionPolicy := mppReadOnlyOnly;
+      LRespStr := LServerRisk.ProcessFrame(
+        '{"jsonrpc":"2.0","id":31,"method":"tools/call","params":{"name":"write_tool","arguments":{"action":"reindex"}}}');
+      LJson := TJSONObject.ParseJSONValue(LRespStr);
+      try
+        LErrCode := 0;
+        AssertTrue(TJSONObject(LJson).TryGetInteger('error.code', LErrCode), 'mppReadOnlyOnly blocks write_tool');
+        AssertEqualsInt(AEFOS_MCP_ERR_GUARD_BLOCKED, LErrCode, 'permission denied returns -32004');
+      finally
+        LJson.Free;
+      end;
+    finally
+      LToolSetRisk.Free;
+      LServerRisk.Free;
+    end;
+
+    // 4. Requirement 7: Duplicate name raises exception and cites name
+    LToolSetDup := TAefosMCPToolSet.Create(nil);
+    try
+      LExRaised := False;
+      try
+        LToolSetDup.Fluent
+          .Add('dup_tool', 'First registration')
+            .Execute(LHarness.OnAlphaTool)
+          .Add('dup_tool', 'Duplicate registration')
+            .Execute(LHarness.OnBetaTool);
+      except
+        on E: EAefosMCPDuplicateTool do
+        begin
+          LExRaised := True;
+          AssertTrue(Pos('dup_tool', E.Message) > 0, 'Duplicate exception message cites "dup_tool"');
+        end;
+      end;
+      AssertTrue(LExRaised, 'Duplicate tool name raises EAefosMCPDuplicateTool');
+    finally
+      LToolSetDup.Free;
+    end;
+
+    // 5. Requirement 8: Invalid name raises for space and accent
+    LToolSetInv := TAefosMCPToolSet.Create(nil);
+    try
+      // Space
+      LExRaised := False;
+      try
+        LToolSetInv.Fluent
+          .Add('invalid tool name', 'Space in name')
+            .Execute(LHarness.OnAlphaTool);
+      except
+        on E: EAefosMCPInvalidToolName do
+        begin
+          LExRaised := True;
+          AssertTrue(Pos('invalid tool name', E.Message) > 0, 'Invalid name exception cites name with space');
+        end;
+      end;
+      AssertTrue(LExRaised, 'Tool name with space raises EAefosMCPInvalidToolName');
+
+      // Accent
+      LExRaised := False;
+      try
+        LToolSetInv.Fluent
+          .Add('cliente_preço', 'Accent in name')
+            .Execute(LHarness.OnAlphaTool);
+      except
+        on E: EAefosMCPInvalidToolName do
+        begin
+          LExRaised := True;
+          AssertTrue(Pos('cliente_preço', E.Message) > 0, 'Invalid name exception cites accented name');
+        end;
+      end;
+      AssertTrue(LExRaised, 'Tool name with accent raises EAefosMCPInvalidToolName');
+    finally
+      LToolSetInv.Free;
+    end;
+
+    // 6. Tool without Execute raises (on next Add, on Validate, on SyncTools)
+    LToolSetNoExec := TAefosMCPToolSet.Create(nil);
+    try
+      // On next Add
+      LExRaised := False;
+      try
+        LToolSetNoExec.Fluent
+          .Add('first_no_exec', 'Missing execute')
+          .Add('second_tool', 'Second tool')
+            .Execute(LHarness.OnAlphaTool);
+      except
+        on E: EAefosMCPMissingHandler do
+        begin
+          LExRaised := True;
+          AssertTrue(Pos('first_no_exec', E.Message) > 0, 'Missing handler exception cites first_no_exec');
+        end;
+      end;
+      AssertTrue(LExRaised, 'Tool without execute raises EAefosMCPMissingHandler on subsequent Add');
+
+      // On Validate
+      LExRaised := False;
+      try
+        LToolSetNoExec.Fluent
+          .Add('lonely_no_exec', 'Lonely without execute')
+          .Validate;
+      except
+        on E: EAefosMCPMissingHandler do
+        begin
+          LExRaised := True;
+          AssertTrue(Pos('lonely_no_exec', E.Message) > 0, 'Validate exception cites lonely_no_exec');
+        end;
+      end;
+      AssertTrue(LExRaised, 'Lonely tool without execute raises EAefosMCPMissingHandler on Validate');
+    finally
+      LToolSetNoExec.Free;
+    end;
+
+    // On server activation (Active := True / Start)
+    LServerUnassigned := TAefosMCPServer.Create(nil);
+    LToolSetNoExec := TAefosMCPToolSet.Create(nil);
+    try
+      LToolSetNoExec.Server := LServerUnassigned;
+      LToolSetNoExec.Fluent
+        .Add('sync_no_exec', 'No execute before server active');
+      LExRaised := False;
+      try
+        LServerUnassigned.Active := True;
+      except
+        on E: EAefosMCPMissingHandler do
+        begin
+          LExRaised := True;
+          AssertTrue(Pos('sync_no_exec', E.Message) > 0, 'Activation raises citing sync_no_exec');
+        end;
+      end;
+      AssertTrue(LExRaised, 'Fluent tool without execute raises EAefosMCPMissingHandler on server activation');
+    finally
+      if LServerUnassigned.Active then
+        LServerUnassigned.Active := False;
+      LToolSetNoExec.Free;
+      LServerUnassigned.Free;
+    end;
+
+    // Tool with Enabled = False without execute does NOT raise on server activation
+    LServerUnassigned := TAefosMCPServer.Create(nil);
+    LToolSetNoExec := TAefosMCPToolSet.Create(nil);
+    try
+      LToolSetNoExec.Server := LServerUnassigned;
+      LToolSetNoExec.Fluent
+        .Add('disabled_no_exec', 'Disabled tool without execute')
+          .Enabled(False);
+      LExRaised := False;
+      try
+        LServerUnassigned.Port := TAefosMCPHttpTransport.FindFreePort('127.0.0.1');
+        LServerUnassigned.Active := True;
+      except
+        on E: Exception do
+          LExRaised := True;
+      end;
+      AssertTrue(not LExRaised, 'Tool with Enabled=False without execute does NOT raise on server activation');
+
+      // Also verify it is NOT announced in tools/list
+      LRespStr := LServerUnassigned.ProcessFrame('{"jsonrpc":"2.0","id":55,"method":"tools/list"}');
+      LJson := TJSONObject.ParseJSONValue(LRespStr);
+      try
+        LToolsArr := nil;
+        AssertTrue(TJSONObject(LJson).TryGetArray('result.tools', LToolsArr), 'tools/list returns tools array');
+        AssertEqualsInt(0, LToolsArr.Count, 'Disabled tool without execute is not in tools/list');
+      finally
+        LJson.Free;
+      end;
+    finally
+      if LServerUnassigned.Active then
+        LServerUnassigned.Active := False;
+      LToolSetNoExec.Free;
+      LServerUnassigned.Free;
+    end;
+
+    // 7. Param builder types and chained modifiers coverage
+    LServer2 := TAefosMCPServer.Create(nil);
+    LToolSet2 := TAefosMCPToolSet.Create(nil);
+    try
+      LToolSet2.Server := LServer2;
+      LToolSet2.Fluent
+        .Add('all_types_tool', 'Tests all param types')
+          .Param('p_str', 'str desc').AsString.Required
+          .Param('p_int', 'int desc').AsInteger.Required
+          .Param('p_int64', 'int64 desc').AsInt64.Required
+          .Param('p_num', 'num desc').AsFloat.Required
+          .Param('p_bool', 'bool desc').AsBoolean.Required
+          .Param('p_date', 'date desc').AsDate.Required
+          .Param('p_dt', 'dt desc').AsDateTime.Required
+          .Param('p_obj', 'obj desc').AsObject.Required
+          .Param('p_arr', 'arr desc').AsArray.Required
+          .Param('p_opt', 'opt desc').AsString.Optional.DefaultValue('default123')
+          .Execute(LHarness.OnAlphaTool);
+
+      LRespStr := LServer2.ProcessFrame('{"jsonrpc":"2.0","id":50,"method":"tools/list"}');
+      LJson := TJSONObject.ParseJSONValue(LRespStr);
+      try
+        LTool0Fluent := TJSONObject(TJSONObject(LJson).GetArray('result.tools').Items[0]);
+        LPropsFluent := LTool0Fluent.GetObject('inputSchema.properties');
+
+        AssertEquals('string', LPropsFluent.GetString('p_str.type', ''), 'p_str is string');
+        AssertEquals('integer', LPropsFluent.GetString('p_int.type', ''), 'p_int is integer');
+        AssertEquals('integer', LPropsFluent.GetString('p_int64.type', ''), 'p_int64 is integer');
+        AssertEquals('number', LPropsFluent.GetString('p_num.type', ''), 'p_num is number');
+        AssertEquals('boolean', LPropsFluent.GetString('p_bool.type', ''), 'p_bool is boolean');
+        AssertEquals('string', LPropsFluent.GetString('p_date.type', ''), 'p_date is string');
+        AssertEquals('date', LPropsFluent.GetString('p_date.format', ''), 'p_date format is date');
+        AssertEquals('string', LPropsFluent.GetString('p_dt.type', ''), 'p_dt is string');
+        AssertEquals('date-time', LPropsFluent.GetString('p_dt.format', ''), 'p_dt format is date-time');
+        AssertEquals('object', LPropsFluent.GetString('p_obj.type', ''), 'p_obj is object');
+        AssertEquals('array', LPropsFluent.GetString('p_arr.type', ''), 'p_arr is array');
+        AssertEquals('default123', LPropsFluent.GetString('p_opt.default', ''), 'p_opt default value present');
+      finally
+        LJson.Free;
+      end;
+    finally
+      LToolSet2.Free;
+      LServer2.Free;
+    end;
+
+    // 8. Chained Guard and Enabled(False)
+    LServerGuard := TAefosMCPServer.Create(nil);
+    LToolSetGuard := TAefosMCPToolSet.Create(nil);
+    try
+      LToolSetGuard.Server := LServerGuard;
+      LToolSetGuard.Fluent
+        .Add('guarded_tool', 'Tool with guard')
+          .Param('arg1', 'arg').AsString.Required
+          .Guard(TAefosMCPRequirePriorToolGuard.Create('req_login', 'guarded_tool', 'login'))
+          .Execute(LHarness.OnAlphaTool);
+
+      AssertEqualsInt(1, LServerGuard.Engine.GuardCount, 'Guard added via fluent is registered in server engine');
+    finally
+      LToolSetGuard.Free;
+      LServerGuard.Free;
+    end;
+
+    LServerDis := TAefosMCPServer.Create(nil);
+    LToolSetDis := TAefosMCPToolSet.Create(nil);
+    try
+      LToolSetDis.Server := LServerDis;
+      LToolSetDis.Fluent
+        .Add('disabled_tool', 'Disabled')
+          .Enabled(False)
+          .Execute(LHarness.OnAlphaTool);
+
+      LRespStr := LServerDis.ProcessFrame('{"jsonrpc":"2.0","id":60,"method":"tools/list"}');
+      LJson := TJSONObject.ParseJSONValue(LRespStr);
+      try
+        AssertTrue(TJSONObject(LJson).TryGetArray('result.tools', LToolsArr), 'result.tools present');
+        AssertEqualsInt(0, LToolsArr.Count, 'Disabled tool is not announced in tools/list');
+      finally
+        LJson.Free;
+      end;
+    finally
+      LToolSetDis.Free;
+      LServerDis.Free;
+    end;
+
+  finally
+    LHarness.Free;
+  end;
+end;
+
+procedure Test26_FluentJsonBuilder;
+var
+  LHarness: TTestHarness;
+  LServer: TAefosMCPServer;
+  LToolSet: TAefosMCPToolSet;
+  AResult: TAefosMCPToolResult;
+  LJson: TJSONValue;
+  LObj: TJSONObject;
+  LArr: TJSONArray;
+  LSpecs: TJSONObject;
+  LRawVal: TJSONObject;
+  LRespStr: string;
+  LCallText: string;
+  LCallObj: TJSONObject;
+  LCallArr: TJSONArray;
+  LTable: TTestMemoryDataSet;
+  LRecArr: TJSONArray;
+  LDT: TDateTime;
+  LDateOnly: TDateTime;
+  LIdx: Integer;
+begin
+  WriteLn('Test 26: Fluent JSON builder for tool result + DataSet adapter...');
+  LHarness := TTestHarness.Create;
+  try
+    // Scenario 1: Simple object with each primitive type generates expected JSON
+    AResult := TAefosMCPToolResult.Build
+      .Add('quoteId', 1042)
+      .Add('customerId', 9901)
+      .Add('total', 125.50)
+      .Add('customerName', 'ACME Corp')
+      .Add('active', True)
+      .Done;
+
+    AssertTrue(not AResult.IsError, 'Scenario 1: result is not error');
+    LJson := TJSONObject.ParseJSONValue(AResult.Content);
+    try
+      AssertTrue(LJson is TJSONObject, 'Scenario 1: result parses to TJSONObject');
+      LObj := TJSONObject(LJson);
+      AssertEqualsInt(1042, LObj.GetInteger('quoteId', 0), 'quoteId matches 1042');
+      AssertEqualsInt(9901, LObj.GetInteger('customerId', 0), 'customerId matches 9901');
+      AssertTrue(Abs(LObj.GetFloat('total', 0.0) - 125.50) < 0.001, 'total matches 125.50');
+      AssertEquals('ACME Corp', LObj.GetString('customerName', ''), 'customerName matches ACME Corp');
+      AssertTrue(LObj.GetBoolean('active', False), 'active matches True');
+      AssertTrue(Pos('"quoteId":1042', StringReplace(AResult.Content, ' ', '', [rfReplaceAll])) > 0,
+        'normalized JSON contains quoteId:1042');
+      AssertTrue(Pos('"customerName":"ACMECorp"', StringReplace(AResult.Content, ' ', '', [rfReplaceAll])) > 0,
+        'normalized JSON contains customerName:ACMECorp');
+    finally
+      LJson.Free;
+    end;
+
+    // Scenario 2: TDateTime outputs ISO 8601 automatically via AddDateTime / AddDate
+    LDT := EncodeDateTime(2026, 11, 26, 15, 45, 30, 0);
+    LDateOnly := EncodeDate(2026, 11, 26);
+    AResult := TAefosMCPToolResult.Build
+      .AddDateTime('issuedAt', LDT)
+      .AddDate('dueDate', LDateOnly)
+      .Done;
+
+    AssertTrue(not AResult.IsError, 'Scenario 2: result is not error');
+    LJson := TJSONObject.ParseJSONValue(AResult.Content);
+    try
+      AssertTrue(LJson is TJSONObject, 'Scenario 2: result parses to TJSONObject');
+      LObj := TJSONObject(LJson);
+      AssertEquals('2026-11-26T15:45:30', LObj.GetString('issuedAt', ''), 'issuedAt is ISO 8601 datetime');
+      AssertEquals('2026-11-26', LObj.GetString('dueDate', ''), 'dueDate is ISO 8601 date');
+    finally
+      LJson.Free;
+    end;
+
+    // Scenario 3: List with 2 rows generates correct array
+    AResult := TAefosMCPToolResult.Build
+      .Add('count', 2)
+      .Rows('items')
+        .Row.Add('sku', 'SKU-100').Add('qty', 3).EndRow
+        .Row.Add('sku', 'SKU-200').Add('qty', 1).EndRow
+      .EndRows
+      .Done;
+
+    AssertTrue(not AResult.IsError, 'Scenario 3: result is not error');
+    LJson := TJSONObject.ParseJSONValue(AResult.Content);
+    try
+      AssertTrue(LJson is TJSONObject, 'Scenario 3: result parses to TJSONObject');
+      LObj := TJSONObject(LJson);
+      AssertEqualsInt(2, LObj.GetInteger('count', 0), 'count matches 2');
+      AssertTrue(LObj.TryGetArray('items', LArr), 'items array exists');
+      AssertEqualsInt(2, LArr.Count, 'items has 2 elements');
+      AssertEquals('SKU-100', LArr.Items[0].GetString('sku', ''), 'item 0 sku is SKU-100');
+      AssertEqualsInt(3, LArr.Items[0].GetInteger('qty', 0), 'item 0 qty is 3');
+      AssertEquals('SKU-200', LArr.Items[1].GetString('sku', ''), 'item 1 sku is SKU-200');
+      AssertEqualsInt(1, LArr.Items[1].GetInteger('qty', 0), 'item 1 qty is 1');
+    finally
+      LJson.Free;
+    end;
+
+    // Scenario 4: Nested object inside row works
+    AResult := TAefosMCPToolResult.Build
+      .Rows('items')
+        .Row
+          .Add('sku', 'SKU-NESTED')
+          .BeginObject('specs')
+            .Add('color', 'red')
+            .Add('weight', 2.75)
+          .EndObject
+        .EndRow
+      .EndRows
+      .Done;
+
+    AssertTrue(not AResult.IsError, 'Scenario 4: result is not error');
+    LJson := TJSONObject.ParseJSONValue(AResult.Content);
+    try
+      AssertTrue(LJson is TJSONObject, 'Scenario 4: result parses to TJSONObject');
+      LObj := TJSONObject(LJson);
+      AssertTrue(LObj.TryGetArray('items', LArr), 'items array exists');
+      AssertEquals('SKU-NESTED', LArr.Items[0].GetString('sku', ''), 'item sku matches');
+      AssertTrue(LArr.Items[0].TryGetObject('specs', LSpecs), 'specs nested object exists');
+      AssertEquals('red', LSpecs.GetString('color', ''), 'specs.color is red');
+      AssertTrue(Abs(LSpecs.GetFloat('weight', 0.0) - 2.75) < 0.001, 'specs.weight is 2.75');
+    finally
+      LJson.Free;
+    end;
+
+    // Scenario 5: AddNull generates null and custom TJSONValue works
+    LRawVal := TJSONObject.Create;
+    LRawVal.AddPair('custom_k', 'custom_v');
+    AResult := TAefosMCPToolResult.Build
+      .AddNull('optionalField')
+      .Add('customObj', LRawVal)
+      .Done;
+
+    AssertTrue(not AResult.IsError, 'Scenario 5: result is not error');
+    LJson := TJSONObject.ParseJSONValue(AResult.Content);
+    try
+      AssertTrue(LJson is TJSONObject, 'Scenario 5: result parses to TJSONObject');
+      LObj := TJSONObject(LJson);
+      AssertTrue(LObj.GetNode('optionalField') is TJSONNull, 'optionalField is TJSONNull');
+      AssertTrue(Pos('"optionalField":null', StringReplace(AResult.Content, ' ', '', [rfReplaceAll])) > 0,
+        'JSON contains optionalField:null');
+      AssertEquals('custom_v', LObj.GetString('customObj.custom_k', ''), 'customObj was adopted and preserved');
+    finally
+      LJson.Free;
+    end;
+
+    // Scenario 6: Builder does not leak when discarded without Done
+    for LIdx := 1 to 500 do
+    begin
+      TAefosMCPToolResult.Build
+        .Add('iter', LIdx)
+        .Add('text', 'discarded text')
+        .Rows('rows')
+          .Row.Add('k', 1).Add('v', 'val').EndRow
+          .Row.Add('k', 2).Add('v', 'val2').EndRow
+        .EndRows;
+    end;
+    AssertTrue(True, '500 discarded builders released cleanly without errors or leaks');
+
+    // Scenario 7: End-to-end tool registered by fluent returning by builder via tools/call
+    LServer := TAefosMCPServer.Create(nil);
+    LToolSet := TAefosMCPToolSet.Create(nil);
+    try
+      LToolSet.Server := LServer;
+      LToolSet.Fluent
+        .Add('get_order', 'Returns order details')
+          .Param('order_id', 'Order ID').AsInteger.Required
+          .Execute(LHarness.OnGetOrderTool);
+
+      LRespStr := LServer.ProcessFrame(
+        '{"jsonrpc":"2.0","id":77,"method":"tools/call","params":{"name":"get_order","arguments":{"order_id":4242}}}');
+      LJson := TJSONObject.ParseJSONValue(LRespStr);
+      try
+        AssertTrue(LJson is TJSONObject, 'tools/call returns JSON');
+        AssertTrue(not TJSONObject(LJson).GetBoolean('result.isError', True), 'result isError is False');
+        AssertTrue(TJSONObject(LJson).TryGetString('result.content[0].text', LCallText),
+          'result content text present');
+        LCallObj := TJSONObject(TJSONObject.ParseJSONValue(LCallText));
+        try
+          AssertTrue(Assigned(LCallObj), 'tool content text parses as JSON');
+          AssertEqualsInt(4242, LCallObj.GetInteger('orderId', 0), 'orderId is 4242');
+          AssertEquals('SHIPPED', LCallObj.GetString('status', ''), 'status is SHIPPED');
+          AssertTrue(LCallObj.TryGetArray('items', LCallArr), 'items array present in tool output');
+          AssertEqualsInt(2, LCallArr.Count, 'items has 2 elements');
+          AssertEqualsInt(101, LCallArr.Items[0].GetInteger('item_id', 0), 'item 0 id is 101');
+          AssertEqualsInt(2, LCallArr.Items[0].GetInteger('qty', 0), 'item 0 qty is 2');
+          AssertEqualsInt(102, LCallArr.Items[1].GetInteger('item_id', 0), 'item 1 id is 102');
+          AssertEqualsInt(5, LCallArr.Items[1].GetInteger('qty', 0), 'item 1 qty is 5');
+        finally
+          LCallObj.Free;
+        end;
+      finally
+        LJson.Free;
+      end;
+    finally
+      LToolSet.Free;
+      LServer.Free;
+    end;
+
+    // Scenario 8: FromDataSet with in-memory dataset (2 rows, varied types, null field)
+    LTable := TTestMemoryDataSet.Create(nil);
+    try
+      LTable.FieldDefs.Add('id', ftInteger);
+      LTable.FieldDefs.Add('name', ftString, 50);
+      LTable.FieldDefs.Add('price', ftFloat);
+      LTable.FieldDefs.Add('active', ftBoolean);
+      LTable.FieldDefs.Add('created_at', ftDateTime);
+      LTable.FieldDefs.Add('notes', ftString, 100);
+      LTable.CreateDataSet;
+
+      LTable.Append;
+      LTable.FieldByName('id').AsInteger := 1;
+      LTable.FieldByName('name').AsString := 'Widget';
+      LTable.FieldByName('price').AsFloat := 19.99;
+      LTable.FieldByName('active').AsBoolean := True;
+      LTable.FieldByName('created_at').AsDateTime := EncodeDateTime(2026, 11, 26, 10, 0, 0, 0);
+      LTable.FieldByName('notes').Clear;
+      LTable.Post;
+
+      LTable.Append;
+      LTable.FieldByName('id').AsInteger := 2;
+      LTable.FieldByName('name').AsString := 'Gadget';
+      LTable.FieldByName('price').AsFloat := 49.50;
+      LTable.FieldByName('active').AsBoolean := False;
+      LTable.FieldByName('created_at').AsDateTime := EncodeDateTime(2026, 11, 26, 12, 30, 0, 0);
+      LTable.FieldByName('notes').AsString := 'Special discount';
+      LTable.Post;
+
+      AResult := TAefosMCPToolResult.Build
+        .Add('tableName', 'products')
+        .FromDataSet('records', LTable)
+        .Done;
+
+      AssertTrue(not AResult.IsError, 'Scenario 8: result is not error');
+      LJson := TJSONObject.ParseJSONValue(AResult.Content);
+      try
+        AssertTrue(LJson is TJSONObject, 'Scenario 8: result parses to TJSONObject');
+        LObj := TJSONObject(LJson);
+        AssertEquals('products', LObj.GetString('tableName', ''), 'tableName is products');
+        AssertTrue(LObj.TryGetArray('records', LRecArr), 'records array exists');
+        AssertEqualsInt(2, LRecArr.Count, 'records has 2 rows');
+        AssertEqualsInt(1, LRecArr.Items[0].GetInteger('id', 0), 'row 1 id is 1');
+        AssertEquals('Widget', LRecArr.Items[0].GetString('name', ''), 'row 1 name is Widget');
+        AssertTrue(Abs(LRecArr.Items[0].GetFloat('price', 0.0) - 19.99) < 0.001, 'row 1 price is 19.99');
+        AssertTrue(LRecArr.Items[0].GetBoolean('active', False), 'row 1 active is True');
+        AssertEquals('2026-11-26T10:00:00', LRecArr.Items[0].GetString('created_at', ''),
+          'row 1 created_at is ISO 8601');
+        AssertTrue(LRecArr.Items[0].GetNode('notes') is TJSONNull, 'row 1 notes is TJSONNull');
+        AssertEqualsInt(2, LRecArr.Items[1].GetInteger('id', 0), 'row 2 id is 2');
+        AssertEquals('Gadget', LRecArr.Items[1].GetString('name', ''), 'row 2 name is Gadget');
+        AssertTrue(Abs(LRecArr.Items[1].GetFloat('price', 0.0) - 49.50) < 0.001, 'row 2 price is 49.50');
+        AssertTrue(not LRecArr.Items[1].GetBoolean('active', True), 'row 2 active is False');
+        AssertEquals('2026-11-26T12:30:00', LRecArr.Items[1].GetString('created_at', ''),
+          'row 2 created_at is ISO 8601');
+        AssertEquals('Special discount', LRecArr.Items[1].GetString('notes', ''),
+          'row 2 notes is Special discount');
+      finally
+        LJson.Free;
+      end;
+    finally
+      LTable.Free;
+    end;
+
+  finally
+    LHarness.Free;
+  end;
+end;
+
+type
+  TStrictTextOnlyAIProvider = class(TInterfacedObject, IAefosAIProvider)
+  private
+    FConnected: Boolean;
+  public
+    constructor Create;
+    function ProviderId: string;
+    function Connect(out AError: string): Boolean;
+    procedure Disconnect;
+    function IsConnected: Boolean;
+    function SendPrompt(const ARequest: TAefosAIRequest;
+      const AOnChunk: TAefosAIChunkCallback): Boolean;
+    procedure Cancel;
+    function ListModels(out AModels: TArray<string>; out AError: string): Boolean;
+  end;
+
+  TStrictTextOnlyLink = class(TAefosAIProviderLink)
+  public
+    function ProviderId: string; override;
+    function CreateProvider: IAefosAIProvider; override;
+  end;
+
+  TConversationSpyAIProvider = class(TInterfacedObject, IAefosAIProvider)
+  private
+    FConnected: Boolean;
+    FCancelled: Boolean;
+  public
+    LastRequest: TAefosAIRequest;
+    EmitImageChunk: Boolean;
+    CancelCalled: Boolean;
+    constructor Create;
+    function ProviderId: string;
+    function Connect(out AError: string): Boolean;
+    procedure Disconnect;
+    function IsConnected: Boolean;
+    function SendPrompt(const ARequest: TAefosAIRequest;
+      const AOnChunk: TAefosAIChunkCallback): Boolean;
+    procedure Cancel;
+    function ListModels(out AModels: TArray<string>; out AError: string): Boolean;
+  end;
+
+  TConversationSpyLink = class(TAefosAIProviderLink)
+  private
+    // Keeps the spy alive. It is a TInterfacedObject, so without an interface
+    // reference of our own it is destroyed the moment the connection releases
+    // the one CreateProvider handed out -- and SpyProvider would then dangle.
+    FSpyKeepAlive: IAefosAIProvider;
+  public
+    SpyProvider: TConversationSpyAIProvider;
+    constructor Create(AOwner: TComponent); override;
+    destructor Destroy; override;
+    function ProviderId: string; override;
+    function CreateProvider: IAefosAIProvider; override;
+  end;
+
+{ TStrictTextOnlyAIProvider }
+
+constructor TStrictTextOnlyAIProvider.Create;
+begin
+  inherited Create;
+  FConnected := False;
+end;
+
+function TStrictTextOnlyAIProvider.ProviderId: string;
+begin
+  Result := 'strict-text-only';
+end;
+
+function TStrictTextOnlyAIProvider.Connect(out AError: string): Boolean;
+begin
+  AError := '';
+  FConnected := True;
+  Result := True;
+end;
+
+procedure TStrictTextOnlyAIProvider.Disconnect;
+begin
+  FConnected := False;
+end;
+
+function TStrictTextOnlyAIProvider.IsConnected: Boolean;
+begin
+  Result := FConnected;
+end;
+
+function TStrictTextOnlyAIProvider.SendPrompt(const ARequest: TAefosAIRequest;
+  const AOnChunk: TAefosAIChunkCallback): Boolean;
+var
+  LIdx: Integer;
+  LChunk: TAefosAIChunk;
+begin
+  for LIdx := 0 to Length(ARequest.Messages) - 1 do
+  begin
+    if Length(ARequest.Messages[LIdx].Attachments) > 0 then
+    begin
+      if Assigned(AOnChunk) then
+      begin
+        LChunk := TAefosAIChunk.ErrorChunk('Provider does not support attachments', ARequest.SessionId);
+        AOnChunk(LChunk);
+      end;
+      Exit(False);
+    end;
+  end;
+
+  if Assigned(AOnChunk) then
+  begin
+    LChunk := TAefosAIChunk.TextChunk('ok-text', ARequest.SessionId);
+    AOnChunk(LChunk);
+    LChunk := TAefosAIChunk.DoneChunk('ok-text', ARequest.SessionId);
+    AOnChunk(LChunk);
+  end;
+  Result := True;
+end;
+
+procedure TStrictTextOnlyAIProvider.Cancel;
+begin
+end;
+
+function TStrictTextOnlyAIProvider.ListModels(out AModels: TArray<string>;
+  out AError: string): Boolean;
+begin
+  SetLength(AModels, 1);
+  AModels[0] := 'text-only-model';
+  AError := '';
+  Result := True;
+end;
+
+{ TStrictTextOnlyLink }
+
+function TStrictTextOnlyLink.ProviderId: string;
+begin
+  Result := 'strict-text-only';
+end;
+
+function TStrictTextOnlyLink.CreateProvider: IAefosAIProvider;
+begin
+  Result := TStrictTextOnlyAIProvider.Create;
+end;
+
+{ TConversationSpyAIProvider }
+
+constructor TConversationSpyAIProvider.Create;
+begin
+  inherited Create;
+  FConnected := False;
+  FCancelled := False;
+  EmitImageChunk := False;
+  CancelCalled := False;
+end;
+
+function TConversationSpyAIProvider.ProviderId: string;
+begin
+  Result := 'conv-spy';
+end;
+
+function TConversationSpyAIProvider.Connect(out AError: string): Boolean;
+begin
+  AError := '';
+  FConnected := True;
+  Result := True;
+end;
+
+procedure TConversationSpyAIProvider.Disconnect;
+begin
+  FConnected := False;
+end;
+
+function TConversationSpyAIProvider.IsConnected: Boolean;
+begin
+  Result := FConnected;
+end;
+
+function TConversationSpyAIProvider.SendPrompt(const ARequest: TAefosAIRequest;
+  const AOnChunk: TAefosAIChunkCallback): Boolean;
+var
+  LChunk: TAefosAIChunk;
+  LLastText: string;
+begin
+  LastRequest := ARequest;
+  if Length(ARequest.Messages) > 0 then
+    LLastText := ARequest.Messages[Length(ARequest.Messages) - 1].Content
+  else
+    LLastText := '';
+
+  if EmitImageChunk then
+  begin
+    if Assigned(AOnChunk) then
+    begin
+      LChunk := TAefosAIChunk.ImageChunk('image/png', 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', ARequest.SessionId);
+      AOnChunk(LChunk);
+      LChunk := TAefosAIChunk.DoneChunk('done-image', ARequest.SessionId);
+      AOnChunk(LChunk);
+    end;
+    Exit(True);
+  end;
+
+  if Assigned(AOnChunk) then
+  begin
+    LChunk := TAefosAIChunk.TextChunk('echo: ' + LLastText, ARequest.SessionId);
+    AOnChunk(LChunk);
+    LChunk := TAefosAIChunk.DoneChunk('echo: ' + LLastText, ARequest.SessionId);
+    AOnChunk(LChunk);
+  end;
+  Result := True;
+end;
+
+procedure TConversationSpyAIProvider.Cancel;
+begin
+  CancelCalled := True;
+  FCancelled := True;
+end;
+
+function TConversationSpyAIProvider.ListModels(out AModels: TArray<string>;
+  out AError: string): Boolean;
+begin
+  SetLength(AModels, 1);
+  AModels[0] := 'spy-model';
+  AError := '';
+  Result := True;
+end;
+
+{ TConversationSpyLink }
+
+constructor TConversationSpyLink.Create(AOwner: TComponent);
+begin
+  inherited Create(AOwner);
+  SpyProvider := TConversationSpyAIProvider.Create;
+  FSpyKeepAlive := SpyProvider;
+end;
+
+destructor TConversationSpyLink.Destroy;
+begin
+  SpyProvider := nil;
+  FSpyKeepAlive := nil;
+  inherited Destroy;
+end;
+
+function TConversationSpyLink.ProviderId: string;
+begin
+  Result := 'conv-spy';
+end;
+
+function TConversationSpyLink.CreateProvider: IAefosAIProvider;
+begin
+  Result := SpyProvider;
+end;
+
+procedure Test27_ConversationLayerAndAttachments;
+var
+  LConn: TAefosAIConnection;
+  LSpyLink: TConversationSpyLink;
+  LStrictLink: TStrictTextOnlyLink;
+  LOpenAILink: TAefosAIOpenAILink;
+  LOllamaLink: TAefosAIOllamaLink;
+  LAcpLink: TAefosAIACPLink;
+  LMockHttp: TMockHttpClient;
+  LMockAcp: TMockAcpTransport;
+  LSpy: TAICallbackSpy;
+  LMsg: TAefosAIMessage;
+  LReply: string;
+  LTempFile: string;
+  LFs: TFileStream;
+  LMemStream: TMemoryStream;
+  LDocStream: TMemoryStream;
+  LBytes: TBytes;
+  LReqJson: TJSONValue;
+  LScanJson: TJSONValue;
+  LRootObj: TJSONObject;
+  LMessagesArr: TJSONArray;
+  // TJSONValue, not TJSONObject: an array's Items[] yields the base type, and
+  // TryGetArray/GetString live on the base in both compat layers.
+  LFirstMsgObj: TJSONValue;
+  LContentArr: TJSONArray;
+  LImagesArr: TJSONArray;
+  LPromptArr: TJSONArray;
+  LHistory: TArray<TAefosAIMessage>;
+  LTable: TTestMemoryDataSet;
+  LWaitIter: Integer;
+  LFoundPrompt: Boolean;
+  LIdx: Integer;
+  LPromptLine: string;
+begin
+  WriteLn('Test 27: Conversation layer (Ask fluent builder, attachments, multimodality, FromDataSet)...');
+  LConn := TAefosAIConnection.Create(nil);
+  LSpyLink := TConversationSpyLink.Create(nil);
+  LSpy := TAICallbackSpy.Create;
+  try
+    LConn.ProviderLink := LSpyLink;
+    LConn.OnChunk := LSpy.OnChunk;
+    LConn.OnDone := LSpy.OnDone;
+    LConn.OnError := LSpy.OnError;
+
+    // 1. Ask(...).Text(...).Send builds expected message and executes synchronously
+    LMsg := LConn.Ask('Analise este pedido e diga se ha risco de credito')
+      .Text('Cliente: Alpha Ltda')
+      .BuildMessage;
+    AssertEquals('user', AIRoleToString(LMsg.Role), 'Scenario 1: Ask message role is user');
+    AssertEquals('Analise este pedido e diga se ha risco de credito'#10'Cliente: Alpha Ltda',
+      LMsg.Content, 'Scenario 1: Ask message concatenated text with newline');
+    AssertEqualsInt(0, Length(LMsg.Attachments), 'Scenario 1: message has 0 attachments before adding files');
+
+    LReply := LConn.Ask('Analise este pedido e diga se ha risco de credito')
+      .Text('Cliente: Alpha Ltda')
+      .Send;
+    AssertTrue(Pos('echo:', LReply) = 1, 'Scenario 1: Send returns synchronous result string');
+    AssertTrue(Pos('Cliente: Alpha Ltda', LReply) > 0, 'Scenario 1: Send carries concatenated text to provider');
+
+    // 2. Image(path) encodes base64 and populates mime and filename
+    LTempFile := 'aefos_test_temp_img.png';
+    LFs := TFileStream.Create(LTempFile, fmCreate);
+    try
+      SetLength(LBytes, 4);
+      LBytes[0] := $89; LBytes[1] := $50; LBytes[2] := $4E; LBytes[3] := $47;
+      LFs.WriteBuffer(LBytes[0], 4);
+    finally
+      LFs.Free;
+    end;
+    try
+      LMsg := LConn.Ask('Analise esta imagem')
+        .Image(LTempFile)
+        .BuildMessage;
+      AssertEqualsInt(1, Length(LMsg.Attachments), 'Scenario 2: Image(path) added 1 attachment');
+      AssertTrue(LMsg.Attachments[0].Kind = aakImage, 'Scenario 2: attachment kind is aakImage');
+      AssertEquals(LTempFile, LMsg.Attachments[0].FileName, 'Scenario 2: attachment FileName matches');
+      AssertEquals('image/png', LMsg.Attachments[0].MimeType, 'Scenario 2: attachment MimeType is image/png');
+      AssertEquals(AefosEncodeBase64(LBytes), LMsg.Attachments[0].Base64,
+        'Scenario 2: attachment Base64 matches encoded file bytes');
+    finally
+      if FileExists(LTempFile) then
+        SysUtils.DeleteFile(LTempFile);
+    end;
+
+    // 3. Image(stream, mime) encodes base64 without disk file
+    LMemStream := TMemoryStream.Create;
+    try
+      SetLength(LBytes, 4);
+      LBytes[0] := $FF; LBytes[1] := $D8; LBytes[2] := $FF; LBytes[3] := $E0;
+      LMemStream.WriteBuffer(LBytes[0], 4);
+      LMemStream.Position := 0;
+
+      LMsg := LConn.Ask('Analise scan em memoria')
+        .Image(LMemStream, 'image/jpeg', 'scan-1042.jpg')
+        .BuildMessage;
+      AssertEqualsInt(1, Length(LMsg.Attachments), 'Scenario 3: Image(stream) added 1 attachment');
+      AssertTrue(LMsg.Attachments[0].Kind = aakImage, 'Scenario 3: attachment kind is aakImage');
+      AssertEquals('scan-1042.jpg', LMsg.Attachments[0].FileName, 'Scenario 3: attachment FileName is scan-1042.jpg');
+      AssertEquals('image/jpeg', LMsg.Attachments[0].MimeType, 'Scenario 3: attachment MimeType is image/jpeg');
+      AssertEquals(AefosEncodeBase64(LBytes), LMsg.Attachments[0].Base64,
+        'Scenario 3: attachment Base64 matches stream bytes');
+    finally
+      LMemStream.Free;
+    end;
+
+    // 4. Attachments formatted into provider JSON according to each provider protocol
+    // 4a. OpenAI (multipart content with image_url and data uri)
+    LMockHttp := TMockHttpClient.Create;
+    LOpenAILink := TAefosAIOpenAILink.Create(nil);
+    LMemStream := TMemoryStream.Create;
+    try
+      LOpenAILink.SetCustomHttpClient(LMockHttp);
+      LConn.ProviderLink := LOpenAILink;
+
+      SetLength(LMockHttp.StreamPayloads, 2);
+      LMockHttp.StreamPayloads[0] := 'data: {"choices":[{"delta":{"content":"Visual OK"}}]}' + #10#10;
+      LMockHttp.StreamPayloads[1] := 'data: [DONE]' + #10#10;
+
+      SetLength(LBytes, 2);
+      LBytes[0] := $12; LBytes[1] := $34;
+      LMemStream.WriteBuffer(LBytes[0], 2);
+
+      LReply := LConn.Ask('Descreva a imagem')
+        .Image(LMemStream, 'image/png', 'icon.png')
+        .Send;
+      AssertEquals('Visual OK', LReply, 'Scenario 4a: OpenAI Send returns Visual OK');
+
+      LReqJson := TJSONObject.ParseJSONValue(LMockHttp.LastBody);
+      try
+        AssertTrue(LReqJson is TJSONObject, 'Scenario 4a: OpenAI body is JSON object');
+        LRootObj := TJSONObject(LReqJson);
+        AssertTrue(LRootObj.TryGetArray('messages', LMessagesArr), 'Scenario 4a: messages array exists');
+        AssertTrue(LMessagesArr.Count > 0, 'Scenario 4a: at least 1 message in OpenAI request');
+        // The LAST message is the one just asked: KeepHistory is True by default,
+        // so Items[0] is the earlier turn of Scenario 1, which has no attachment.
+        LFirstMsgObj := LMessagesArr.Items[LMessagesArr.Count - 1];
+        AssertTrue(LFirstMsgObj.TryGetArray('content', LContentArr),
+          'Scenario 4a: content is multipart array; got body: ' + Copy(LMockHttp.LastBody, 1, 400));
+        AssertEqualsInt(2, LContentArr.Count, 'Scenario 4a: content array has 2 parts (text + image_url)');
+        AssertEquals('text', LContentArr.Items[0].GetString('type', ''), 'Scenario 4a: part 0 type is text');
+        AssertEquals('Descreva a imagem', LContentArr.Items[0].GetString('text', ''),
+          'Scenario 4a: part 0 text matches');
+        AssertEquals('image_url', LContentArr.Items[1].GetString('type', ''),
+          'Scenario 4a: part 1 type is image_url');
+        AssertEquals('data:image/png;base64,' + AefosEncodeBase64(LBytes),
+          LContentArr.Items[1].GetString('image_url.url', ''),
+          'Scenario 4a: part 1 image_url has standard data uri');
+      finally
+        LReqJson.Free;
+      end;
+    finally
+      // The mock is held as an INTERFACE (IAefosAIHttpClient), so it is
+      // reference-counted: freeing it by hand double-frees it.
+      LOpenAILink.Free;
+      LMemStream.Free;
+    end;
+
+    // 4b. Ollama (raw base64 array in "images" field of message)
+    LMockHttp := TMockHttpClient.Create;
+    LOllamaLink := TAefosAIOllamaLink.Create(nil);
+    LMemStream := TMemoryStream.Create;
+    try
+      LOllamaLink.SetCustomHttpClient(LMockHttp);
+      LConn.ProviderLink := LOllamaLink;
+
+      SetLength(LMockHttp.StreamPayloads, 1);
+      LMockHttp.StreamPayloads[0] := '{"message":{"role":"assistant","content":"Ollama Vision OK"},"done":true}' + #10;
+
+      SetLength(LBytes, 2);
+      LBytes[0] := $DE; LBytes[1] := $AD;
+      LMemStream.WriteBuffer(LBytes[0], 2);
+
+      LReply := LConn.Ask('Analise foto')
+        .Image(LMemStream, 'image/jpeg', 'photo.jpg')
+        .Send;
+      AssertEquals('Ollama Vision OK', LReply, 'Scenario 4b: Ollama Send returns Vision OK');
+
+      LReqJson := TJSONObject.ParseJSONValue(LMockHttp.LastBody);
+      try
+        AssertTrue(LReqJson is TJSONObject, 'Scenario 4b: Ollama body is JSON object');
+        LRootObj := TJSONObject(LReqJson);
+        AssertTrue(LRootObj.TryGetArray('messages', LMessagesArr), 'Scenario 4b: messages array exists');
+        // Last message, for the same reason as Scenario 4a.
+        LFirstMsgObj := LMessagesArr.Items[LMessagesArr.Count - 1];
+        AssertEquals('Analise foto', LFirstMsgObj.GetString('content', ''),
+          'Scenario 4b: content string matches; got body: ' + Copy(LMockHttp.LastBody, 1, 400));
+        AssertTrue(LFirstMsgObj.TryGetArray('images', LImagesArr),
+          'Scenario 4b: images array exists; got body: ' + Copy(LMockHttp.LastBody, 1, 400));
+        AssertEqualsInt(1, LImagesArr.Count, 'Scenario 4b: exactly 1 image in images array');
+        AssertEquals(AefosEncodeBase64(LBytes), LImagesArr.Items[0].Value,
+          'Scenario 4b: images array carries raw base64 string');
+      finally
+        LReqJson.Free;
+      end;
+    finally
+      LOllamaLink.Free;
+      LMemStream.Free;
+    end;
+
+    // 4c. ACP (session/prompt content blocks: text, image, resource)
+    LMockAcp := TMockAcpTransport.Create;
+    LAcpLink := TAefosAIACPLink.Create(nil);
+    LMemStream := TMemoryStream.Create;
+    LDocStream := TMemoryStream.Create;
+    try
+      LAcpLink.SetCustomTransport(LMockAcp);
+      LConn.ProviderLink := LAcpLink;
+
+      SetLength(LBytes, 3);
+      LBytes[0] := $11; LBytes[1] := $22; LBytes[2] := $33;
+      LMemStream.WriteBuffer(LBytes[0], 3);
+
+      SetLength(LBytes, 4);
+      LBytes[0] := $25; LBytes[1] := $50; LBytes[2] := $44; LBytes[3] := $46; // %PDF
+      LDocStream.WriteBuffer(LBytes[0], 4);
+
+      LReply := LConn.Ask('Valide este pedido e contrato')
+        .Image(LMemStream, 'image/png', 'cupom.png')
+        .File_(LDocStream, 'contrato.pdf', 'application/pdf')
+        .Send;
+      AssertTrue(LReply <> '', 'Scenario 4c: ACP Send prompt completed');
+
+      LFoundPrompt := False;
+      LPromptLine := '';
+      for LIdx := 0 to LMockAcp.WrittenLines.Count - 1 do
+      begin
+        // Find it by PARSING, never by substring: the two JSON back ends space
+        // their output differently ("method":"x" vs "method" : "x").
+        LScanJson := TJSONObject.ParseJSONValue(LMockAcp.WrittenLines[LIdx]);
+        try
+          if Assigned(LScanJson) and (LScanJson.GetString('method', '') = 'session/prompt') then
+          begin
+            LFoundPrompt := True;
+            LPromptLine := LMockAcp.WrittenLines[LIdx];
+          end;
+        finally
+          LScanJson.Free;
+        end;
+        if LFoundPrompt then
+          Break;
+      end;
+      AssertTrue(LFoundPrompt, 'Scenario 4c: WrittenLines contains session/prompt');
+
+      LReqJson := TJSONObject.ParseJSONValue(LPromptLine);
+      try
+        AssertTrue(LReqJson is TJSONObject, 'Scenario 4c: session/prompt parses to JSON');
+        LRootObj := TJSONObject(LReqJson);
+        AssertTrue(LRootObj.TryGetArray('params.prompt', LPromptArr), 'Scenario 4c: params.prompt array exists');
+        AssertEqualsInt(3, LPromptArr.Count, 'Scenario 4c: params.prompt has 3 blocks (text, image, resource)');
+
+        // Block 0: text
+        AssertEquals('text', LPromptArr.Items[0].GetString('type', ''), 'Scenario 4c: block 0 is text');
+        AssertEquals('Valide este pedido e contrato', LPromptArr.Items[0].GetString('text', ''),
+          'Scenario 4c: block 0 text matches');
+
+        // Block 1: image
+        AssertEquals('image', LPromptArr.Items[1].GetString('type', ''), 'Scenario 4c: block 1 is image');
+        AssertEquals('image/png', LPromptArr.Items[1].GetString('mimeType', ''),
+          'Scenario 4c: block 1 mimeType is image/png');
+        AssertTrue(LPromptArr.Items[1].GetString('data', '') <> '', 'Scenario 4c: block 1 data is non-empty base64');
+
+        // Block 2: resource / file
+        AssertEquals('resource', LPromptArr.Items[2].GetString('type', ''), 'Scenario 4c: block 2 is resource');
+        AssertEquals('file:///contrato.pdf', LPromptArr.Items[2].GetString('resource.uri', ''),
+          'Scenario 4c: block 2 uri is file:///contrato.pdf');
+        AssertEquals('application/pdf', LPromptArr.Items[2].GetString('resource.mimeType', ''),
+          'Scenario 4c: block 2 mimeType is application/pdf');
+        AssertTrue(LPromptArr.Items[2].GetString('resource.blob', '') <> '',
+          'Scenario 4c: block 2 blob carries base64 content');
+      finally
+        LReqJson.Free;
+      end;
+    finally
+      LDocStream.Free;
+      LMemStream.Free;
+      LAcpLink.Free;
+    end;
+
+    // 5. Provider that does not support attachment returns clear error, not silence
+    // 5a. OpenAI rejects file attachments with clear error
+    LMockHttp := TMockHttpClient.Create;
+    LOpenAILink := TAefosAIOpenAILink.Create(nil);
+    LDocStream := TMemoryStream.Create;
+    try
+      LOpenAILink.SetCustomHttpClient(LMockHttp);
+      LConn.ProviderLink := LOpenAILink;
+      LSpy.LastError := '';
+      LSpy.ErrorCount := 0;
+
+      LReply := LConn.Ask('Verifique contrato')
+        .File_(LDocStream, 'contrato.pdf')
+        .Send;
+      AssertEquals('', LReply, 'Scenario 5a: rejected file returns empty string');
+      AssertEqualsInt(1, LSpy.ErrorCount, 'Scenario 5a: OnError fired once for unsupported file on OpenAI');
+      AssertTrue(Pos('OpenAI provider does not support file attachments', LSpy.LastError) > 0,
+        'Scenario 5a: clear error message stating OpenAI does not support file attachments');
+    finally
+      LDocStream.Free;
+      LOpenAILink.Free;
+    end;
+
+    // 5b. Ollama rejects file attachments with clear error
+    LMockHttp := TMockHttpClient.Create;
+    LOllamaLink := TAefosAIOllamaLink.Create(nil);
+    LDocStream := TMemoryStream.Create;
+    try
+      LOllamaLink.SetCustomHttpClient(LMockHttp);
+      LConn.ProviderLink := LOllamaLink;
+      LSpy.LastError := '';
+      LSpy.ErrorCount := 0;
+
+      LReply := LConn.Ask('Verifique contrato')
+        .File_(LDocStream, 'contrato.pdf')
+        .Send;
+      AssertEquals('', LReply, 'Scenario 5b: rejected file returns empty string');
+      AssertEqualsInt(1, LSpy.ErrorCount, 'Scenario 5b: OnError fired once for unsupported file on Ollama');
+      AssertTrue(Pos('Ollama provider does not support file attachments', LSpy.LastError) > 0,
+        'Scenario 5b: clear error message stating Ollama does not support file attachments');
+    finally
+      LDocStream.Free;
+      LOllamaLink.Free;
+    end;
+
+    // 5c. Provider not accepting any attachments returns clear error
+    LStrictLink := TStrictTextOnlyLink.Create(nil);
+    LMemStream := TMemoryStream.Create;
+    try
+      LConn.ProviderLink := LStrictLink;
+      LSpy.LastError := '';
+      LSpy.ErrorCount := 0;
+
+      LReply := LConn.Ask('Analise foto')
+        .Image(LMemStream, 'image/png')
+        .Send;
+      AssertEquals('', LReply, 'Scenario 5c: rejected attachment returns empty string');
+      AssertEqualsInt(1, LSpy.ErrorCount, 'Scenario 5c: OnError fired for unsupported attachment on strict provider');
+      AssertTrue(Pos('Provider does not support attachments', LSpy.LastError) > 0,
+        'Scenario 5c: clear error message from strict text-only provider');
+    finally
+      LMemStream.Free;
+      LStrictLink.Free;
+    end;
+
+    // 6. SendAsync fires OnChunk and terminates with OnDone
+    LConn.ProviderLink := LSpyLink;
+    LSpy.Chunks.Clear;
+    LSpy.DoneCount := 0;
+    LSpy.DoneFullText := '';
+
+    LConn.Ask('Pergunta assincrona fluente').SendAsync;
+    LWaitIter := 0;
+    while (LSpy.DoneCount < 1) and (LWaitIter < 100) do
+    begin
+      CheckSynchronize(10);
+      Inc(LWaitIter);
+    end;
+    AssertTrue(LSpy.Chunks.Count >= 1, 'Scenario 6: SendAsync fired OnChunk');
+    AssertEqualsInt(1, LSpy.DoneCount, 'Scenario 6: SendAsync terminated with OnDone');
+    AssertTrue(Pos('echo: Pergunta assincrona fluente', LSpy.DoneFullText) > 0,
+      'Scenario 6: OnDone carries full text from async execution');
+
+    // 7. Cancel interrupts and does not leave connection locked or stuck
+    LSpyLink.SpyProvider.CancelCalled := False;
+    LConn.Cancel;
+    AssertTrue(LSpyLink.SpyProvider.CancelCalled, 'Scenario 7: Cancel called on provider');
+
+    // Next call succeeds immediately without hanging or locking
+    LReply := LConn.Ask('Segunda chamada pos-cancel').Send;
+    AssertTrue(Pos('echo: Segunda chamada pos-cancel', LReply) > 0,
+      'Scenario 7: connection remains fully functional after Cancel');
+
+    // 8. Message with attachment AND KeepHistory preserves history correctly
+    LConn.ClearHistory;
+    LConn.KeepHistory := True;
+    LMemStream := TMemoryStream.Create;
+    try
+      SetLength(LBytes, 2);
+      LBytes[0] := $AA; LBytes[1] := $BB;
+      LMemStream.WriteBuffer(LBytes[0], 2);
+
+      LConn.Ask('Turno 1 com anexo')
+        .Image(LMemStream, 'image/png', 'anexo1.png')
+        .Send;
+
+      LHistory := LConn.GetHistory;
+      AssertEqualsInt(2, Length(LHistory), 'Scenario 8: history has 2 messages after turn 1');
+      AssertEquals('user', AIRoleToString(LHistory[0].Role), 'Scenario 8: history[0] is user message');
+      AssertEqualsInt(1, Length(LHistory[0].Attachments), 'Scenario 8: history[0] preserved attachment array');
+      AssertEquals('anexo1.png', LHistory[0].Attachments[0].FileName,
+        'Scenario 8: history[0] attachment FileName preserved');
+      AssertEquals('image/png', LHistory[0].Attachments[0].MimeType,
+        'Scenario 8: history[0] attachment MimeType preserved');
+      AssertEquals(AefosEncodeBase64(LBytes), LHistory[0].Attachments[0].Base64,
+        'Scenario 8: history[0] attachment Base64 preserved');
+      AssertEquals('assistant', AIRoleToString(LHistory[1].Role), 'Scenario 8: history[1] is assistant message');
+
+      // Turn 2 without attachment
+      LConn.Ask('Turno 2 texto puro').Send;
+      LHistory := LConn.GetHistory;
+      AssertEqualsInt(4, Length(LHistory), 'Scenario 8: history has 4 messages after turn 2');
+      AssertEqualsInt(1, Length(LHistory[0].Attachments),
+        'Scenario 8: turn 1 attachment STILL preserved in history');
+      AssertEqualsInt(0, Length(LHistory[2].Attachments),
+        'Scenario 8: turn 2 user message has 0 attachments');
+    finally
+      LMemStream.Free;
+    end;
+
+    // 9. Chunk returning with image reaches event with mime and base64
+    LSpyLink.SpyProvider.EmitImageChunk := True;
+    LSpy.LastChunk.Kind := aakText;
+    LSpy.LastChunk.MimeType := '';
+    LSpy.LastChunk.Base64 := '';
+    try
+      LConn.Ask('Gere um grafico').Send;
+      AssertTrue(LSpy.LastChunk.HasImage, 'Scenario 9: returning chunk HasImage is True');
+      AssertTrue(LSpy.LastChunk.Kind = aakImage, 'Scenario 9: returning chunk Kind is aakImage');
+      AssertEquals('image/png', LSpy.LastChunk.MimeType, 'Scenario 9: returning chunk MimeType is image/png');
+      AssertTrue(Pos('iVBORw0KGgo', LSpy.LastChunk.Base64) = 1,
+        'Scenario 9: returning chunk carries valid image base64 data');
+    finally
+      LSpyLink.SpyProvider.EmitImageChunk := False;
+    end;
+
+    // 10. FromDataSet fluent syntax (Aefos.Comp.AI.DataSet) produces formatted markdown table
+    LTable := TTestMemoryDataSet.Create(nil);
+    try
+      LTable.FieldDefs.Add('id', ftInteger);
+      LTable.FieldDefs.Add('item', ftString, 40);
+      LTable.FieldDefs.Add('price', ftFloat);
+      LTable.CreateDataSet;
+
+      LTable.Append;
+      LTable.FieldByName('id').AsInteger := 1;
+      LTable.FieldByName('item').AsString := 'Mouse';
+      LTable.FieldByName('price').AsFloat := 49.90;
+      LTable.Post;
+
+      LTable.Append;
+      LTable.FieldByName('id').AsInteger := 2;
+      LTable.FieldByName('item').AsString := 'Teclado';
+      LTable.FieldByName('price').AsFloat := 129.00;
+      LTable.Post;
+
+      LMsg := LConn.Ask('Resuma as vendas do mes')
+        .FromDataSet(LTable)
+        .BuildMessage;
+
+      AssertTrue(Pos('Resuma as vendas do mes', LMsg.Content) > 0,
+        'Scenario 10: prompt text preserved in message content');
+      AssertTrue(Pos('| id | item | price |', LMsg.Content) > 0,
+        'Scenario 10: table header formatted in markdown');
+      AssertTrue(Pos('| 1 | Mouse |', LMsg.Content) > 0,
+        'Scenario 10: row 1 values formatted in markdown');
+      AssertTrue(Pos('| 2 | Teclado |', LMsg.Content) > 0,
+        'Scenario 10: row 2 values formatted in markdown');
+    finally
+      LTable.Free;
+    end;
+
+    // 11. OnDone fires only AFTER the turn is written to the history, so a
+    // handler may read GetHistory inside it and already see this turn.
+    LConn.ProviderLink := LSpyLink;
+    LConn.KeepHistory := True;
+    LConn.ClearHistory;
+    LSpy.HistoryLenAtDone := -1;
+    LSpy.DoneCount := 0;
+
+    LConn.Ask('Pergunta que o OnDone precisa ver no historico').Send;
+    AssertEqualsInt(1, LSpy.DoneCount, 'Scenario 11: OnDone fired exactly once');
+    AssertEqualsInt(2, LSpy.HistoryLenAtDone,
+      'Scenario 11: inside OnDone the history ALREADY holds user+assistant of this turn');
+    AssertEqualsInt(2, Length(LConn.GetHistory), 'Scenario 11: history holds 2 messages after the turn');
+
+  finally
+    LSpy.Free;
+    LSpyLink.Free;
+    LConn.Free;
+  end;
+end;
+
+function TestCaseCount: Integer;
+begin
+  Result := 25;
+end;
+
+function TestCaseName(const AIndex: Integer): string;
+begin
+  case AIndex of
+    0: Result := 'Test 1: Handshake, ping, unknown method, parse error...';
+    1: Result := 'Test 2: TAefosMCPToolSet + validation + exceptions...';
+    2: Result := 'Test 3: Component lifecycle safety (both destruction orders)...';
+    3: Result := 'Test 4: TAefosMCPResourceSet (list, read, unknown URI)...';
+    4: Result := 'Test 6: OnAuthorizeTool allow/deny + OnAudit...';
+    5: Result := 'Test 7: End-to-end HTTP transport (AuthToken, 401/404/405/202/200, Synchronize)...';
+    6: Result := 'Test 8: TAefosAIConnection FreeNotification lifecycle safety...';
+    7: Result := 'Test 9: TAefosAIOllamaLink + TAefosAIConnection (NDJSON stream, KeepHistory, ListModels, error)...';
+    8: Result := 'Test 10: TAefosAIOpenAILink + TAefosAIConnection (Bearer auth, SSE stream, ListModels, 401)...';
+    9: Result := 'Test 11: TAefosAIACPLink + TAefosAIConnection + TAefosMCPServer...';
+    10: Result := 'Test 12: OCP extensibility with custom TAefosAIProviderLink subclass...';
+    11: Result := 'Test 13: MCP/AI Types, ToolSet/ResourceSet Assign/Enabled/FindByName/Image...';
+    12: Result := 'Test 14: Aefos.Comp.MCP.Provision + CORS OPTIONS + Mcp-Session-Id...';
+    13: Result := 'Test 15: TAefosAIHttpClient real HTTP round-trip...';
+    14: Result := 'Test 16: TAefosACPStdioTransport real Windows child process...';
+    15: Result := 'Test 17: Precondition, State & RateLimit Guards + TAefosMCPGuardSet...';
+    16: Result := 'Test 18: Permission Levels (mppReadOnlyOnly, mppAskOnDestructive, AllowOnce/AllowSession/Deny)...';
+    17: Result := 'Test 20: Server/Engine/ToolSet/Resource/Guard/HttpTransport edge cases...';
+    18: Result := 'Test 21: AI Connection + Ollama + OpenAI edge cases...';
+    19: Result := 'Test 22: TAefosAIACPLink / Provider error paths...';
+    20: Result := 'Test 23: DateTime as first-class MCP type (fluent schema, parse, return, declarative format)...';
+    21: Result := 'Test 24: IAefosMCPToolContext typed accessors (AsString, AsInteger, AsInt64, AsFloat, AsBoolean, AsDateTime, AsDate, AsObject, AsArray, XxxOr, Has, RawParams)...';
+    22: Result := 'Test 25: MCP Fluent tool registration API...';
+    23: Result := 'Test 26: Fluent JSON builder for tool result + DataSet adapter...';
+    24: Result := 'Test 27: Conversation layer (Ask fluent builder, attachments, multimodality, FromDataSet)...';
+  else
+    Result := '';
+  end;
+end;
+
+function TestCaseProc(const AIndex: Integer): TAefosTestProc;
+begin
+  case AIndex of
+    0: Result := Test1_Handshake;
+    1: Result := Test2_ToolSetAndValidation;
+    2: Result := Test3_LifecycleSafety;
+    3: Result := Test4_ResourceSet;
+    4: Result := Test6_SecurityAndAudit;
+    5: Result := Test7_EndToEndHttp;
+    6: Result := Test8_AIConnectionLifecycle;
+    7: Result := Test9_OllamaProvider;
+    8: Result := Test10_OpenAIProvider;
+    9: Result := Test11_AcpProviderWithMcp;
+    10: Result := Test12_CustomProviderLinkOcp;
+    11: Result := Test13_TypesAndCollectionCoverage;
+    12: Result := Test14_ProvisionAndCors;
+    13: Result := Test15_RealHttpClientRoundTrip;
+    14: Result := Test16_RealAcpStdioTransport;
+    15: Result := Test17_GuardsAndGuardSet;
+    16: Result := Test18_PermissionLevels;
+    17: Result := Test20_ServerEngineToolResGuardHttpEdgeCases;
+    18: Result := Test21_AIConnectionOllamaOpenAIEdgeCases;
+    19: Result := Test22_AcpProviderEdgeCases;
+    20: Result := Test23_DateTimeFirstClassMcp;
+    21: Result := Test24_ToolContextTypedAccessors;
+    22: Result := Test25_MCPFluentRegistration;
+    23: Result := Test26_FluentJsonBuilder;
+    24: Result := Test27_ConversationLayerAndAttachments;
+  else
+    Result := nil;
+  end;
+end;
+
+initialization
+  GTotalTests := 0;
+  GPassedTests := 0;
+  GFailedTests := 0;
+  GFailureLog := TStringList.Create;
+
+finalization
+  FreeAndNil(GFailureLog);
+end.

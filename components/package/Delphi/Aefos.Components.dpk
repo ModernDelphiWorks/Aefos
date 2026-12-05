@@ -1,0 +1,61 @@
+﻿package Aefos.Components;
+
+{$IFDEF IMPLICITBUILDING This IFDEF should not be used by users}
+{$ALIGN 8}
+{$ASSERTIONS ON}
+{$BOOLEVAL OFF}
+{$DEBUGINFO OFF}
+{$EXTENDEDSYNTAX ON}
+{$IMPORTEDDATA ON}
+{$IOCHECKS ON}
+{$LOCALSYMBOLS ON}
+{$LONGSTRINGS ON}
+{$OPENSTRINGS ON}
+{$OPTIMIZATION OFF}
+{$OVERFLOWCHECKS ON}
+{$RANGECHECKS ON}
+{$REFERENCEINFO ON}
+{$SAFEDIVIDE OFF}
+{$STACKFRAMES ON}
+{$TYPEDADDRESS OFF}
+{$VARSTRINGCHECKS ON}
+{$WRITEABLECONST OFF}
+{$MINENUMSIZE 1}
+{$IMAGEBASE $400000}
+{$ENDIF IMPLICITBUILDING}
+{$RUNONLY}
+{$DESCRIPTION 'Aefos AI Components - Runtime (MCP Server + AI Connection)'}
+{$IMPLICITBUILD ON}
+{$I Aefos.Components.LibSuffix.inc}
+
+requires
+  rtl,
+  // dbrtl: for the two DataSet adapters below. They live in units of their
+  // own so the CORE never touches DB; the PACKAGE ships them because an ERP
+  // always has a dataset, and FromDataSet must be there once installed.
+  dbrtl;
+
+contains
+  Aefos.Compat.Json in '..\..\..\source\compat\Aefos.Compat.Json.pas',
+  Aefos.Compat.JsonFormat in '..\..\..\source\compat\Aefos.Compat.JsonFormat.pas',
+  Aefos.Comp.MCP.Types in '..\..\source\mcp\Aefos.Comp.MCP.Types.pas',
+  Aefos.Comp.MCP.Engine in '..\..\source\mcp\Aefos.Comp.MCP.Engine.pas',
+  Aefos.Comp.MCP.Transport.Http in '..\..\source\mcp\Aefos.Comp.MCP.Transport.Http.pas',
+  Aefos.Comp.MCP.Provision in '..\..\source\mcp\Aefos.Comp.MCP.Provision.pas',
+  Aefos.Comp.MCP.Guards in '..\..\source\mcp\Aefos.Comp.MCP.Guards.pas',
+  Aefos.Comp.MCP.Server in '..\..\source\mcp\Aefos.Comp.MCP.Server.pas',
+  Aefos.Comp.MCP.ToolSet in '..\..\source\mcp\Aefos.Comp.MCP.ToolSet.pas',
+  Aefos.Comp.MCP.Fluent in '..\..\source\mcp\Aefos.Comp.MCP.Fluent.pas',
+  Aefos.Comp.MCP.Json in '..\..\source\mcp\Aefos.Comp.MCP.Json.pas',
+  Aefos.Comp.MCP.Json.DataSet in '..\..\source\mcp\Aefos.Comp.MCP.Json.DataSet.pas',
+  Aefos.Comp.MCP.Resources in '..\..\source\mcp\Aefos.Comp.MCP.Resources.pas',
+  Aefos.Comp.AI.Types in '..\..\source\ai\Aefos.Comp.AI.Types.pas',
+  Aefos.Comp.AI.HttpClient in '..\..\source\ai\Aefos.Comp.AI.HttpClient.pas',
+  Aefos.Comp.AI.ProviderLink in '..\..\source\ai\Aefos.Comp.AI.ProviderLink.pas',
+  Aefos.Comp.AI.Provider.Ollama in '..\..\source\ai\Aefos.Comp.AI.Provider.Ollama.pas',
+  Aefos.Comp.AI.Provider.OpenAI in '..\..\source\ai\Aefos.Comp.AI.Provider.OpenAI.pas',
+  Aefos.Comp.AI.Provider.ACP in '..\..\source\ai\Aefos.Comp.AI.Provider.ACP.pas',
+  Aefos.Comp.AI.Connection in '..\..\source\ai\Aefos.Comp.AI.Connection.pas',
+  Aefos.Comp.AI.DataSet in '..\..\source\ai\Aefos.Comp.AI.DataSet.pas';
+
+end.

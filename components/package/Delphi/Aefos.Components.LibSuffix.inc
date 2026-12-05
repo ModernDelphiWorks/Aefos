@@ -1,0 +1,15 @@
+(*
+  One BPL suffix per RAD Studio version (Delphi 10 Seattle through Delphi 13).
+  Uses {$IFDEF VERxxx} because CompilerVersion is not defined in .dpk directives.
+*)
+
+{$IFNDEF FPC}
+{$IFDEF VER300}{$LIBSUFFIX '230'}{$ENDIF}
+{$IFDEF VER310}{$LIBSUFFIX '240'}{$ENDIF}
+{$IFDEF VER320}{$LIBSUFFIX '250'}{$ENDIF}
+{$IFDEF VER330}{$LIBSUFFIX '260'}{$ENDIF}
+{$IFDEF VER340}{$LIBSUFFIX '270'}{$ENDIF}
+{$IFDEF VER350}{$LIBSUFFIX '280'}{$ENDIF}
+{$IFDEF VER360}{$LIBSUFFIX '290'}{$ENDIF}
+{$IFDEF VER370}{$LIBSUFFIX '370'}{$ENDIF}
+{$ENDIF}

@@ -1,0 +1,442 @@
+unit Aefos.Comp.MCP.Fluent;
+{$IFDEF FPC}{$mode delphiunicode}{$ENDIF}
+
+interface
+
+uses
+  SysUtils,
+  Classes,
+  Aefos.Compat.Json,
+  Aefos.Comp.MCP.Types;
+
+type
+  IAefosMCPToolBuilder = interface;
+  IAefosMCPParamBuilder = interface;
+
+  EAefosMCPFluentError = Aefos.Comp.MCP.Types.EAefosMCPFluentError;
+  EAefosMCPDuplicateTool = Aefos.Comp.MCP.Types.EAefosMCPDuplicateTool;
+  EAefosMCPInvalidToolName = Aefos.Comp.MCP.Types.EAefosMCPInvalidToolName;
+  EAefosMCPMissingHandler = Aefos.Comp.MCP.Types.EAefosMCPMissingHandler;
+
+  IAefosMCPToolBuilder = interface
+    ['{7F43E321-3C1A-4A5E-9B9D-1A7D2A3F4010}']
+    function Add(const AName: string; const ADescription: string = ''): IAefosMCPToolBuilder;
+    function Param(const AName: string; const ADescription: string = ''): IAefosMCPParamBuilder;
+    function Risk(ARiskLevel: TAefosMCPRiskLevel): IAefosMCPToolBuilder;
+    function Guard(const AGuard: IAefosMCPToolGuard): IAefosMCPToolBuilder; overload;
+    function Guard(const AName, AInstruction: string;
+      const AOnCheck: TAefosMCPGuardCheckEvent;
+      const ARecoveryHint: string = '';
+      const ASuggestedTool: string = ''): IAefosMCPToolBuilder; overload;
+    function Enabled(AEnabled: Boolean = True): IAefosMCPToolBuilder;
+    function Execute(AHandler: TAefosMCPToolExecuteEvent): IAefosMCPToolBuilder;
+    function Validate: IAefosMCPToolBuilder;
+    function ToolItem: TCollectionItem;
+    function ToolSet: TComponent;
+  end;
+
+  IAefosMCPParamBuilder = interface
+    ['{7F43E321-3C1A-4A5E-9B9D-1A7D2A3F4011}']
+    function AsString: IAefosMCPParamBuilder;
+    function AsInteger: IAefosMCPParamBuilder;
+    function AsInt64: IAefosMCPParamBuilder;
+    function AsFloat: IAefosMCPParamBuilder;
+    function AsNumber: IAefosMCPParamBuilder;
+    function AsBoolean: IAefosMCPParamBuilder;
+    function AsDate: IAefosMCPParamBuilder;
+    function AsDateTime: IAefosMCPParamBuilder;
+    function AsObject: IAefosMCPParamBuilder;
+    function AsArray: IAefosMCPParamBuilder;
+
+    function Required: IAefosMCPParamBuilder; overload;
+    function Required(ARequired: Boolean): IAefosMCPParamBuilder; overload;
+    function Optional: IAefosMCPParamBuilder;
+    function Desc(const ADescription: string): IAefosMCPParamBuilder;
+    function Description(const ADescription: string): IAefosMCPParamBuilder;
+    function DefaultValue(const AValue: string): IAefosMCPParamBuilder;
+
+    function Param(const AName: string; const ADescription: string = ''): IAefosMCPParamBuilder;
+    function Risk(ARiskLevel: TAefosMCPRiskLevel): IAefosMCPToolBuilder;
+    function Guard(const AGuard: IAefosMCPToolGuard): IAefosMCPToolBuilder; overload;
+    function Guard(const AName, AInstruction: string;
+      const AOnCheck: TAefosMCPGuardCheckEvent;
+      const ARecoveryHint: string = '';
+      const ASuggestedTool: string = ''): IAefosMCPToolBuilder; overload;
+    function Enabled(AEnabled: Boolean = True): IAefosMCPToolBuilder;
+    function Execute(AHandler: TAefosMCPToolExecuteEvent): IAefosMCPToolBuilder;
+    function Add(const AName: string; const ADescription: string = ''): IAefosMCPToolBuilder;
+    function Tool: IAefosMCPToolBuilder;
+    function ParamItem: TCollectionItem;
+  end;
+
+function CreateMCPFluent(AToolSet: TComponent): IAefosMCPToolBuilder;
+function IsValidMCPToolName(const AName: string): Boolean;
+
+implementation
+
+uses
+  Aefos.Comp.MCP.ToolSet,
+  Aefos.Comp.MCP.Guards;
+
+function IsValidMCPToolName(const AName: string): Boolean;
+var
+  LIdx: Integer;
+  LChar: Char;
+begin
+  if (Length(AName) < 1) or (Length(AName) > 64) then
+    Exit(False);
+  for LIdx := 1 to Length(AName) do
+  begin
+    LChar := AName[LIdx];
+    case LChar of
+      'a'..'z', 'A'..'Z', '0'..'9', '_', '-':
+        { valid };
+    else
+      Exit(False);
+    end;
+  end;
+  Result := True;
+end;
+
+type
+  TAefosMCPToolBuilder = class(TInterfacedObject, IAefosMCPToolBuilder)
+  private
+    FToolSet: TAefosMCPToolSet;
+    FCurrentTool: TAefosMCPToolItem;
+  public
+    constructor Create(AToolSet: TAefosMCPToolSet);
+    destructor Destroy; override;
+    function Add(const AName: string; const ADescription: string = ''): IAefosMCPToolBuilder;
+    function Param(const AName: string; const ADescription: string = ''): IAefosMCPParamBuilder;
+    function Risk(ARiskLevel: TAefosMCPRiskLevel): IAefosMCPToolBuilder;
+    function Guard(const AGuard: IAefosMCPToolGuard): IAefosMCPToolBuilder; overload;
+    function Guard(const AName, AInstruction: string;
+      const AOnCheck: TAefosMCPGuardCheckEvent;
+      const ARecoveryHint: string = '';
+      const ASuggestedTool: string = ''): IAefosMCPToolBuilder; overload;
+    function Enabled(AEnabled: Boolean = True): IAefosMCPToolBuilder;
+    function Execute(AHandler: TAefosMCPToolExecuteEvent): IAefosMCPToolBuilder;
+    function Validate: IAefosMCPToolBuilder;
+    function ToolItem: TCollectionItem;
+    function ToolSet: TComponent;
+  end;
+
+  TAefosMCPParamBuilder = class(TInterfacedObject, IAefosMCPParamBuilder)
+  private
+    FToolBuilder: IAefosMCPToolBuilder;
+    FParamItem: TAefosMCPParamItem;
+  public
+    constructor Create(const AToolBuilder: IAefosMCPToolBuilder; AParamItem: TAefosMCPParamItem);
+    function AsString: IAefosMCPParamBuilder;
+    function AsInteger: IAefosMCPParamBuilder;
+    function AsInt64: IAefosMCPParamBuilder;
+    function AsFloat: IAefosMCPParamBuilder;
+    function AsNumber: IAefosMCPParamBuilder;
+    function AsBoolean: IAefosMCPParamBuilder;
+    function AsDate: IAefosMCPParamBuilder;
+    function AsDateTime: IAefosMCPParamBuilder;
+    function AsObject: IAefosMCPParamBuilder;
+    function AsArray: IAefosMCPParamBuilder;
+
+    function Required: IAefosMCPParamBuilder; overload;
+    function Required(ARequired: Boolean): IAefosMCPParamBuilder; overload;
+    function Optional: IAefosMCPParamBuilder;
+    function Desc(const ADescription: string): IAefosMCPParamBuilder;
+    function Description(const ADescription: string): IAefosMCPParamBuilder;
+    function DefaultValue(const AValue: string): IAefosMCPParamBuilder;
+
+    function Param(const AName: string; const ADescription: string = ''): IAefosMCPParamBuilder;
+    function Risk(ARiskLevel: TAefosMCPRiskLevel): IAefosMCPToolBuilder;
+    function Guard(const AGuard: IAefosMCPToolGuard): IAefosMCPToolBuilder; overload;
+    function Guard(const AName, AInstruction: string;
+      const AOnCheck: TAefosMCPGuardCheckEvent;
+      const ARecoveryHint: string = '';
+      const ASuggestedTool: string = ''): IAefosMCPToolBuilder; overload;
+    function Enabled(AEnabled: Boolean = True): IAefosMCPToolBuilder;
+    function Execute(AHandler: TAefosMCPToolExecuteEvent): IAefosMCPToolBuilder;
+    function Add(const AName: string; const ADescription: string = ''): IAefosMCPToolBuilder;
+    function Tool: IAefosMCPToolBuilder;
+    function ParamItem: TCollectionItem;
+  end;
+
+{ TAefosMCPToolBuilder }
+
+constructor TAefosMCPToolBuilder.Create(AToolSet: TAefosMCPToolSet);
+begin
+  inherited Create;
+  FToolSet := AToolSet;
+  FCurrentTool := nil;
+end;
+
+destructor TAefosMCPToolBuilder.Destroy;
+begin
+  inherited Destroy;
+end;
+
+function TAefosMCPToolBuilder.Add(const AName, ADescription: string): IAefosMCPToolBuilder;
+begin
+  if Assigned(FCurrentTool) and FCurrentTool.Enabled and (not Assigned(FCurrentTool.OnExecute)) then
+    raise EAefosMCPMissingHandler.Create(FCurrentTool.Name);
+
+  if not IsValidMCPToolName(AName) then
+    raise EAefosMCPInvalidToolName.Create(AName);
+
+  if FToolSet.Tools.FindByName(AName) <> nil then
+    raise EAefosMCPDuplicateTool.Create(AName);
+
+  FToolSet.BeginUpdate;
+  try
+    FCurrentTool := FToolSet.Tools.Add;
+    FCurrentTool.Name := AName;
+    FCurrentTool.Description := ADescription;
+    FCurrentTool.RiskLevel := mrlReadOnly;
+    FCurrentTool.Enabled := True;
+    FCurrentTool.Fluent := True;
+  finally
+    FToolSet.EndUpdate;
+  end;
+  Result := Self;
+end;
+
+function TAefosMCPToolBuilder.Param(const AName, ADescription: string): IAefosMCPParamBuilder;
+var
+  LParam: TAefosMCPParamItem;
+begin
+  if not Assigned(FCurrentTool) then
+    raise EAefosMCPFluentError.Create('Cannot add parameter: no tool has been added yet. Call Add first.');
+  LParam := FCurrentTool.Params.Add;
+  LParam.Name := AName;
+  LParam.Description := ADescription;
+  LParam.ParamType := mptString;
+  LParam.Required := True;
+  Result := TAefosMCPParamBuilder.Create(Self, LParam);
+end;
+
+function TAefosMCPToolBuilder.Risk(ARiskLevel: TAefosMCPRiskLevel): IAefosMCPToolBuilder;
+begin
+  if not Assigned(FCurrentTool) then
+    raise EAefosMCPFluentError.Create('Cannot set Risk: no tool has been added yet. Call Add first.');
+  FCurrentTool.RiskLevel := ARiskLevel;
+  Result := Self;
+end;
+
+function TAefosMCPToolBuilder.Guard(const AGuard: IAefosMCPToolGuard): IAefosMCPToolBuilder;
+begin
+  if not Assigned(FCurrentTool) then
+    raise EAefosMCPFluentError.Create('Cannot add guard: no tool has been added yet. Call Add first.');
+  if Assigned(AGuard) then
+    FToolSet.AddGuard(AGuard);
+  Result := Self;
+end;
+
+function TAefosMCPToolBuilder.Guard(const AName, AInstruction: string;
+  const AOnCheck: TAefosMCPGuardCheckEvent;
+  const ARecoveryHint, ASuggestedTool: string): IAefosMCPToolBuilder;
+var
+  LGuard: IAefosMCPToolGuard;
+begin
+  if not Assigned(FCurrentTool) then
+    raise EAefosMCPFluentError.Create('Cannot add guard: no tool has been added yet. Call Add first.');
+  LGuard := TAefosMCPStateGuard.Create(FToolSet, AName, FCurrentTool.Name,
+    AInstruction, AOnCheck, ARecoveryHint, ASuggestedTool);
+  FToolSet.AddGuard(LGuard);
+  Result := Self;
+end;
+
+function TAefosMCPToolBuilder.Enabled(AEnabled: Boolean): IAefosMCPToolBuilder;
+begin
+  if not Assigned(FCurrentTool) then
+    raise EAefosMCPFluentError.Create('Cannot set Enabled: no tool has been added yet. Call Add first.');
+  FCurrentTool.Enabled := AEnabled;
+  Result := Self;
+end;
+
+function TAefosMCPToolBuilder.Execute(AHandler: TAefosMCPToolExecuteEvent): IAefosMCPToolBuilder;
+begin
+  if not Assigned(FCurrentTool) then
+    raise EAefosMCPFluentError.Create('Cannot set Execute handler: no tool has been added yet. Call Add first.');
+  if not Assigned(AHandler) then
+    raise EAefosMCPMissingHandler.Create(FCurrentTool.Name);
+  FCurrentTool.OnExecute := AHandler;
+  FToolSet.SyncTools;
+  Result := Self;
+end;
+
+function TAefosMCPToolBuilder.Validate: IAefosMCPToolBuilder;
+begin
+  if Assigned(FCurrentTool) and FCurrentTool.Enabled and (not Assigned(FCurrentTool.OnExecute)) then
+    raise EAefosMCPMissingHandler.Create(FCurrentTool.Name);
+  Result := Self;
+end;
+
+function TAefosMCPToolBuilder.ToolItem: TCollectionItem;
+begin
+  Result := FCurrentTool;
+end;
+
+function TAefosMCPToolBuilder.ToolSet: TComponent;
+begin
+  Result := FToolSet;
+end;
+
+{ TAefosMCPParamBuilder }
+
+constructor TAefosMCPParamBuilder.Create(const AToolBuilder: IAefosMCPToolBuilder;
+  AParamItem: TAefosMCPParamItem);
+begin
+  inherited Create;
+  FToolBuilder := AToolBuilder;
+  FParamItem := AParamItem;
+end;
+
+function TAefosMCPParamBuilder.AsString: IAefosMCPParamBuilder;
+begin
+  FParamItem.ParamType := mptString;
+  Result := Self;
+end;
+
+function TAefosMCPParamBuilder.AsInteger: IAefosMCPParamBuilder;
+begin
+  FParamItem.ParamType := mptInteger;
+  Result := Self;
+end;
+
+function TAefosMCPParamBuilder.AsInt64: IAefosMCPParamBuilder;
+begin
+  FParamItem.ParamType := mptInteger;
+  Result := Self;
+end;
+
+function TAefosMCPParamBuilder.AsFloat: IAefosMCPParamBuilder;
+begin
+  FParamItem.ParamType := mptNumber;
+  Result := Self;
+end;
+
+function TAefosMCPParamBuilder.AsNumber: IAefosMCPParamBuilder;
+begin
+  FParamItem.ParamType := mptNumber;
+  Result := Self;
+end;
+
+function TAefosMCPParamBuilder.AsBoolean: IAefosMCPParamBuilder;
+begin
+  FParamItem.ParamType := mptBoolean;
+  Result := Self;
+end;
+
+function TAefosMCPParamBuilder.AsDate: IAefosMCPParamBuilder;
+begin
+  FParamItem.ParamType := mptDate;
+  Result := Self;
+end;
+
+function TAefosMCPParamBuilder.AsDateTime: IAefosMCPParamBuilder;
+begin
+  FParamItem.ParamType := mptDateTime;
+  Result := Self;
+end;
+
+function TAefosMCPParamBuilder.AsObject: IAefosMCPParamBuilder;
+begin
+  FParamItem.ParamType := mptObject;
+  Result := Self;
+end;
+
+function TAefosMCPParamBuilder.AsArray: IAefosMCPParamBuilder;
+begin
+  FParamItem.ParamType := mptArray;
+  Result := Self;
+end;
+
+function TAefosMCPParamBuilder.Required: IAefosMCPParamBuilder;
+begin
+  FParamItem.Required := True;
+  Result := Self;
+end;
+
+function TAefosMCPParamBuilder.Required(ARequired: Boolean): IAefosMCPParamBuilder;
+begin
+  FParamItem.Required := ARequired;
+  Result := Self;
+end;
+
+function TAefosMCPParamBuilder.Optional: IAefosMCPParamBuilder;
+begin
+  FParamItem.Required := False;
+  Result := Self;
+end;
+
+function TAefosMCPParamBuilder.Desc(const ADescription: string): IAefosMCPParamBuilder;
+begin
+  FParamItem.Description := ADescription;
+  Result := Self;
+end;
+
+function TAefosMCPParamBuilder.Description(const ADescription: string): IAefosMCPParamBuilder;
+begin
+  FParamItem.Description := ADescription;
+  Result := Self;
+end;
+
+function TAefosMCPParamBuilder.DefaultValue(const AValue: string): IAefosMCPParamBuilder;
+begin
+  FParamItem.DefaultValue := AValue;
+  Result := Self;
+end;
+
+function TAefosMCPParamBuilder.Param(const AName, ADescription: string): IAefosMCPParamBuilder;
+begin
+  Result := FToolBuilder.Param(AName, ADescription);
+end;
+
+function TAefosMCPParamBuilder.Risk(ARiskLevel: TAefosMCPRiskLevel): IAefosMCPToolBuilder;
+begin
+  Result := FToolBuilder.Risk(ARiskLevel);
+end;
+
+function TAefosMCPParamBuilder.Guard(const AGuard: IAefosMCPToolGuard): IAefosMCPToolBuilder;
+begin
+  Result := FToolBuilder.Guard(AGuard);
+end;
+
+function TAefosMCPParamBuilder.Guard(const AName, AInstruction: string;
+  const AOnCheck: TAefosMCPGuardCheckEvent;
+  const ARecoveryHint, ASuggestedTool: string): IAefosMCPToolBuilder;
+begin
+  Result := FToolBuilder.Guard(AName, AInstruction, AOnCheck, ARecoveryHint, ASuggestedTool);
+end;
+
+function TAefosMCPParamBuilder.Enabled(AEnabled: Boolean): IAefosMCPToolBuilder;
+begin
+  Result := FToolBuilder.Enabled(AEnabled);
+end;
+
+function TAefosMCPParamBuilder.Execute(AHandler: TAefosMCPToolExecuteEvent): IAefosMCPToolBuilder;
+begin
+  Result := FToolBuilder.Execute(AHandler);
+end;
+
+function TAefosMCPParamBuilder.Add(const AName, ADescription: string): IAefosMCPToolBuilder;
+begin
+  Result := FToolBuilder.Add(AName, ADescription);
+end;
+
+function TAefosMCPParamBuilder.Tool: IAefosMCPToolBuilder;
+begin
+  Result := FToolBuilder;
+end;
+
+function TAefosMCPParamBuilder.ParamItem: TCollectionItem;
+begin
+  Result := FParamItem;
+end;
+
+function CreateMCPFluent(AToolSet: TComponent): IAefosMCPToolBuilder;
+begin
+  if not (AToolSet is TAefosMCPToolSet) then
+    raise EAefosMCPFluentError.Create('CreateMCPFluent expects a TAefosMCPToolSet instance');
+  Result := TAefosMCPToolBuilder.Create(TAefosMCPToolSet(AToolSet));
+end;
+
+end.

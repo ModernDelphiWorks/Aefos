@@ -98,4 +98,4 @@ See [intent-view.md](intent-view.md).
 `Aefos.Tools.*` (in `source/mcp/Tools`) are pure: they take a coordinate +
 payload and edit a file on disk (line/column, templates) with no `uses ToolsAPI`.
 They exist so the engine can do file edits without the IDE, and so other BPLs can
-reuse them.
+reuse them. Standalone tests live in `tests/Tools`.

@@ -15,6 +15,8 @@ fazer.
 | **Projeto** | Árvore do projeto, units, packages, caminhos de busca |
 | **Form Designer (vivo)** | Adicionar/remover componentes no formulário aberto, definir propriedades, criar event handlers |
 | **Refactor** | Renomear, scaffolding |
+| **Projetos novos** | Criar um projeto a partir de **template** (Console, VCL, FMX, Library, Package, DUnitX) |
+| **Feedback** | Propor um bug/sugestão do Aefos (com o seu consentimento) |
 
 > Todas as alterações passam por **consentimento + revisão antes/depois + auditoria**
 > (veja [Usando o Chat](05-usando-o-chat.md)).
@@ -50,5 +52,67 @@ evento no `.dfm` num único passo, exatamente como o duplo-clique do designer fa
 
 Pelo Chat, o agente pode salvar tudo, limpar, compilar, **rodar com o depurador** e
 **parar** a aplicação — um ciclo completo sem você sair da conversa.
+
+## Criar projetos a partir de templates
+
+O agente pode criar um **projeto novo a partir de um template** — ou você mesmo, pelo
+seletor **New Project** do Chat. São seis templates prontos:
+
+| Template | O que gera |
+|----------|------------|
+| **Console** | App de console mínimo (sem VCL) |
+| **VCL** | App VCL com formulário principal |
+| **FMX** | App FireMonkey (multiplataforma) com formulário principal |
+| **Library** | DLL com uma função exportada de exemplo |
+| **Package** | Pacote runtime (`requires rtl`) com uma unit |
+| **DUnitX** | Projeto de testes DUnitX **pronto pra rodar** — runner + um `[TestFixture]` de exemplo |
+
+Cada template renderiza o nome que você escolher, já vem com um `.dproj` limpo e recebe
+um **GUID de projeto novo** (dois projetos do mesmo template nunca colidem). Os
+templates ficam em `%APPDATA%\Aefos\templates` — veja
+[Configuração](09-configuracao.md) para adicionar os seus.
+
+## Reportar um problema do Aefos
+
+Se o agente esbarrar num defeito que pareça do próprio Aefos, ele pode **propor** um
+bug/sugestão — **ele nunca abre a issue sozinho**. Abre uma **janela editável** com o
+texto dele já preenchido e os dados do ambiente (versões de Aefos/IDE/SO) anexados; ao
+clicar **Send**, abre a página de nova issue no GitHub **pré-preenchida** para você
+revisar e enviar.
+
+> Esse recurso vem **desligado** por padrão. Ligue em **Tools → Options → Aefos →
+> AI Flow → Issue reporting** quando quiser mandar feedback (veja
+> [Configuração](09-configuracao.md)).
+
+## Completion inline (ghost text)
+
+Deixe o cursor no **fim de uma linha** e aperte **Ctrl+Alt+Space**. O código que a
+IA escreveria aparece **em cinza, ali mesmo**, como um bloco inteiro:
+
+- **Tab** aceita — o bloco entra como **um único undo**, com a indentação dele,
+  exatamente como você viu.
+- **Esc** descarta. Mover o cursor também.
+- **Nada é escrito no seu arquivo até você aceitar.** A sugestão é *pintada* por
+  cima das linhas abaixo do cursor, nunca inserida — um arquivo que você só olhou
+  jamais fica marcado como modificado. As linhas emprestadas ficam com fundo
+  tingido e uma régua em volta, pra você ver que é prévia; seu código volta
+  inteiro.
+
+Ele pergunta ao **CLI de IA que você já configurou** no chat, então funciona sem
+nenhuma configuração extra. Espere alguns segundos. Se você também rodar um modelo
+local de fill-in-the-middle (Ollama), aponte o modelo Ollama do chat pra ele e a
+resposta vem em cerca de um segundo e meio.
+
+Quando não tem o que sugerir, ele **diz** (`nothing to suggest here`) em vez de
+deixar você olhando pra uma tela indistinguível de uma tecla quebrada.
+
+**Ele não faz nada de propósito** quando o cursor está no meio de uma linha — não
+haveria onde desenhar sem cobrir o seu próprio código — nem quando há texto
+selecionado, porque ali **Tab** significa *indentar bloco*, e essa tecla não é
+nossa pra tomar.
+
+> Desligue, ou troque a tecla, em **Tools → Options → Aefos → AI Flow → Inline
+> code completion**. Desligado é desligado: o pintor e as teclas saem da IDE por
+> completo, então não custa nada.
 
 ➡️ Próximo: [Usando o Terminal](07-usando-o-terminal.md)

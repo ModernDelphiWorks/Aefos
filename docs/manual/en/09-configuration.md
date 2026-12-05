@@ -18,6 +18,58 @@ The **Test MCP** action is **executor-aware**: for Claude it expects the word
 "connected"; for the others it treats the `aefos` server appearing in the CLI's listing
 as "configured". Use it whenever you switch providers or suspect MCP is not connected.
 
+## Tools → Options → Aefos → AI Flow
+
+The **AI Flow** page controls how the agent works inside the IDE — it applies to
+**both Chat and Terminal**. The explanations that used to sit on the page itself live
+here, so the Options dialog stays uncluttered.
+
+### Tool permissions
+
+Controls the permission pop-ups for tools that **change your project**
+(create / edit / delete). **Reads are never gated.**
+
+| Mode | What it does |
+|------|--------------|
+| **Ask every time** (default) | Confirms each tool that changes something. The safest. |
+| **Auto-approve edits, ask before destructive** | File and code edits run without asking, but **destructive** actions (delete, overwrite, rename, clean) still confirm. |
+| **Auto-approve everything** | No permission pop-ups at all. |
+
+> Even in an auto mode, **every** auto-approval is still written to the **audit log**
+> — you never lose traceability. Switching back to *Ask every time* brings the
+> pop-ups back immediately.
+
+### Agent edits
+
+- **Inline edit review** — how the agent's inline diff (`EditUnit`) is shown: *Wait
+  for my approval* (shows the red/green diff and waits for Tab/Esc or the on-screen
+  buttons), *Preview then apply* (shows it briefly, then applies), or *Apply silently*
+  (no diff). `Ctrl+Alt+R` cycles the modes live.
+- **Agent auto-save edits** — when enabled, the agent applies a run of edits without
+  stopping (a still-unresolved diff is accepted so the next one passes). Turn it off
+  to approve each diff yourself in the gutter before the agent continues.
+
+### IDE behavior
+
+- **Reload externally modified files without asking (silent reload)** — the IDE
+  reloads files changed on disk (by the agent, the CLI or git) without the *"file has
+  been changed, reload?"* dialog. A real conflict (unsaved changes in the buffer + file
+  changed on disk) still asks, for safety. May require restarting RAD Studio.
+
+### Diagnostics
+
+- **Enable WebView2 diagnostic trace** — turn this on only if the Chat panel shows a
+  blank/black screen, to capture a log (`%TEMP%\aefos_comp.log`) for support. Takes
+  effect the next time the Chat panel opens; leave it off otherwise.
+
+### Issue reporting
+
+- **Let the agent report issues** — controls whether the agent may open the window to
+  **propose an Aefos bug/suggestion**. **Off by default**: turn it on when you want to
+  send feedback. With it off, the agent can never open the dialog (no spam). On Send it
+  opens a **pre-filled** GitHub issue for you to review — the agent never publishes
+  anything itself.
+
 ## MCP configuration (advanced)
 
 Aefos self-provisions; you generally **do not** need to edit anything by hand. For
@@ -42,6 +94,14 @@ are merged into the global configuration and become available to all CLIs.
 For the Chat to show formatted Markdown (with syntax highlighting), install the
 **WebView2 Runtime**: <https://aka.ms/webview2>. Without it, the Chat uses plain-text
 mode.
+
+## Project templates
+
+The templates the agent uses to create projects (Console, VCL, FMX, Library, Package,
+DUnitX) live in `%APPDATA%\Aefos\templates` — **one folder per template**, with a
+`template.json` and the project files (use `{{Name}}` where the project name goes;
+`{{Guid}}` gets a fresh GUID on each create). Drop **your own folder** there and it
+shows up in the template picker, the same way PyTools do.
 
 ## PyTools (Python tools)
 

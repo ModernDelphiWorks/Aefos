@@ -1,0 +1,7 @@
+*.exe
+*.o
+*.ppu
+*.db
+*.db-wal
+*.db-shm
+out.txt

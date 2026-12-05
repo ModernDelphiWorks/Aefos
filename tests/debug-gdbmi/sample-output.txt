@@ -1,0 +1,225 @@
+GDB   : C:\lazarus\mingw\i386-win32\bin\gdb.exe
+TARGET: D:\Ecossistema-Delphi\Aefos-AI\tests\debug-gdbmi\dbgtarget.exe
+
+>>> -break-insert dbgtarget.pas:40
+    1^done,bkpt={number="1",type="breakpoint",disp="keep",enabled="y",addr="0x00401694",func="Inner",file="dbgtarget.pas",fullname="D:\\Ecossistema-Delphi\\Aefos-AI\\tests\\debug-gdbmi\\dbgtarget.pas",line="40",thread-groups=["i1"],times="0",original-location="dbgtarget.pas:40"}
+[PASS] break-insert accepted  -- ^done,bkpt={number="1",type="breakpoint",disp="keep",enabled="y",addr="0x00401694",func="Inner",file="dbgtarget.pas",fullname="D:\\Ecossistema-Delphi\\Aefos-AI\\tests\\debug-gdbmi\\dbgtarget.pas",line="40",thread-groups=["i1"],times="0",original-location="dbgtarget.pas:40"}
+
+>>> -exec-run
+    (gdb) 
+    =thread-group-started,id="i1",pid="18332"
+    =thread-created,id="1",group-id="i1"
+    =thread-created,id="2",group-id="i1"
+    ~"[New Thread 18332.0xc4]\n"
+    =thread-created,id="3",group-id="i1"
+    ~"[New Thread 18332.0x3f50]\n"
+    =thread-created,id="4",group-id="i1"
+    ~"[New Thread 18332.0x1b2c]\n"
+    =library-loaded,id="C:\\WINDOWS\\SYSTEM32\\ntdll.dll",target-name="C:\\WINDOWS\\SYSTEM32\\ntdll.dll",host-name="C:\\WINDOWS\\SYSTEM32\\ntdll.dll",symbols-loaded="0",thread-group="i1",ranges=[{from="0x779e1000",to="0x77b9e460"}]
+    =library-loaded,id="C:\\WINDOWS\\System32\\kernel32.dll",target-name="C:\\WINDOWS\\System32\\kernel32.dll",host-name="C:\\WINDOWS\\System32\\kernel32.dll",symbols-loaded="0",thread-group="i1",ranges=[{from="0x77360000",to="0x77434d44"}]
+    =library-loaded,id="C:\\WINDOWS\\System32\\KernelBase.dll",target-name="C:\\WINDOWS\\System32\\KernelBase.dll",host-name="C:\\WINDOWS\\System32\\KernelBase.dll",symbols-loaded="0",thread-group="i1",ranges=[{from="0x75831000",to="0x75b070c4"}]
+    =library-loaded,id="C:\\WINDOWS\\System32\\oleaut32.dll",target-name="C:\\WINDOWS\\System32\\oleaut32.dll",host-name="C:\\WINDOWS\\System32\\oleaut32.dll",symbols-loaded="0",thread-group="i1",ranges=[{from="0x771a1000",to="0x7723e73c"}]
+    =library-loaded,id="C:\\WINDOWS\\System32\\msvcp_win.dll",target-name="C:\\WINDOWS\\System32\\msvcp_win.dll",host-name="C:\\WINDOWS\\System32\\msvcp_win.dll",symbols-loaded="0",thread-group="i1",ranges=[{from="0x776b1000",to="0x777340c8"}]
+    =library-loaded,id="C:\\WINDOWS\\System32\\ucrtbase.dll",target-name="C:\\WINDOWS\\System32\\ucrtbase.dll",host-name="C:\\WINDOWS\\System32\\ucrtbase.dll",symbols-loaded="0",thread-group="i1",ranges=[{from="0x75b11000",to="0x75c1f4a0"}]
+    =library-loaded,id="C:\\WINDOWS\\System32\\combase.dll",target-name="C:\\WINDOWS\\System32\\combase.dll",host-name="C:\\WINDOWS\\System32\\combase.dll",symbols-loaded="0",thread-group="i1",ranges=[{from="0x75591000",to="0x75822ba4"}]
+    =library-loaded,id="C:\\WINDOWS\\System32\\rpcrt4.dll",target-name="C:\\WINDOWS\\System32\\rpcrt4.dll",host-name="C:\\WINDOWS\\System32\\rpcrt4.dll",symbols-loaded="0",thread-group="i1",ranges=[{from="0x777b1000",to="0x7786bec8"}]
+    =library-loaded,id="C:\\WINDOWS\\System32\\user32.dll",target-name="C:\\WINDOWS\\System32\\user32.dll",host-name="C:\\WINDOWS\\System32\\user32.dll",symbols-loaded="0",thread-group="i1",ranges=[{from="0x76741000",to="0x7691a048"}]
+    =library-loaded,id="C:\\WINDOWS\\System32\\win32u.dll",target-name="C:\\WINDOWS\\System32\\win32u.dll",host-name="C:\\WINDOWS\\System32\\win32u.dll",symbols-loaded="0",thread-group="i1",ranges=[{from="0x778e1000",to="0x778fbc1c"}]
+    =library-loaded,id="C:\\WINDOWS\\System32\\gdi32.dll",target-name="C:\\WINDOWS\\System32\\gdi32.dll",host-name="C:\\WINDOWS\\System32\\gdi32.dll",symbols-loaded="0",thread-group="i1",ranges=[{from="0x77321000",to="0x7734119c"}]
+    =library-loaded,id="C:\\WINDOWS\\System32\\gdi32full.dll",target-name="C:\\WINDOWS\\System32\\gdi32full.dll",host-name="C:\\WINDOWS\\System32\\gdi32full.dll",symbols-loaded="0",thread-group="i1",ranges=[{from="0x762d1000",to="0x763b91f0"}]
+    2^running
+    *running,thread-id="all"
+    (gdb) 
+    =library-loaded,id="C:\\WINDOWS\\SysWOW64\\imm32.dll",target-name="C:\\WINDOWS\\SysWOW64\\imm32.dll",host-name="C:\\WINDOWS\\SysWOW64\\imm32.dll",symbols-loaded="0",thread-group="i1",ranges=[{from="0x75e41000",to="0x75e643e8"}]
+    =breakpoint-modified,bkpt={number="1",type="breakpoint",disp="keep",enabled="y",addr="0x00401694",func="Inner",file="dbgtarget.pas",fullname="D:\\Ecossistema-Delphi\\Aefos-AI\\tests\\debug-gdbmi\\dbgtarget.pas",line="40",thread-groups=["i1"],times="1",original-location="dbgtarget.pas:40"}
+    ~"\n"
+    ~"Thread 1 hit Breakpoint 1, Inner (AParam=7) at dbgtarget.pas:40\n"
+    ~"40\t  Result := AParam + LLocalInt;   // <-- BREAKPOINT LINE (all vars populated)\n"
+    *stopped,reason="breakpoint-hit",disp="keep",bkptno="1",frame={addr="0x00401694",func="Inner",args=[{name="AParam",value="7"}],file="dbgtarget.pas",fullname="D:\\Ecossistema-Delphi\\Aefos-AI\\tests\\debug-gdbmi\\dbgtarget.pas",line="40",arch="i386"},thread-id="1",stopped-threads="all"
+[PASS] exec-run stops at breakpoint (stopped-state readable)  -- *stopped,reason="breakpoint-hit",disp="keep",bkptno="1",frame={addr="0x00401694",func="Inner",args=[{name="AParam",value="7"}],file="dbgtarget.pas",fullname="D:\\Ecossistema-Delphi\\Aefos-AI\\tests\\debug-gdbmi\\dbgtarget.pas",line="40",arch="i386"},thread-id="1",stopped-threads="all"
+
+>>> -stack-list-frames
+    (gdb) 
+    3^done,stack=[frame={level="0",addr="0x00401694",func="Inner",file="dbgtarget.pas",fullname="D:\\Ecossistema-Delphi\\Aefos-AI\\tests\\debug-gdbmi\\dbgtarget.pas",line="40",arch="i386"},frame={level="1",addr="0x00401752",func="Outer",file="dbgtarget.pas",fullname="D:\\Ecossistema-Delphi\\Aefos-AI\\tests\\debug-gdbmi\\dbgtarget.pas",line="49",arch="i386"},frame={level="2",addr="0x0040178a",func="$main",file="dbgtarget.pas",fullname="D:\\Ecossistema-Delphi\\Aefos-AI\\tests\\debug-gdbmi\\dbgtarget.pas",line="54",arch="i386"}]
+[PASS] stack-list-frames: real call stack >=2 levels  -- ^done,stack=[frame={level="0",addr="0x00401694",func="Inner",file="dbgtarget.pas",fullname="D:\\Ecossistema-Delphi\\Aefos-AI\\tests\\debug-gdbmi\\dbgtarget.pas",line="40",arch="i386"},frame={level="1",addr="0x00401752",func="Outer",file="dbgtarget.pas",fullname="D:\\Ecossistema-Delphi\\Aefos-AI\\tests\\debug-gdbmi\\dbgtarget.pas",line="49",arch="i386"},frame={level="2",addr="0x0040178a",func="$main",file="dbgtarget.pas",fullname="D:\\Ecossistema-Delphi\\Aefos-AI\\tests\\debug-gdbmi\\dbgtarget.pas",line="54",arch="i386"}]
+
+>>> -stack-list-locals --all-values
+    (gdb) 
+    4^done,locals=[{name="$result",value="21102404"},{name="INNER",value="21102404"},{name="RESULT",value="21102404"},{name="LLocalInt",value="42"},{name="LFlag",value="true"},{name="LStr",value="'hello pascal'"},{name="LRec",value="{X = 10, Y = 20, Name = #12#180'R]'#186' '}"},{name="LArr",value="{100, 200, 300}"},{name="LObj",value="0x149fca0"}]
+[PASS] stack-list-locals returns locals+values
+
+===== TYPE-READ QUALITY (data-evaluate-expression) =====
+
+>>> -data-evaluate-expression LLocalInt
+    (gdb) 
+    5^done,value="42"
+[PASS] evaluate Integer (LLocalInt)  -- "42"
+
+>>> -data-evaluate-expression LFlag
+    (gdb) 
+    6^done,value="true"
+[PASS] evaluate Boolean (LFlag)  -- "true"
+
+>>> -data-evaluate-expression LStr
+    (gdb) 
+    7^done,value="'hello pascal'"
+[PASS] evaluate string(local) (LStr)  -- "'hello pascal'"
+
+>>> -data-evaluate-expression LRec
+    (gdb) 
+    8^done,value="{X = 10, Y = 20, Name = 't'#180#26']'#0#4}"
+[PASS] evaluate record (LRec)  -- "{X = 10, Y = 20, Name = 't'#180#26']'#0#4}"
+
+>>> -data-evaluate-expression LArr
+    (gdb) 
+    9^done,value="{100, 200, 300}"
+[PASS] evaluate dynarray (LArr)  -- "{100, 200, 300}"
+
+>>> -data-evaluate-expression LArr[1]
+    (gdb) 
+    10^done,value="200"
+[PASS] evaluate dynarray[i] (LArr[1])  -- "200"
+
+>>> -data-evaluate-expression LObj
+    (gdb) 
+    11^done,value="0x149fca0"
+[PASS] evaluate class(obj) (LObj)  -- "0x149fca0"
+
+>>> -data-evaluate-expression LObj.Value
+    (gdb) 
+    12^done,value="999"
+[PASS] evaluate class.field (LObj.Value)  -- "999"
+
+>>> -data-evaluate-expression AParam
+    (gdb) 
+    13^done,value="7"
+[PASS] evaluate param (AParam)  -- "7"
+
+>>> -exec-next
+    (gdb) 
+    14^running
+    *running,thread-id="all"
+    (gdb) 
+    *stopped,reason="end-stepping-range",frame={addr="0x004016a0",func="Inner",args=[{name="AParam",value="7"}],file="dbgtarget.pas",fullname="D:\\Ecossistema-Delphi\\Aefos-AI\\tests\\debug-gdbmi\\dbgtarget.pas",line="41",arch="i386"},thread-id="1",stopped-threads="all"
+[PASS] exec-next steps  -- *stopped,reason="end-stepping-range",frame={addr="0x004016a0",func="Inner",args=[{name="AParam",value="7"}],file="dbgtarget.pas",fullname="D:\\Ecossistema-Delphi\\Aefos-AI\\tests\\debug-gdbmi\\dbgtarget.pas",line="41",arch="i386"},thread-id="1",stopped-threads="all"
+
+>>> -exec-step
+    (gdb) 
+    15^running
+    *running,thread-id="all"
+    (gdb) 
+    hello pascalTRUEorigin100999
+    *stopped,reason="end-stepping-range",frame={addr="0x0040171c",func="Inner",args=[{name="AParam",value="7"}],file="dbgtarget.pas",fullname="D:\\Ecossistema-Delphi\\Aefos-AI\\tests\\debug-gdbmi\\dbgtarget.pas",line="42",arch="i386"},thread-id="1",stopped-threads="all"
+[PASS] exec-step steps  -- *stopped,reason="end-stepping-range",frame={addr="0x0040171c",func="Inner",args=[{name="AParam",value="7"}],file="dbgtarget.pas",fullname="D:\\Ecossistema-Delphi\\Aefos-AI\\tests\\debug-gdbmi\\dbgtarget.pas",line="42",arch="i386"},thread-id="1",stopped-threads="all"
+
+>>> -exec-finish
+    (gdb) 
+    16^running
+    *running,thread-id="all"
+    (gdb) 
+    *stopped,reason="function-finished",frame={addr="0x00401752",func="Outer",args=[{name="AValue",value="7"}],file="dbgtarget.pas",fullname="D:\\Ecossistema-Delphi\\Aefos-AI\\tests\\debug-gdbmi\\dbgtarget.pas",line="49",arch="i386"},gdb-result-var="$1",return-value="49",thread-id="1",stopped-threads="all"
+[PASS] exec-finish returns to caller  -- *stopped,reason="function-finished",frame={addr="0x00401752",func="Outer",args=[{name="AValue",value="7"}],file="dbgtarget.pas",fullname="D:\\Ecossistema-Delphi\\Aefos-AI\\tests\\debug-gdbmi\\dbgtarget.pas",line="49",arch="i386"},gdb-result-var="$1",return-value="49",thread-id="1",stopped-threads="all"
+
+>>> -break-insert -c "AParam = 7" dbgtarget.pas:40
+    1^done,bkpt={number="1",type="breakpoint",disp="keep",enabled="y",addr="0x00401694",func="Inner",file="dbgtarget.pas",fullname="D:\\Ecossistema-Delphi\\Aefos-AI\\tests\\debug-gdbmi\\dbgtarget.pas",line="40",thread-groups=["i1"],cond="AParam = 7",times="0",original-location="dbgtarget.pas:40"}
+[PASS] break-insert conditional (-c, Pascal '=')  -- ^done,bkpt={number="1",type="breakpoint",disp="keep",enabled="y",addr="0x00401694",func="Inner",file="dbgtarget.pas",fullname="D:\\Ecossistema-Delphi\\Aefos-AI\\tests\\debug-gdbmi\\dbgtarget.pas",line="40",thread-groups=["i1"],cond="AParam = 7",times="0",original-location="dbgtarget.pas:40"}
+
+>>> -exec-run
+    (gdb) 
+    =thread-group-started,id="i1",pid="7464"
+    =thread-created,id="1",group-id="i1"
+    =thread-created,id="2",group-id="i1"
+    ~"[New Thread 7464.0x4e50]\n"
+    =thread-created,id="3",group-id="i1"
+    ~"[New Thread 7464.0x4d14]\n"
+    =thread-created,id="4",group-id="i1"
+    ~"[New Thread 7464.0x5bfc]\n"
+    =library-loaded,id="C:\\WINDOWS\\SYSTEM32\\ntdll.dll",target-name="C:\\WINDOWS\\SYSTEM32\\ntdll.dll",host-name="C:\\WINDOWS\\SYSTEM32\\ntdll.dll",symbols-loaded="0",thread-group="i1",ranges=[{from="0x779e1000",to="0x77b9e460"}]
+    =library-loaded,id="C:\\WINDOWS\\System32\\kernel32.dll",target-name="C:\\WINDOWS\\System32\\kernel32.dll",host-name="C:\\WINDOWS\\System32\\kernel32.dll",symbols-loaded="0",thread-group="i1",ranges=[{from="0x77360000",to="0x77434d44"}]
+    =library-loaded,id="C:\\WINDOWS\\System32\\KernelBase.dll",target-name="C:\\WINDOWS\\System32\\KernelBase.dll",host-name="C:\\WINDOWS\\System32\\KernelBase.dll",symbols-loaded="0",thread-group="i1",ranges=[{from="0x75831000",to="0x75b070c4"}]
+    =library-loaded,id="C:\\WINDOWS\\System32\\oleaut32.dll",target-name="C:\\WINDOWS\\System32\\oleaut32.dll",host-name="C:\\WINDOWS\\System32\\oleaut32.dll",symbols-loaded="0",thread-group="i1",ranges=[{from="0x771a1000",to="0x7723e73c"}]
+    =library-loaded,id="C:\\WINDOWS\\System32\\msvcp_win.dll",target-name="C:\\WINDOWS\\System32\\msvcp_win.dll",host-name="C:\\WINDOWS\\System32\\msvcp_win.dll",symbols-loaded="0",thread-group="i1",ranges=[{from="0x776b1000",to="0x777340c8"}]
+    =library-loaded,id="C:\\WINDOWS\\System32\\ucrtbase.dll",target-name="C:\\WINDOWS\\System32\\ucrtbase.dll",host-name="C:\\WINDOWS\\System32\\ucrtbase.dll",symbols-loaded="0",thread-group="i1",ranges=[{from="0x75b11000",to="0x75c1f4a0"}]
+    =library-loaded,id="C:\\WINDOWS\\System32\\combase.dll",target-name="C:\\WINDOWS\\System32\\combase.dll",host-name="C:\\WINDOWS\\System32\\combase.dll",symbols-loaded="0",thread-group="i1",ranges=[{from="0x75591000",to="0x75822ba4"}]
+    =library-loaded,id="C:\\WINDOWS\\System32\\rpcrt4.dll",target-name="C:\\WINDOWS\\System32\\rpcrt4.dll",host-name="C:\\WINDOWS\\System32\\rpcrt4.dll",symbols-loaded="0",thread-group="i1",ranges=[{from="0x777b1000",to="0x7786bec8"}]
+    =library-loaded,id="C:\\WINDOWS\\System32\\user32.dll",target-name="C:\\WINDOWS\\System32\\user32.dll",host-name="C:\\WINDOWS\\System32\\user32.dll",symbols-loaded="0",thread-group="i1",ranges=[{from="0x76741000",to="0x7691a048"}]
+    =library-loaded,id="C:\\WINDOWS\\System32\\win32u.dll",target-name="C:\\WINDOWS\\System32\\win32u.dll",host-name="C:\\WINDOWS\\System32\\win32u.dll",symbols-loaded="0",thread-group="i1",ranges=[{from="0x778e1000",to="0x778fbc1c"}]
+    =library-loaded,id="C:\\WINDOWS\\System32\\gdi32.dll",target-name="C:\\WINDOWS\\System32\\gdi32.dll",host-name="C:\\WINDOWS\\System32\\gdi32.dll",symbols-loaded="0",thread-group="i1",ranges=[{from="0x77321000",to="0x7734119c"}]
+    =library-loaded,id="C:\\WINDOWS\\System32\\gdi32full.dll",target-name="C:\\WINDOWS\\System32\\gdi32full.dll",host-name="C:\\WINDOWS\\System32\\gdi32full.dll",symbols-loaded="0",thread-group="i1",ranges=[{from="0x762d1000",to="0x763b91f0"}]
+    2^running
+    *running,thread-id="all"
+    (gdb) 
+    =library-loaded,id="C:\\WINDOWS\\SysWOW64\\imm32.dll",target-name="C:\\WINDOWS\\SysWOW64\\imm32.dll",host-name="C:\\WINDOWS\\SysWOW64\\imm32.dll",symbols-loaded="0",thread-group="i1",ranges=[{from="0x75e41000",to="0x75e643e8"}]
+    =memory-changed,thread-group="i1",addr="0x0141ff30",len="0x4"
+    =breakpoint-modified,bkpt={number="1",type="breakpoint",disp="keep",enabled="y",addr="0x00401694",func="Inner",file="dbgtarget.pas",fullname="D:\\Ecossistema-Delphi\\Aefos-AI\\tests\\debug-gdbmi\\dbgtarget.pas",line="40",thread-groups=["i1"],cond="AParam = 7",times="1",original-location="dbgtarget.pas:40"}
+    ~"\n"
+    ~"Thread 1 hit Breakpoint 1, Inner (AParam=7) at dbgtarget.pas:40\n"
+    ~"40\t  Result := AParam + LLocalInt;   // <-- BREAKPOINT LINE (all vars populated)\n"
+    *stopped,reason="breakpoint-hit",disp="keep",bkptno="1",frame={addr="0x00401694",func="Inner",args=[{name="AParam",value="7"}],file="dbgtarget.pas",fullname="D:\\Ecossistema-Delphi\\Aefos-AI\\tests\\debug-gdbmi\\dbgtarget.pas",line="40",arch="i386"},thread-id="1",stopped-threads="all"
+[PASS] conditional BP fires (cond true)  -- *stopped,reason="breakpoint-hit",disp="keep",bkptno="1",frame={addr="0x00401694",func="Inner",args=[{name="AParam",value="7"}],file="dbgtarget.pas",fullname="D:\\Ecossistema-Delphi\\Aefos-AI\\tests\\debug-gdbmi\\dbgtarget.pas",line="40",arch="i386"},thread-id="1",stopped-threads="all"
+
+===== MANAGED-FIELD READS (known-weak, informational) =====
+
+>>> -break-insert dbgtarget.pas:40
+    1^done,bkpt={number="1",type="breakpoint",disp="keep",enabled="y",addr="0x00401694",func="Inner",file="dbgtarget.pas",fullname="D:\\Ecossistema-Delphi\\Aefos-AI\\tests\\debug-gdbmi\\dbgtarget.pas",line="40",thread-groups=["i1"],times="0",original-location="dbgtarget.pas:40"}
+
+>>> -exec-run
+    (gdb) 
+    =thread-group-started,id="i1",pid="6544"
+    =thread-created,id="1",group-id="i1"
+    =thread-created,id="2",group-id="i1"
+    ~"[New Thread 6544.0x2ed4]\n"
+    =thread-created,id="3",group-id="i1"
+    ~"[New Thread 6544.0x16e8]\n"
+    =thread-created,id="4",group-id="i1"
+    ~"[New Thread 6544.0x3de0]\n"
+    =library-loaded,id="C:\\WINDOWS\\SYSTEM32\\ntdll.dll",target-name="C:\\WINDOWS\\SYSTEM32\\ntdll.dll",host-name="C:\\WINDOWS\\SYSTEM32\\ntdll.dll",symbols-loaded="0",thread-group="i1",ranges=[{from="0x779e1000",to="0x77b9e460"}]
+    =library-loaded,id="C:\\WINDOWS\\System32\\kernel32.dll",target-name="C:\\WINDOWS\\System32\\kernel32.dll",host-name="C:\\WINDOWS\\System32\\kernel32.dll",symbols-loaded="0",thread-group="i1",ranges=[{from="0x77360000",to="0x77434d44"}]
+    =library-loaded,id="C:\\WINDOWS\\System32\\KernelBase.dll",target-name="C:\\WINDOWS\\System32\\KernelBase.dll",host-name="C:\\WINDOWS\\System32\\KernelBase.dll",symbols-loaded="0",thread-group="i1",ranges=[{from="0x75831000",to="0x75b070c4"}]
+    =library-loaded,id="C:\\WINDOWS\\System32\\oleaut32.dll",target-name="C:\\WINDOWS\\System32\\oleaut32.dll",host-name="C:\\WINDOWS\\System32\\oleaut32.dll",symbols-loaded="0",thread-group="i1",ranges=[{from="0x771a1000",to="0x7723e73c"}]
+    =library-loaded,id="C:\\WINDOWS\\System32\\msvcp_win.dll",target-name="C:\\WINDOWS\\System32\\msvcp_win.dll",host-name="C:\\WINDOWS\\System32\\msvcp_win.dll",symbols-loaded="0",thread-group="i1",ranges=[{from="0x776b1000",to="0x777340c8"}]
+    =library-loaded,id="C:\\WINDOWS\\System32\\ucrtbase.dll",target-name="C:\\WINDOWS\\System32\\ucrtbase.dll",host-name="C:\\WINDOWS\\System32\\ucrtbase.dll",symbols-loaded="0",thread-group="i1",ranges=[{from="0x75b11000",to="0x75c1f4a0"}]
+    =library-loaded,id="C:\\WINDOWS\\System32\\combase.dll",target-name="C:\\WINDOWS\\System32\\combase.dll",host-name="C:\\WINDOWS\\System32\\combase.dll",symbols-loaded="0",thread-group="i1",ranges=[{from="0x75591000",to="0x75822ba4"}]
+    =library-loaded,id="C:\\WINDOWS\\System32\\rpcrt4.dll",target-name="C:\\WINDOWS\\System32\\rpcrt4.dll",host-name="C:\\WINDOWS\\System32\\rpcrt4.dll",symbols-loaded="0",thread-group="i1",ranges=[{from="0x777b1000",to="0x7786bec8"}]
+    =library-loaded,id="C:\\WINDOWS\\System32\\user32.dll",target-name="C:\\WINDOWS\\System32\\user32.dll",host-name="C:\\WINDOWS\\System32\\user32.dll",symbols-loaded="0",thread-group="i1",ranges=[{from="0x76741000",to="0x7691a048"}]
+    =library-loaded,id="C:\\WINDOWS\\System32\\win32u.dll",target-name="C:\\WINDOWS\\System32\\win32u.dll",host-name="C:\\WINDOWS\\System32\\win32u.dll",symbols-loaded="0",thread-group="i1",ranges=[{from="0x778e1000",to="0x778fbc1c"}]
+    =library-loaded,id="C:\\WINDOWS\\System32\\gdi32.dll",target-name="C:\\WINDOWS\\System32\\gdi32.dll",host-name="C:\\WINDOWS\\System32\\gdi32.dll",symbols-loaded="0",thread-group="i1",ranges=[{from="0x77321000",to="0x7734119c"}]
+    =library-loaded,id="C:\\WINDOWS\\System32\\gdi32full.dll",target-name="C:\\WINDOWS\\System32\\gdi32full.dll",host-name="C:\\WINDOWS\\System32\\gdi32full.dll",symbols-loaded="0",thread-group="i1",ranges=[{from="0x762d1000",to="0x763b91f0"}]
+    2^running
+    *running,thread-id="all"
+    (gdb) 
+    =library-loaded,id="C:\\WINDOWS\\SysWOW64\\imm32.dll",target-name="C:\\WINDOWS\\SysWOW64\\imm32.dll",host-name="C:\\WINDOWS\\SysWOW64\\imm32.dll",symbols-loaded="0",thread-group="i1",ranges=[{from="0x75e41000",to="0x75e643e8"}]
+    =breakpoint-modified,bkpt={number="1",type="breakpoint",disp="keep",enabled="y",addr="0x00401694",func="Inner",file="dbgtarget.pas",fullname="D:\\Ecossistema-Delphi\\Aefos-AI\\tests\\debug-gdbmi\\dbgtarget.pas",line="40",thread-groups=["i1"],times="1",original-location="dbgtarget.pas:40"}
+    ~"\n"
+    ~"Thread 1 hit Breakpoint 1, Inner (AParam=7) at dbgtarget.pas:40\n"
+    ~"40\t  Result := AParam + LLocalInt;   // <-- BREAKPOINT LINE (all vars populated)\n"
+    *stopped,reason="breakpoint-hit",disp="keep",bkptno="1",frame={addr="0x00401694",func="Inner",args=[{name="AParam",value="7"}],file="dbgtarget.pas",fullname="D:\\Ecossistema-Delphi\\Aefos-AI\\tests\\debug-gdbmi\\dbgtarget.pas",line="40",arch="i386"},thread-id="1",stopped-threads="all"
+
+>>> -data-evaluate-expression LRec.Name
+    (gdb) 
+    3^done,value="#164#176'@'#0#136#176"
+  [garbage] record.strfield (LRec.Name) => "#164#176'@'#0#136#176"
+
+>>> -data-evaluate-expression LObj.Tag
+    (gdb) 
+    <gdb stdout closed (process died)>
+  [CRASH] class.strfield (LObj.Tag) => <gdb DIED reading this field>
+    <gdb process is gone (broken pipe)>
+
+===== TYPE-READ SUMMARY =====
+  ok       Integer          LLocalInt    => "42"
+  ok       Boolean          LFlag        => "true"
+  ok       string(local)    LStr         => "'hello pascal'"
+  ok       record           LRec         => "{X = 10, Y = 20, Name = 't'#180#26']'#0#4}"
+  ok       dynarray         LArr         => "{100, 200, 300}"
+  ok       dynarray[i]      LArr[1]      => "200"
+  ok       class(obj)       LObj         => "0x149fca0"
+  ok       class.field      LObj.Value   => "999"
+  ok       param            AParam       => "7"
+  garbage  record.strfield  LRec.Name    => "#164#176'@'#0#136#176"
+  CRASH    class.strfield   LObj.Tag     => <gdb DIED reading this field>
+
+===== RESULT =====
+ALL CAPABILITIES PROVEN (managed-field reads weak/crashy as expected)
+Exception ignored while finalizing file <_io.TextIOWrapper name=7 encoding='cp1252'>:
+OSError: [Errno 22] Invalid argument

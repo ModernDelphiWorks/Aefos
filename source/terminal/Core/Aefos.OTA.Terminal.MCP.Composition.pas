@@ -82,6 +82,7 @@ uses
   Aefos.MCP.Tools.PyTools,
   Aefos.MCP.Tools.ProjectText,
   Aefos.MCP.Tools.Scaffold,
+  Aefos.MCP.Tools.Skills,
   Aefos.OTA.Terminal.MCP.ProjectCreatePolicy,
   Aefos.OTA.Terminal.MCP.ProjectGroupManagerPolicy;
 
@@ -747,6 +748,9 @@ begin
   // CreateProjectFromTemplate, wrapping the rtl-pure engine; consent + audit.
   RegisterScaffoldTools(AServer, AFacade, AConsent, AAudit,
     TPath.Combine(TPath.Combine(TPath.GetHomePath, 'Aefos'), 'templates'));
+  // Skills catalogue tools (Issue #424): ListSkills (metadata only) + ReadSkill
+  // (ledger/manifest SHA-256 verified, origin-tagged, untrusted-data framed).
+  RegisterSkillsTools(AServer);
 end;
 
 end.

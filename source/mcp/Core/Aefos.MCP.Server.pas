@@ -34,6 +34,7 @@ uses
   Aefos.MCP.Types,
   Aefos.MCP.IntentGuard,
   Aefos.MCP.FlowGuide,
+  Aefos.MCP.Manual,
   Aefos.MCP.InspectorBridge;
 
 type
@@ -88,7 +89,9 @@ type
     FResourceRegistry: IMCPResourceRegistry;
     FSubscriptions: TDictionary<string, Boolean>;
     FSubLock: TCriticalSection;
+    FManualPath: string;
     procedure _FreeSchemas;
+    function _SnapshotTools: TArray<TMCPToolDescriptor>;
     procedure _OnTransportFrame(const AFrame: string);
     procedure _HandleFrame(const AFrame: string);
     procedure _DispatchMethod(const ARequest: TMCPRequest);
@@ -147,6 +150,7 @@ type
     procedure NotifyResourceUpdated(const AUri: string);
     // Public helpers (used by tests; not part of the interface contract).
     procedure InjectFrameForTests(const AFrame: string);
+    procedure SetManualPath(const APath: string);
     // IMCPInspectorHost — synchronous dispatch surface for the MCP Tool
     // Inspector (Epic 7/7 Demand 1/8, ADR-117). Processes a JSON-RPC frame
     // without touching the live transport and returns the response frame
@@ -371,6 +375,37 @@ begin
   _HandleFrame(AFrame);
 end;
 
+procedure TMCPServer.SetManualPath(const APath: string);
+begin
+  FManualPath := APath;
+end;
+
+function TMCPServer._SnapshotTools: TArray<TMCPToolDescriptor>;
+var
+  LIndex, LCount: Integer;
+  LName: string;
+  LDesc: TMCPToolDescriptor;
+begin
+  SetLength(Result, 0);
+  FLock.Enter;
+  try
+    SetLength(Result, FToolOrder.Count);
+    LCount := 0;
+    for LIndex := 0 to FToolOrder.Count - 1 do
+    begin
+      LName := FToolOrder[LIndex];
+      if FTools.TryGetValue(LName, LDesc) then
+      begin
+        Result[LCount] := LDesc;
+        Inc(LCount);
+      end;
+    end;
+    SetLength(Result, LCount);
+  finally
+    FLock.Leave;
+  end;
+end;
+
 type
   // Capture-only transport used by DispatchInspectorFrame to harvest the
   // server's response synchronously without touching the live transport.
@@ -557,6 +592,7 @@ var
   LToolsCap: TJSONObject;
   LResourcesCap: TJSONObject;
   LServerInfo: TJSONObject;
+  LManualPath: string;
 begin
   LParams := ARequest.Params;
   if not Assigned(LParams) then
@@ -590,10 +626,26 @@ begin
   LServerInfo := TJSONObject.Create;
   LServerInfo.AddPair('name', MCP_SERVER_NAME);
   LServerInfo.AddPair('version', FServerVersion);
+  LManualPath := FManualPath;
+  if LManualPath = '' then
+    LManualPath := TMCPManual.DefaultManualPath;
+  // Refresh the full on-disk tool manual before handing back its pointer.
+  // Best-effort so a read-only environment never breaks the MCP handshake.
+  try
+    TMCPManual.WriteManualFile(LManualPath, _SnapshotTools, FServerVersion);
+  except
+  end;
+  // Refresh the server's own skill (SKILL.md + references/tools.md) alongside
+  // the manual. Best-effort so a read-only environment never breaks startup.
+  try
+    TMCPManual.WriteSkillFiles(TMCPManual.DefaultSkillDir, _SnapshotTools, FServerVersion);
+  except
+  end;
   LResult := TJSONObject.Create;
   LResult.AddPair('protocolVersion', MCP_PROTOCOL_VERSION);
   LResult.AddPair('capabilities', LCapabilities);
   LResult.AddPair('serverInfo', LServerInfo);
+  LResult.AddPair('instructions', TMCPManual.BuildServerInstructions(LManualPath));
   _EmitResult(ARequest.Id, LResult);
 end;
 

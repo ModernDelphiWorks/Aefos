@@ -101,6 +101,12 @@ contains
   Aefos.MCP.InspectorBridge in '..\..\source\mcp\Core\Aefos.MCP.InspectorBridge.pas',
   Aefos.MCP.Tools.PyTools in '..\..\source\mcp\Core\Aefos.MCP.Tools.PyTools.pas',
   Aefos.MCP.Tools.ProjectText in '..\..\source\mcp\Core\Aefos.MCP.Tools.ProjectText.pas',
-  Aefos.MCP.Tools.Scaffold in '..\..\source\mcp\Core\Aefos.MCP.Tools.Scaffold.pas';
+  Aefos.MCP.Tools.Scaffold in '..\..\source\mcp\Core\Aefos.MCP.Tools.Scaffold.pas',
+  Aefos.Addons.Types in '..\..\cli\Aefos.Addons.Types.pas',
+  Aefos.Addons.Paths in '..\..\cli\Aefos.Addons.Paths.pas',
+  Aefos.Addons.Ledger in '..\..\cli\Aefos.Addons.Ledger.pas',
+  Aefos.MCP.Manual in '..\..\source\mcp\Core\Aefos.MCP.Manual.pas',
+  Aefos.MCP.Skills in '..\..\source\mcp\Core\Aefos.MCP.Skills.pas',
+  Aefos.MCP.Tools.Skills in '..\..\source\mcp\Core\Aefos.MCP.Tools.Skills.pas';
 
 end.

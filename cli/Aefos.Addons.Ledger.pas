@@ -1,4 +1,4 @@
-unit Aefos.Addons.Ledger;
+﻿unit Aefos.Addons.Ledger;
 {$IFDEF FPC}{$mode delphiunicode}{$ENDIF}
 
 {
@@ -27,6 +27,14 @@ type
       unreadable (a missing ledger is "nothing installed", never an error). }
     class function Load: TArray<TInstalledAddon>; static;
 
+    { Reads a ledger from an explicit path (testable without touching %USERPROFILE%). }
+    class function LoadFrom(const APath: string): TArray<TInstalledAddon>; static;
+
+    { Computes per-file SHA-256 (via TAefosSha256.HexDigestFile) and byte size
+      for every existing file in AFiles. }
+    class function ComputeFileDigests(
+      const AFiles: TArray<string>): TArray<TInstalledFileDigest>; static;
+
     { Writes installed.json atomically (temp + rename), UTF-8 without BOM. }
     class procedure Save(const AItems: TArray<TInstalledAddon>); static;
 
@@ -50,6 +58,7 @@ uses
   Classes,
   Aefos.Compat.IO,
   Aefos.Compat.Json,
+  Aefos.Compat.Sha256,
   Generics.Collections,
   Aefos.Addons.Paths,
   Aefos.Compat.JsonFormat;
@@ -67,6 +76,8 @@ end;
 function _ItemToJson(const AItem: TInstalledAddon): TJSONObject;
 var
   LFiles: TJSONArray;
+  LDigests: TJSONArray;
+  LDigestObj: TJSONObject;
   LIndex: Integer;
 begin
   Result := TJSONObject.Create;
@@ -85,6 +96,19 @@ begin
   for LIndex := 0 to High(AItem.Files) do
     LFiles.Add(AItem.Files[LIndex]);
   Result.AddPair('files', LFiles);
+  if Length(AItem.FileDigests) > 0 then
+  begin
+    LDigests := TJSONArray.Create;
+    for LIndex := 0 to High(AItem.FileDigests) do
+    begin
+      LDigestObj := TJSONObject.Create;
+      LDigestObj.AddPair('path', AItem.FileDigests[LIndex].Path);
+      LDigestObj.AddPair('sha256', LowerCase(AItem.FileDigests[LIndex].Sha256));
+      LDigestObj.AddPair('size', TJSONNumber.Create(AItem.FileDigests[LIndex].Size));
+      LDigests.AddElement(LDigestObj);
+    end;
+    Result.AddPair('fileDigests', LDigests);
+  end;
   LFiles := TJSONArray.Create;
   for LIndex := 0 to High(AItem.Roots) do
     LFiles.Add(AItem.Roots[LIndex]);
@@ -129,13 +153,27 @@ begin
     TJSONBool(AObj.Values[AKey]).AsBoolean;
 end;
 
+function _Int64(const AObj: TJSONObject; const AKey: string): Int64;
+var
+  LVal: TJSONValue;
+begin
+  Result := 0;
+  if AObj = nil then
+    Exit;
+  LVal := AObj.Values[AKey];
+  if LVal is TJSONNumber then
+    Result := StrToInt64Def(TJSONNumber(LVal).ToString, 0);
+end;
+
 function _ItemFromJson(const AObj: TJSONObject): TInstalledAddon;
 var
-  LArt, LFiles: TJSONValue;
-  LArtObj: TJSONObject;
+  LArt, LFiles, LDigestsVal: TJSONValue;
+  LArtObj, LDigestObj: TJSONObject;
   LArr: TJSONArray;
   LIndex: Integer;
   LList: TList<string>;
+  LDigestList: TList<TInstalledFileDigest>;
+  LDigestRec: TInstalledFileDigest;
 begin
   Result := Default(TInstalledAddon);
   Result.Slug := _Str(AObj, 'slug');
@@ -171,6 +209,28 @@ begin
       Result.Files := LList.ToArray;
     finally
       LList.Free;
+    end;
+  end;
+  LDigestsVal := AObj.Values['fileDigests'];
+  if LDigestsVal is TJSONArray then
+  begin
+    LArr := TJSONArray(LDigestsVal);
+    LDigestList := TList<TInstalledFileDigest>.Create;
+    try
+      for LIndex := 0 to LArr.Count - 1 do
+        if LArr.Items[LIndex] is TJSONObject then
+        begin
+          LDigestObj := TJSONObject(LArr.Items[LIndex]);
+          LDigestRec := Default(TInstalledFileDigest);
+          LDigestRec.Path := _Str(LDigestObj, 'path');
+          LDigestRec.Sha256 := LowerCase(_Str(LDigestObj, 'sha256'));
+          LDigestRec.Size := _Int64(LDigestObj, 'size');
+          if LDigestRec.Path <> '' then
+            LDigestList.Add(LDigestRec);
+        end;
+      Result.FileDigests := LDigestList.ToArray;
+    finally
+      LDigestList.Free;
     end;
   end;
   LFiles := AObj.Values['roots'];
@@ -225,19 +285,48 @@ begin
   end;
 end;
 
-class function TAddonLedger.Load: TArray<TInstalledAddon>;
-var
-  LPath: string;
+class function TAddonLedger.LoadFrom(const APath: string): TArray<TInstalledAddon>;
 begin
-  LPath := TAddonPaths.LedgerPath;
-  if not TFile.Exists(LPath) then
+  if (APath = '') or (not TFile.Exists(APath)) then
     Exit(nil);
   try
-    Result := TAddonLedger.Deserialize(TAefosText.ReadAllUtf8(LPath));
+    Result := TAddonLedger.Deserialize(TAefosText.ReadAllUtf8(APath));
   except
     on E: Exception do
       Result := nil; // an unreadable ledger reads as "nothing installed"
   end;
+end;
+
+class function TAddonLedger.ComputeFileDigests(
+  const AFiles: TArray<string>): TArray<TInstalledFileDigest>;
+var
+  LIndex: Integer;
+  LList: TList<TInstalledFileDigest>;
+  LRec: TInstalledFileDigest;
+  LPath: string;
+begin
+  LList := TList<TInstalledFileDigest>.Create;
+  try
+    for LIndex := 0 to High(AFiles) do
+    begin
+      LPath := AFiles[LIndex];
+      if (LPath = '') or (not TFile.Exists(LPath)) then
+        Continue;
+      LRec := Default(TInstalledFileDigest);
+      LRec.Path := LPath;
+      LRec.Sha256 := TAefosSha256.HexDigestFile(LPath);
+      LRec.Size := TFile.GetSize(LPath);
+      LList.Add(LRec);
+    end;
+    Result := LList.ToArray;
+  finally
+    LList.Free;
+  end;
+end;
+
+class function TAddonLedger.Load: TArray<TInstalledAddon>;
+begin
+  Result := TAddonLedger.LoadFrom(TAddonPaths.LedgerPath);
 end;
 
 class procedure TAddonLedger.Save(const AItems: TArray<TInstalledAddon>);

@@ -1,0 +1,19 @@
+# Build artifacts / binaries — the proof is source only.
+build/
+*.exe
+*.ppu
+*.o
+*.or
+*.compiled
+*.res
+*.lps
+# Runtime redistributable (x86 WebView2Loader.dll) — copy it next to the exe
+# from the main checkout's installer/bpl/23.0/ (or poc/*/). Not source.
+WebView2Loader.dll
+# Probe run outputs
+probe-ok.txt
+probe-fail.txt
+# Teardown-race (C1 regression) run outputs
+race-ok.txt
+race-fail.txt
+*.log

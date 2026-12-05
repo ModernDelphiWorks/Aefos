@@ -1,0 +1,5 @@
+bin/
+*.dcu
+*.exe
+*.png
+.build/

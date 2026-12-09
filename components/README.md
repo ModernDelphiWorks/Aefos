@@ -7,6 +7,7 @@
 [![Lazarus/FPC](https://img.shields.io/badge/Lazarus-FPC%203.2.2+-brightgreen.svg)](https://www.lazarus-ide.org/)
 [![MCP Protocol](https://img.shields.io/badge/MCP-2025--06--18-orange.svg)](https://modelcontextprotocol.io/)
 [![Pure RTL](https://img.shields.io/badge/RTL-Zero%20VCL%20%2F%20ToolsAPI%20deps-purple.svg)]()
+[![Licença](https://img.shields.io/badge/licen%C3%A7a-GPL%20v3%20%2B%20exce%C3%A7%C3%A3o%20de%20incorpora%C3%A7%C3%A3o-lightgrey.svg)](#licença--você-pode-embarcar-esta-suite-em-produto-fechado)
 
 ---
 
@@ -16,6 +17,7 @@
 - 🛡️ **Guardiões e Níveis de Permissão (Regra #1 da Aefos)**: Toda ferramenta de mutação é sua própria guardiã. Suporte a níveis de risco (`mrlReadOnly`, `mrlWrite`, `mrlDestructive`, `mrlAdmin`), confirmação humana interativa (*Human-in-the-Loop*), limites de frequência (`RateLimit`), validação de ferramentas prévias (`RequirePriorTool`) e retorno de erro estruturado `-32004` com dica de recuperação (`recovery_hint`).
 - 🧩 **Cliente de IA Estilo FireDAC**: `TAefosAIConnection` conectado a links desacoplados (`TAefosAIOllamaLink`, `TAefosAIOpenAILink`, `TAefosAIACPLink`), com suporte a chamadas assíncronas em thread de background, streaming em tempo real (`OnChunk`), histórico automático de sessão e injeção do servidor MCP local.
 - ⚡ **Zero-Config Provisioning**: Configuração instantânea de clientes de IA (`mctAntigravity`, `mctClaudeCode`, `mctCursor`, `mctCodex`) via `TAefosMCPProvision`.
+- ⚖️ **Embarcável em produto fechado**: GPL v3 **com exceção de incorporação** — você pode incorporar, ajustar sem publicar a alteração, e distribuir o seu produto sob termos proprietários e comerciais. Detalhes em [Licença](#licença--você-pode-embarcar-esta-suite-em-produto-fechado).
 - 📦 **Pure RTL**: Sem qualquer dependência da IDE (`ToolsAPI`) ou de frameworks visuais (`VCL`/`FMX`) no runtime — funciona em serviços Windows, daemons, consoles e aplicações com interface gráfica.
 
 ---
@@ -167,3 +169,42 @@ dcc32 -B -Q -NSSystem;Winapi;System.Win -E"demos\ERP-MCP" -I"..\source\compat;so
 Para a referência técnica aprofundada, exemplos detalhados de código sem inline vars, arquitetura de threads e guia de criação de novos DriverLinks, consulte o documento oficial:
 
 📖 **[Manual do Desenvolvedor Aefos Components](docs/MANUAL.md)**
+
+---
+
+## Licença — você PODE embarcar esta suite em produto fechado
+
+A suite é **GPL v3**, como todo o Aefos AI — mas o `components/` tem uma
+**exceção de incorporação** escrita justamente para o caso de uso dela. Veja a
+seção 3 de [`ADDITIONAL-PERMISSIONS.md`](../ADDITIONAL-PERMISSIONS.md).
+
+**O que você pode fazer, sem nenhuma obrigação de abrir o seu código:**
+
+- ✅ Incorporar as units no seu aplicativo — ligando estática ou dinamicamente,
+  compilando junto, ou **distribuindo o fonte delas dentro do fonte do seu
+  produto**.
+- ✅ **Ajustar as units do Aefos** para o que o seu produto precisa, **sem ter
+  que publicar a alteração nem contribuir de volta**.
+- ✅ Distribuir o produto resultante **sob os termos que você quiser, inclusive
+  proprietários e comerciais**.
+
+Um ERP, um PDV, um sistema de estoque, um sistema de clínica ou um pacote
+contábil que embarca um servidor MCP para um agente operá-lo está **exatamente**
+no caso que a exceção existe para atender. Nada do seu código vira GPL.
+
+**O que a exceção não cobre:** usar estas units para construir um **produto
+concorrente do próprio Aefos** — um assistente de IA, chat, terminal, ou um
+servidor/cliente MCP vendido *como ferramenta de desenvolvimento*, ou um plugin
+de IDE que faça isso. Construir isso **é permitido**, com outro nome inclusive,
+mas aí vale a GPL v3 pura: o fonte do seu produto sai aberto, com os créditos.
+
+**O único pedido, em qualquer caso** (seção 4): mantenha os avisos de copyright
+nos arquivos, e cite o Aefos AI onde o seu produto já lista os componentes de
+terceiros que usa — tela "sobre", arquivo `NOTICE`, ou a documentação, como você
+preferir. Sem splash, sem selo na interface, sem menção no marketing.
+
+> Includes the Aefos AI Components Suite — Copyright © 2026 Isaque de Souza
+> Pinheiro — https://github.com/ModernDelphiWorks/Aefos
+
+O nome **"Aefos AI"** e o logo não entram na licença do código — ver
+[`TRADEMARK.md`](../TRADEMARK.md).

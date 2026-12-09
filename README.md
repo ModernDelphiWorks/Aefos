@@ -160,11 +160,24 @@ The Chat talks to the AI CLI you already use. Point Aefos at it once:
 is no key, no activation, no trial and no edition: every feature is in the build
 you download, including the Terminal, the MCP server and the agent tools.
 
-Two additional permissions are granted under GPLv3 section 7 (see
-[`ADDITIONAL-PERMISSIONS.md`](ADDITIONAL-PERMISSIONS.md)): the code Aefos writes
-for you is **yours**, under any licence you choose — using Aefos places no
-obligation on what you build — and linking with the RAD Studio libraries a
-design-time package cannot exist without is expressly allowed.
+Three additional permissions are granted under GPLv3 section 7 (see
+[`ADDITIONAL-PERMISSIONS.md`](ADDITIONAL-PERMISSIONS.md)):
+
+1. **The code Aefos writes for you is yours**, under any licence you choose —
+   using Aefos places no obligation on what you build.
+2. **Linking with the RAD Studio libraries** a design-time package cannot exist
+   without is expressly allowed.
+3. **The [Components Suite](components/) may be incorporated into closed,
+   commercial software.** It is a library meant to live inside somebody else's
+   ERP, so you may embed it, change it without publishing the change, and ship
+   your product under proprietary terms. The one case it does not cover is
+   building a *competing developer tool* with it behind closed source — that is
+   still allowed, but under the plain GPL, with the source open and the credit
+   given.
+
+One thing is asked in return, under GPLv3 section 7(b): **attribution** — keep
+the notices, and name Aefos AI where your product lists the third-party software
+it uses.
 
 The licence that governed the software before 5 August 2026, when it was
 proprietary, is kept for the record in [`EULA-historical.md`](EULA-historical.md).
@@ -232,7 +245,7 @@ money; see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Privacy & license
 
-- 📜 [License](LICENSE) — GNU GPL v3, with [additional permissions](ADDITIONAL-PERMISSIONS.md).
+- 📜 [License](LICENSE) — GNU GPL v3, with [additional permissions](ADDITIONAL-PERMISSIONS.md) (including: the [Components Suite](components/) may be embedded in closed commercial products).
 - 🔐 [Privacy Policy](PRIVACY.md) ([PT-BR](PRIVACY.pt-BR.md)) — LGPD-aligned.
 
 ---

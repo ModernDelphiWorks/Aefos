@@ -36,6 +36,12 @@
    - [ErpMcpVisualDemo (VCL)](#erpmcpvisualdemo-vcl)
    - [AefosComponentsTests (Suite com 25 Cenários)](#aefoscomponentstests-suite-com-25-cenários)
    - [Comandos de Compilação e Execução via Linha de Comando](#comandos-de-compilação-e-execução-via-linha-de-comando)
+8. [Licença — Incorporação em Produtos Comerciais e Fechados](#8-licença--incorporação-em-produtos-comerciais-e-fechados)
+   - [O que a exceção cobre (o "Components Runtime")](#81-o-que-a-exceção-cobre-o-components-runtime)
+   - [O que você pode fazer](#82-o-que-você-pode-fazer)
+   - [A única condição](#83-a-única-condição)
+   - [Atribuição (seção 4 — a única obrigação)](#84-atribuição-seção-4--a-única-obrigação)
+   - [O que a exceção não faz](#85-o-que-a-exceção-não-faz)
 
 ---
 
@@ -1309,3 +1315,94 @@ C:\lazarus64\fpc\3.2.2\bin\x86_64-win64\fpc.exe -Mdelphiunicode -Fu"D:\Ecossiste
 & "D:\Ecossistema-Delphi\Aefos-AI\components\tests\out-fpc32\AefosComponentsTests.exe"
 & "D:\Ecossistema-Delphi\Aefos-AI\components\tests\out-fpc64\AefosComponentsTests.exe"
 ```
+
+---
+
+## 8. Licença — Incorporação em Produtos Comerciais e Fechados
+
+A suite é distribuída sob **GPL v3**, como todo o Aefos AI. Isoladamente, a GPL
+obrigaria qualquer aplicação que incorporasse estas units a também ser GPL — o
+que inviabilizaria o único trabalho para o qual a suite foi escrita. Por isso o
+`components/` tem uma **exceção de incorporação** explícita, concedida sob a
+**seção 7 da GPL v3** e redigida na seção 3 de
+[`ADDITIONAL-PERMISSIONS.md`](../../ADDITIONAL-PERMISSIONS.md).
+
+### 8.1 O que a exceção cobre (o "Components Runtime")
+
+| arquivos | |
+|---|---|
+| `components/source/**` | servidor MCP, engine, transporte, guardiões, cliente de IA, provider links, registro da paleta |
+| `components/package/**` | os `.dpk` do Delphi e os `.lpk` do Lazarus |
+| `source/compat/Aefos.Compat.Json.pas` | o pacote runtime compila esta unit e não constrói sem ela |
+| `source/compat/Aefos.Compat.JsonFormat.pas` | idem |
+
+Fora dessa lista, nada: o plugin de IDE, o chat, o terminal, o instalador e o
+cliente de licença seguem sob GPL pura.
+
+### 8.2 O que você pode fazer
+
+- **Incorporar** no seu aplicativo, em fonte ou compilado — linkagem estática ou
+  dinâmica, compilando junto, ou distribuindo o fonte das units **dentro do
+  fonte do seu produto**.
+- **Modificar** as units para a necessidade do seu produto, **sem obrigação de
+  publicar a alteração, de contribuir de volta, nem de oferecer o fonte
+  correspondente dela a ninguém**.
+- **Distribuir** o produto resultante **sob os termos que você escolher,
+  inclusive proprietários e comerciais**.
+
+Incorporar o Components Runtime assim **não impõe obrigação de licenciamento
+nenhuma ao seu produto**. Seu código continua seu, e suas alterações também.
+
+### 8.3 A única condição
+
+A exceção **não vale** se o que você distribui for um **"Aefos-Class Product"** —
+software oferecido a terceiros cuja função, inteira ou em parte distinguível,
+seja dar ao *desenvolvedor* de software:
+
+- assistente de IA, chat, harness de agente ou geração de código para programar;
+- terminal, console ou executor de comandos de ambiente de desenvolvimento;
+- servidor, cliente, ponte ou gateway MCP oferecido **como ferramenta de
+  desenvolvimento** ou como tooling de IDE/editor;
+- plugin, extensão ou add-in de IDE/editor que faça qualquer um dos acima.
+
+O nome que você dá não muda nada, e o preço também não.
+
+**Isso não proíbe você de construir um concorrente do Aefos.** Proíbe construir
+um concorrente **fechado** com o código do Aefos. Quer concorrer? Pode, com
+outro nome inclusive — mas sob **GPL v3 pura**: o fonte completo do seu produto
+sai aberto, com os créditos da seção 4.
+
+Um ERP, um PDV, um sistema de estoque, um prontuário de clínica ou um pacote
+contábil que embarca um servidor MCP para um agente operá-lo **não é** um
+Aefos-Class Product. É precisamente o caso que a exceção existe para atender.
+
+### 8.4 Atribuição (seção 4 — a única obrigação)
+
+**Sempre:** mantenha os avisos de copyright e os cabeçalhos de licença nos
+arquivos do Aefos que você distribuir.
+
+**Incorporando sob a exceção** (inclusive em produto proprietário): cite o Aefos
+AI onde o seu produto já lista o software de terceiros que usa — tela "sobre",
+tela de créditos/licenças, arquivo `NOTICE`/`THIRD-PARTY`, ou a documentação. À
+sua escolha, em substância:
+
+> Includes the Aefos AI Components Suite — Copyright © 2026 Isaque de Souza
+> Pinheiro — https://github.com/ModernDelphiWorks/Aefos
+
+Nada além disso: sem splash, sem selo na sua interface, sem menção no seu
+marketing.
+
+**Distribuindo um Aefos-Class Product** (ou qualquer derivado do Aefos sob GPL):
+o crédito tem de ser **visível a quem usa** — tela "sobre", banner de abertura,
+README ou documentação — e precisa dizer com clareza que o produto deriva do
+Aefos AI e onde achar o fonte original. Dar nome próprio ao seu produto é seu
+direito; esconder a origem não é.
+
+### 8.5 O que a exceção não faz
+
+- Não dá direito nenhum sobre os nomes **"Aefos AI"** / **"Aefos"** ou sobre o
+  logo — ver [`TRADEMARK.md`](../../TRADEMARK.md).
+- Não cobre nada fora da lista de 8.1.
+- Não dispensa a atribuição de 8.4.
+- Não concede direito sobre software de terceiros: bibliotecas que você combinar
+  com a suite seguem as licenças delas.

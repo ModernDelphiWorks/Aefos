@@ -7,7 +7,7 @@ Quick links to the legal documents. They apply to all editions.
 | Document | What it is |
 |----------|------------|
 | [GNU GPL v3 (LICENSE)](../../../LICENSE) | The licence of the software itself |
-| [Additional permissions](../../../ADDITIONAL-PERMISSIONS.md) | GPLv3 §7: your generated code is yours; the RAD Studio linking grant |
+| [Additional permissions](../../../ADDITIONAL-PERMISSIONS.md) | GPLv3 §7: your generated code is yours; the RAD Studio linking grant; the Components Suite may be embedded in closed products |
 | [Privacy Policy (EN)](../../../PRIVACY.md) | How Aefos processes personal data (LGPD-aligned) |
 | [Política de Privacidade (PT-BR)](../../../PRIVACY.pt-BR.md) | Portuguese version of the privacy policy |
 | [Third-party notices](../../../THIRD-PARTY-NOTICES.txt) | Licenses of the open-source components used (libvterm, marked, highlight.js, the Cascadia/CaskaydiaCove font, SQLite) |

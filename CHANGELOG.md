@@ -6,6 +6,45 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 this project aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Dates are in `YYYY-MM-DD`.
 
+## [Unreleased]
+
+### Changed
+
+**The Components Suite may now be incorporated into closed, commercial
+software.** `components/` is a library, written to be dropped into an
+application somebody else owns — an ERP, a point of sale, a warehouse system —
+and under the plain GPL that incorporation would have pulled the whole host
+application into the GPL, which made the suite useless for the one job it exists
+to do. `ADDITIONAL-PERMISSIONS.md` now carries a third GPLv3 §7 additional
+permission (**section 3, Components Runtime Incorporation Exception**) granting
+exactly that: incorporate the units statically or dynamically, in source or
+compiled, modify them with **no obligation to publish the modification or
+contribute it back**, and convey the resulting product under proprietary and
+commercial terms.
+
+The exception names the files it covers, which includes the two
+`source/compat/Aefos.Compat.Json*.pas` units the runtime package compiles in and
+cannot build without. Nothing else in Aefos is covered: the IDE plugin, chat,
+terminal, installer and licence client stay under the plain GPL.
+
+The permission is conditional on the product you ship not being an
+**Aefos-Class Product** — a chat, terminal, AI assistant, MCP server sold as
+developer tooling, or an IDE plugin doing any of those. Building one of those
+with this code is **still allowed**, under your own name included, but then the
+plain GPL applies: the complete source goes out open, with attribution.
+Competing with Aefos is permitted; competing with it behind closed source, on
+Aefos's own code, is what the condition declines to fund.
+
+**Attribution is now stated (section 4).** Under GPLv3 §7(b): keep the notices
+in the files, and name Aefos AI wherever your product already lists the
+third-party software it uses. No splash screen, no badge in the interface, no
+mention in marketing. For a GPL fork or an Aefos-Class Product the credit must
+be visible to its users and say where the original source is.
+
+`components/README.md` and `components/docs/MANUAL.md` said nothing at all about
+licensing while inviting developers to embed the suite in their ERP — a promise
+the licence did not keep. Both now carry the terms.
+
 ## [1.6.0] - 2026-09-05
 
 ### Added

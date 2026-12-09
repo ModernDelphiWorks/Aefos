@@ -129,12 +129,24 @@ Passos completos no [manual](https://moderndelphiworks.github.io/Aefos/).
 chave, ativação, período de teste nem edições: todo recurso está no build que
 você baixa, incluindo o Terminal, o servidor MCP e as ferramentas do agente.
 
-Duas permissões adicionais são concedidas pela seção 7 da GPLv3 (veja
-[ADDITIONAL-PERMISSIONS.md](ADDITIONAL-PERMISSIONS.md)): o código que o Aefos
-escreve para você é **seu**, sob qualquer licença — usar o Aefos não cria
-obrigação nenhuma sobre o que você constrói — e a linkagem com as bibliotecas
-do RAD Studio, sem as quais um pacote design-time não pode existir, é
-expressamente permitida.
+Três permissões adicionais são concedidas pela seção 7 da GPLv3 (veja
+[ADDITIONAL-PERMISSIONS.md](ADDITIONAL-PERMISSIONS.md)):
+
+1. **O código que o Aefos escreve para você é seu**, sob qualquer licença —
+   usar o Aefos não cria obrigação nenhuma sobre o que você constrói.
+2. **A linkagem com as bibliotecas do RAD Studio**, sem as quais um pacote
+   design-time não pode existir, é expressamente permitida.
+3. **A [suite de componentes](components/) pode ser incorporada em software
+   fechado e comercial.** Ela é uma biblioteca feita para morar dentro do ERP de
+   outra pessoa: você pode embarcar, ajustar sem publicar o ajuste, e distribuir
+   o seu produto sob termos proprietários. O único caso que ela não cobre é
+   construir com ela uma *ferramenta de desenvolvimento concorrente* de fonte
+   fechado — isso continua permitido, mas sob GPL pura, com o fonte aberto e os
+   créditos dados.
+
+Em troca pede-se uma coisa, pela seção 7(b) da GPLv3: **atribuição** — manter os
+avisos, e citar o Aefos AI onde o seu produto lista o software de terceiros que
+usa.
 
 A licença que governava o software antes de 5 de agosto de 2026, quando ele era
 proprietário, fica como registro em [EULA-historical.md](EULA-historical.md).
@@ -196,11 +208,12 @@ quanto dinheiro; veja [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Privacidade e licença
 
-- 📄 [GNU GPL v3](LICENSE) — software livre, com duas permissões adicionais
+- 📄 [GNU GPL v3](LICENSE) — software livre, com três permissões adicionais
   da §7 ([ADDITIONAL-PERMISSIONS.md](ADDITIONAL-PERMISSIONS.md)): o código que o
-  Aefos gera é **seu**, sob qualquer licença, e a linkagem com as bibliotecas do
-  RAD Studio é expressamente permitida. A licença anterior fica como registro
-  em [EULA-historical.md](EULA-historical.md).
+  Aefos gera é **seu**, sob qualquer licença; a linkagem com as bibliotecas do
+  RAD Studio é expressamente permitida; e a [suite de componentes](components/)
+  pode ser incorporada em produto fechado e comercial. A licença anterior fica
+  como registro em [EULA-historical.md](EULA-historical.md).
 - 🔐 [Política de Privacidade](PRIVACY.pt-BR.md) ([EN](PRIVACY.md)) — alinhada à LGPD.
 
 ---

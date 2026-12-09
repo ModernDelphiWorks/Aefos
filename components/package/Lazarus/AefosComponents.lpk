@@ -100,7 +100,7 @@
         <UnitName Value="Aefos.Comp.MCP.Json.DataSet"/>
       </Item20>
       <Item21>
-        <Filename Value="..\..\sourcei\Aefos.Comp.AI.DataSet.pas"/>
+        <Filename Value="..\..\source\ai\Aefos.Comp.AI.DataSet.pas"/>
         <UnitName Value="Aefos.Comp.AI.DataSet"/>
       </Item21>
     </Files>

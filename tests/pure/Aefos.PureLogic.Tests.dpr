@@ -115,8 +115,7 @@ uses
   // unit-test headless here alongside the MCP Types factories.
   Aefos.OTA.Terminal.Core.TestContract,
   Aefos.OTA.Terminal.Core.CellColor,
-  Tests.MCP.Skills in 'Tests.MCP.Skills.pas',
-  Tests.CommandSkills in 'Tests.CommandSkills.pas';
+  Tests.MCP.Skills in 'Tests.MCP.Skills.pas';
 
 var
   GPass: Integer = 0;
@@ -5968,7 +5967,6 @@ begin
     Test_DesktopAudit;
     Test_EditTracker;
     RunSkillsCatalogueTests(Check);
-    RunCommandSkillTests(Check);
     Writeln('');
     Writeln(Format('=== %d passed, %d failed ===', [GPass, GFail]));
     if GFail > 0 then

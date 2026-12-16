@@ -81,9 +81,37 @@ end;
 
 function TMCPEditTracker._NormalizePath(const AUnitPath: string): string;
 begin
-  // Windows paths are case-insensitive; fold case so ReadUnit and EditUnit
-  // key the same unit identically (BR-3).
-  Result := LowerCase(Trim(AUnitPath));
+  // ReadUnit writes this key and EditUnit reads it back, and the two calls
+  // carry whatever path string the AGENT chose to send -- which is not the
+  // same string twice. Folding case alone was not enough: it left every
+  // difference of FORM keying a different unit, so a ReadUnit with
+  // 'C:/Proj/Unit1.pas' followed by an EditUnit with 'C:\Proj\Unit1.pas' was
+  // refused with -32002 "unit not read this session", and the advice in that
+  // message could not help -- re-reading sent the same two forms again, and
+  // the agent looped. Forward slashes are what an agent writes by habit in
+  // JSON, so the common case was the broken one.
+  Result := Trim(AUnitPath);
+  if Result = '' then
+    Exit;
+{$IFDEF MSWINDOWS}
+  // Only on Windows: '/' is a separator there and the shell accepts it, while
+  // on POSIX a backslash is a legal character IN a file name and rewriting it
+  // would corrupt the key.
+  Result := StringReplace(Result, '/', PathDelim, [rfReplaceAll]);
+{$ENDIF}
+  // Collapses '.' and '..' segments and duplicate separators, and anchors a
+  // relative path to the process directory so at least it keys consistently.
+  // Wrapped because ExpandFileName can raise on a malformed path, and a
+  // tracker that throws turns a bad argument into a -32603 internal error.
+  try
+    Result := ExpandFileName(Result);
+  except
+    // Keep the trimmed/slash-folded form: worse than canonical, better than
+    // failing the call.
+  end;
+  // Last, because the steps above are case-preserving: Windows paths are
+  // case-insensitive, so fold once at the end (BR-3).
+  Result := LowerCase(Result);
 end;
 
 procedure TMCPEditTracker.&Record(const AUnitPath, AContent: string);

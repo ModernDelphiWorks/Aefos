@@ -50,6 +50,12 @@ uses
   Aefos.Chat.Core.VisualBroadcast,
   Aefos.Chat.Core.VisualToolMap,
   Aefos.Chat.Core.VisualReporter,
+  // The read-before-edit gate EditUnit/ApplyTextEdits refuse on. It had NO test
+  // at all, and the one line it turned on -- LowerCase(Trim(path)) -- let every
+  // difference of path FORM key a different unit, so an agent that read with
+  // 'C:/P/U.pas' and edited with 'C:\P\U.pas' was told -32002 "unit not read
+  // this session" forever. RTL-only, so it tests headless.
+  Aefos.MCP.EditTracker,
   Aefos.MCP.DFMParser,
   Aefos.OTA.Chat.Core.OutputPanel.RenderProtocol,
   // The panel's embedded stylesheet. It is a const-only unit (no Vcl, no uses),
@@ -3535,6 +3541,60 @@ begin
   Check('capture needs no host consent / confirmation', LV.Allowed);
 end;
 
+procedure Test_EditTracker;
+var
+  LTracker: IMCPEditTracker;
+  LBody, LHash, LCanonical: string;
+begin
+  Writeln('-- MCP EditTracker (read-before-edit gate) --');
+  LCanonical := 'C:\Proj\Src\Unit1.pas';
+  LBody := 'unit Unit1;' + sLineBreak + 'interface' + sLineBreak + 'end.';
+  LTracker := TMCPEditTracker.Create;
+  LTracker.&Record(LCanonical, LBody);
+
+  // The forms that always worked.
+  Check('EditTracker: same string pairs',
+    LTracker.WasRead(LCanonical));
+  Check('EditTracker: case folds',
+    LTracker.WasRead('c:\proj\src\unit1.pas'));
+  Check('EditTracker: surrounding space trimmed',
+    LTracker.WasRead('  C:\Proj\Src\Unit1.pas  '));
+
+  // THE REGRESSION. An agent writes forward slashes in JSON by habit, and every
+  // one of these used to key a different unit and earn -32002.
+  Check('EditTracker: forward slashes pair',
+    LTracker.WasRead('C:/Proj/Src/Unit1.pas'));
+  Check('EditTracker: mixed slashes pair',
+    LTracker.WasRead('C:\Proj/Src/Unit1.pas'));
+  Check('EditTracker: dot segment pairs',
+    LTracker.WasRead('C:\Proj\Src\.\Unit1.pas'));
+  Check('EditTracker: parent segment pairs',
+    LTracker.WasRead('C:\Proj\Src\..\Src\Unit1.pas'));
+  Check('EditTracker: doubled separator pairs',
+    LTracker.WasRead('C:\Proj\\Src\Unit1.pas'));
+
+  // Out of contract by design: a bare relative name cannot be paired with the
+  // absolute path the IDE holds, because nothing here knows the project folder.
+  // Both tool schemas now demand an ABSOLUTE path for exactly this reason, so
+  // the gate must REFUSE the relative form rather than appear to accept it.
+  Check('EditTracker: relative path stays unpaired (schema demands absolute)',
+    not LTracker.WasRead('Unit1.pas'));
+
+  // The hash chain itself.
+  Check('EditTracker: hash recorded',
+    LTracker.TryGetHash(LCanonical, LHash));
+  Check('EditTracker: hash is 64 hex chars', Length(LHash) = 64);
+  Check('EditTracker: hash matches HashContent',
+    LHash = TMCPEditTracker.HashContent(LBody));
+  Check('EditTracker: a changed body changes the hash',
+    TMCPEditTracker.HashContent(LBody) <> TMCPEditTracker.HashContent(LBody + ' '));
+
+  // Forget must use the same key, or an edit stays allowed after a close.
+  LTracker.Forget('C:/Proj/Src/Unit1.pas');
+  Check('EditTracker: Forget normalizes its key too',
+    not LTracker.WasRead(LCanonical));
+end;
+
 procedure Test_DesktopAudit;
 var
   LPath, LContent: string;
@@ -5906,6 +5966,7 @@ begin
     Test_DesktopConsentKeyDecision;
     Test_DesktopReadShape;
     Test_DesktopAudit;
+    Test_EditTracker;
     RunSkillsCatalogueTests(Check);
     RunCommandSkillTests(Check);
     Writeln('');

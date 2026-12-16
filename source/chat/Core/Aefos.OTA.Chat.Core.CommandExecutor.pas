@@ -216,7 +216,14 @@ uses
   Aefos.OTA.Chat.Core.ChatCommand,
   Aefos.OTA.Chat.Core.ModelFallbackPolicy,
   Aefos.OTA.Chat.UI.Options.Binding,
-  Aefos.OTA.Options.AIFlow;
+  // The pure config store, NOT the Aefos.OTA.Options.AIFlow frame unit that
+  // wraps it. This file needed exactly one setting from there, and taking it
+  // from the frame dragged ToolsAPI, Vcl.Menus and Vcl.Dialogs into the chat
+  // core -- which is how the OTA-free pure test suite came to compile a VCL
+  // TFrame and die on F2613 Unit 'ToolsAPI' not found. TAIFlowOptions.
+  // AgentNativeTools is itself nothing but the ReadBool below, so this reads
+  // the same key, with the same default, from the same config.json.
+  Aefos.OTA.Options.AIFlow.Store;
 
 type
   { The RAD Studio adapter onto IAefosCliHarnessInputs -- see the note above
@@ -627,7 +634,9 @@ begin
   // flags on ctx.AgentMode, which the header toggle drives.
   AWiring.AgentToolingActive := FAgentMode;
   // The user's ONE tool-permission choice, from Tools > Options > Aefos > AI Flow.
-  AWiring.AllowNativeTools := TAIFlowOptions.AgentNativeTools;
+  AWiring.AllowNativeTools := TAefosFlowConfigStore.ReadBool(
+    TAefosFlowConfigStore.KEY_AGENT_NATIVE_TOOLS,
+    TAefosFlowConfigStore.AGENT_NATIVE_TOOLS_DEFAULT);
   // Gemini has no MCP flag -- it reads ~/.gemini/settings.json. Provision the
   // aefos server there (agent mode only) so the driver's
   // --allowed-mcp-server-names aefos resolves. File provisioning can't live in

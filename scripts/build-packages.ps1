@@ -353,6 +353,35 @@ foreach ($v in $targets) {
 if ($built.Count -eq 0) { throw "Nothing built (none of $($targets -join ', ') is installed)." }
 Write-Host "Built + staged: $($built -join ', ')" -ForegroundColor Green
 
+# $built holds entries like "23.0/Win32", not "23.0". Copy-Item to
+# installer\bpl\23.0/Win32 therefore did not copy INTO a folder -- no such folder
+# exists for Win32 -- it created a FILE named Win32 holding the exe, and the
+# second CLI overwrote the first. Result: neither console exe was staged for any
+# Win32 target, and a 2 MB file called Win32 was left in every version folder.
+# The shipped installer was never affected (Aefos.iss takes both exes straight
+# from ..\cli\bin and names every BPL explicitly, so it never globs this
+# folder), which is exactly why it went unnoticed. Resolve the same way the
+# build loop does.
+function Get-AefosStageDir {
+  param([Parameter(Mandatory = $true)][string] $Target)
+  $parts = $Target -split '/'
+  $d = Join-Path $stage $parts[0]
+  if ($parts.Count -gt 1 -and $parts[1] -ne 'Win32') { $d = Join-Path $d $parts[1] }
+  return $d
+}
+
+# Sweep the leftovers of that bug before staging, so a folder cannot hold both
+# the junk file and the real exe.
+foreach ($t in $built) {
+  foreach ($junk in @('Win32', 'Win64')) {
+    $jf = Join-Path (Join-Path $stage ($t -split '/')[0]) $junk
+    if ((Test-Path $jf) -and -not (Test-Path $jf -PathType Container)) {
+      Remove-Item $jf -Force
+      Write-Host "  -   removed stray file named $junk (old staging bug)" -ForegroundColor DarkYellow
+    }
+  }
+}
+
 # Build + provision the Agent CLI that drives local models (Phase D). It is one
 # console exe for every RAD Studio version, so build it once, stage it next to
 # the BPLs (the installer ships it), and copy it to the per-user bin the plugin
@@ -360,7 +389,7 @@ Write-Host "Built + staged: $($built -join ', ')" -ForegroundColor Green
 & (Join-Path $PSScriptRoot 'build-agent-cli.ps1') | Out-Host
 $agentExe = Join-Path $root 'cli\bin\AefosAgent.exe'
 if (-not (Test-Path $agentExe)) { throw "Agent CLI not produced: $agentExe" }
-foreach ($v in $built) { Copy-Item $agentExe (Join-Path $stage $v) -Force }
+foreach ($t in $built) { Copy-Item $agentExe (Get-AefosStageDir $t) -Force }
 $binDir = Join-Path $env:APPDATA 'Aefos\bin'
 New-Item -ItemType Directory -Force $binDir | Out-Null
 Copy-Item $agentExe $binDir -Force
@@ -372,7 +401,7 @@ Write-Host "  OK  AefosAgent.exe -> installer\bpl\<ver>\ + $binDir" -ForegroundC
 & (Join-Path $PSScriptRoot 'build-aefos-cli.ps1') | Out-Host
 $aefosExe = Join-Path $root 'cli\bin\aefos.exe'
 if (-not (Test-Path $aefosExe)) { throw "Addon manager not produced: $aefosExe" }
-foreach ($v in $built) { Copy-Item $aefosExe (Join-Path $stage $v) -Force }
+foreach ($t in $built) { Copy-Item $aefosExe (Get-AefosStageDir $t) -Force }
 Copy-Item $aefosExe $binDir -Force
 Write-Host "  OK  aefos.exe -> installer\bpl\<ver>\ + $binDir" -ForegroundColor Green
 

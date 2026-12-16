@@ -209,6 +209,11 @@ implementation
 
 uses
   Classes,
+  // Types: TStringDynArray, what TDirectory.GetFiles/GetDirectories return on
+  // 10 Seattle/Berlin/Tokyo. Aefos.Compat.JsonFormat: those same compilers have
+  // no TJSONAncestor.Format, and the helper is a no-op where the RTL has it.
+  Types,
+  Aefos.Compat.JsonFormat,
   Generics.Collections,
   Generics.Defaults,
   Aefos.Compat.IO,
@@ -791,7 +796,7 @@ end;
 
 function _EnumerateAndHashSkillDir(const ASkillDir, ASkillName: string): TArray<TSkillFileDigest>;
 var
-  LAllFiles: TArray<string>;
+  LAllFiles: TStringDynArray;
   LI: Integer;
   LFull, LRel: string;
   LSize, LTotalBytes: Int64;
@@ -933,7 +938,7 @@ end;
 procedure TLocalSkillSource.List(out ASkills: TArray<TSkillListingEntry>;
   out ARejected: TArray<TSkillRejectedEntry>);
 var
-  LDirs: TArray<string>;
+  LDirs: TStringDynArray;
   LLedger: TArray<TInstalledAddon>;
   LSkills: TList<TSkillListingEntry>;
   LRej: TList<TSkillRejectedEntry>;
@@ -1166,7 +1171,7 @@ function TLocalSkillSource.TryLoad(const AQuery: TSkillQuery;
 var
   LLedger: TArray<TInstalledAddon>;
   LNormRel, LTargetFull, LSkillDir, LDirName, LMdPath: string;
-  LDirs: TArray<string>;
+  LDirs: TStringDynArray;
   LI: Integer;
   LFm: TSkillFrontmatter;
   LBytesRead: Int64;

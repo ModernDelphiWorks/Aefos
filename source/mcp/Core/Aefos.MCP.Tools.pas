@@ -219,6 +219,27 @@ begin
   AProps.AddPair(AName, LField);
 end;
 
+// next_cursor is declared string-OR-NULL, and the `or null` is the whole point.
+// TMCPServer emits it as JSON null whenever there is no next page
+// (Aefos.MCP.Server.pas, _HandleToolCall), which is EVERY call for a unit under
+// the 64 KB budget -- that is to say almost every call there is. Declared as a
+// bare "string", as it was, the server's own structuredContent failed its own
+// outputSchema, and a client that validates structured output against the
+// declared schema -- which is what the MCP spec asks of it -- reported ReadUnit
+// as having returned an invalid result, on a read that had in fact worked.
+// The null stays on the wire: it is the honest value for "no next page", and an
+// agent already handling it keeps working. The schema is what was wrong.
+function _MakeNullableStringProp: TJSONObject;
+var
+  LTypes: TJSONArray;
+begin
+  Result := TJSONObject.Create;
+  LTypes := TJSONArray.Create;
+  LTypes.Add('string');
+  LTypes.Add('null');
+  Result.AddPair('type', LTypes);
+end;
+
 function _MakeReadUnitOutputSchema: TJSONObject;
 var
   LProps: TJSONObject;
@@ -231,7 +252,7 @@ begin
   LField := TJSONObject.Create;
   LField.AddPair('type', 'boolean');
   LProps.AddPair('has_more', LField);
-  _AddStringProp(LProps, 'next_cursor');
+  LProps.AddPair('next_cursor', _MakeNullableStringProp);
   _AddStringProp(LProps, 'content_hash');
   Result.AddPair('properties', LProps);
 end;

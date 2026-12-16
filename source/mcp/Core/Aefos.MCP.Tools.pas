@@ -412,7 +412,10 @@ begin
     'SHA-256 of the full body — pass it as base_hash to EditUnit.',
     _MakeStringSchema(
       ['unit_path'],
-      ['unit_path', 'Absolute or relative path of the unit to read.',
+      ['unit_path', 'ABSOLUTE path of the unit to read. Send the same absolute '
+                    + 'path to EditUnit: the read-before-edit gate keys on this '
+                    + 'path, and a relative one cannot be paired with the '
+                    + 'absolute form the IDE knows.',
        'cursor',    'Opaque continuation token returned by a previous call.']),
     _MakeReadUnitOutputSchema,
     function(const AParams: TJSONObject;
@@ -501,7 +504,8 @@ begin
     '(which dumps the whole buffer at once and shows no diff).',
     _MakeStringSchema(
       ['unit_path', 'old_text', 'new_text', 'base_hash'],
-      ['unit_path', 'Path of the open unit to edit.',
+      ['unit_path', 'ABSOLUTE path of the open unit to edit - the same one '
+                    + 'passed to ReadUnit.',
        'old_text',  'Exact text to replace; must occur exactly once.',
        'new_text',  'Replacement text.',
        'base_hash', 'content_hash from the last ReadUnit/EditUnit of this unit.']),

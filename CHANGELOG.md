@@ -8,6 +8,27 @@ Dates are in `YYYY-MM-DD`.
 
 ## [Unreleased]
 
+### Fixed
+
+**A machine with only Delphi 10 could not install Aefos at all, while the
+installer carried the Delphi 10 plugin inside it.** `AnySupportedIdeInstalled()`
+consulted Delphi 11, 12 and 13 only: the whole Delphi 10 family -- 17.0 Seattle,
+18.0 Berlin, 19.0 Tokyo, 20.0 Rio, 21.0 Sydney -- had been added to the defines,
+the `[Files]` payload, the `[Registry]` blocks, the version page and the
+uninstaller, and never added to the one function that decides whether setup may
+start. `InitializeSetup` aborted before any page appeared, telling the user no
+supported RAD Studio was found. Shipped 1.6.0 has the defect and does carry the
+Delphi 10 BPLs.
+
+The five missing checks are in, each under the same `#if` guard the rest of the
+file uses. The refusal message is now built from those same guards
+(`ShippedVersionList()`), so it lists the versions the build actually ships and
+cannot drift from the payload again -- the old text named "Delphi 11, 12 or 13"
+months after Delphi 10 Seattle through 10.4 Sydney joined it. It also names the
+per-user key it reads, `HKCU\Software\Embarcadero\BDS\<version>`, because a
+RAD Studio installed and never once opened has no such key and earns the same
+refusal for an entirely different reason.
+
 ### Changed
 
 **The Components Suite may now be incorporated into closed, commercial

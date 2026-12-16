@@ -738,9 +738,33 @@ begin
 end;
 
 // True if at least one SHIPPED version is installed on this machine.
+//
+// EVERY version this build ships MUST be listed here, under the same #if guard
+// the [Files], [Registry] and AddVersion blocks use. A version shipped but
+// missing from THIS function is a machine that carries the payload and is
+// turned away at the door, before any page is shown -- which is exactly what
+// happened to the whole Delphi 10 family (17.0 to 21.0): it was added
+// everywhere else and never added here, so a machine with only Delphi 10 was
+// told no supported RAD Studio was found while the installer had its BPLs
+// inside.
 function AnySupportedIdeInstalled(): Boolean;
 begin
   Result := False;
+#if HaveD10S
+  if VerInstalled('{#VerD10S}') then Result := True;
+#endif
+#if HaveD10B
+  if VerInstalled('{#VerD10B}') then Result := True;
+#endif
+#if HaveD10T
+  if VerInstalled('{#VerD10T}') then Result := True;
+#endif
+#if HaveD10R
+  if VerInstalled('{#VerD10R}') then Result := True;
+#endif
+#if HaveD10Y
+  if VerInstalled('{#VerD10Y}') then Result := True;
+#endif
 #if HaveD11
   if VerInstalled('{#VerD11}') then Result := True;
 #endif
@@ -749,6 +773,40 @@ begin
 #endif
 #if HaveD13
   if VerInstalled('{#VerD13}') then Result := True;
+#endif
+end;
+
+// The versions THIS build actually carries, one per line, for the message
+// below. Built from the same #if guards as the check above, so the text can
+// never again name a range the build does not ship -- the old message named
+// "Delphi 11, 12 or 13" long after Delphi 10 Seattle through 10.4 Sydney had
+// been added to the payload.
+function ShippedVersionList(): string;
+begin
+  Result := '';
+#if HaveD10S
+  Result := Result + #13#10 + '  - ' + VerLabel('{#VerD10S}');
+#endif
+#if HaveD10B
+  Result := Result + #13#10 + '  - ' + VerLabel('{#VerD10B}');
+#endif
+#if HaveD10T
+  Result := Result + #13#10 + '  - ' + VerLabel('{#VerD10T}');
+#endif
+#if HaveD10R
+  Result := Result + #13#10 + '  - ' + VerLabel('{#VerD10R}');
+#endif
+#if HaveD10Y
+  Result := Result + #13#10 + '  - ' + VerLabel('{#VerD10Y}');
+#endif
+#if HaveD11
+  Result := Result + #13#10 + '  - ' + VerLabel('{#VerD11}');
+#endif
+#if HaveD12
+  Result := Result + #13#10 + '  - ' + VerLabel('{#VerD12}');
+#endif
+#if HaveD13
+  Result := Result + #13#10 + '  - ' + VerLabel('{#VerD13}');
 #endif
 end;
 
@@ -761,10 +819,17 @@ begin
   if not AnySupportedIdeInstalled() then
   begin
     MsgBox(
-      'No supported RAD Studio version (Delphi 11 / BDS {#VerD11}, Delphi 12 / '
-        + 'BDS {#VerD12} or Delphi 13 / BDS {#VerD13}) was found for the current user.'
+      'No supported RAD Studio version was found for the current user.'
         + #13#10#13#10
-        + 'Aefos is an IDE plugin: install a supported RAD Studio first.',
+        + 'Aefos is an IDE plugin. This installer can install into:'
+        + ShippedVersionList()
+        + #13#10#13#10
+        + 'Install one of them first, then run this installer again.'
+        + #13#10#13#10
+        + 'If you DO have one of the versions listed above, it was installed for '
+        + 'a different Windows user: Aefos reads the per-user registry key '
+        + 'HKCU\Software\Embarcadero\BDS\<version>, so run this installer as '
+        + 'the same user that installed RAD Studio.',
       mbCriticalError, MB_OK);
     Result := False;
     exit;

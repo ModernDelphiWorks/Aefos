@@ -63,6 +63,25 @@ uses
   Aefos.Addons.Paths,
   Aefos.Compat.JsonFormat;
 
+{ 10 Seattle's System.IOUtils.TFile has no GetSize - it arrived in a later RTL,
+  and Aefos.Compat.IO only fills that gap for FPC (its Delphi branch aliases the
+  RTL type, so the gap stays open on old Delphi). Opening read-only and asking
+  the stream is the portable route to the same number. fmShareDenyNone on
+  purpose: the file may be written by someone else while we measure it, and a
+  size reading is never worth failing a tool over. Same pattern already in
+  Aefos.MCP.InspectorBridge and the terminal dock form. }
+function _FileSizeOf(const APath: string): Int64;
+var
+  LStream: TFileStream;
+begin
+  LStream := TFileStream.Create(APath, fmOpenRead or fmShareDenyNone);
+  try
+    Result := LStream.Size;
+  finally
+    LStream.Free;
+  end;
+end;
+
 function _ArtifactsToJson(const A: TAddonArtifacts): TJSONObject;
 begin
   Result := TJSONObject.Create;
@@ -315,7 +334,7 @@ begin
       LRec := Default(TInstalledFileDigest);
       LRec.Path := LPath;
       LRec.Sha256 := TAefosSha256.HexDigestFile(LPath);
-      LRec.Size := TFile.GetSize(LPath);
+      LRec.Size := _FileSizeOf(LPath);
       LList.Add(LRec);
     end;
     Result := LList.ToArray;

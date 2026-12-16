@@ -209,6 +209,11 @@ implementation
 
 uses
   Classes,
+  // Types: TStringDynArray, what TDirectory.GetFiles/GetDirectories return on
+  // 10 Seattle/Berlin/Tokyo. Aefos.Compat.JsonFormat: those same compilers have
+  // no TJSONAncestor.Format, and the helper is a no-op where the RTL has it.
+  Types,
+  Aefos.Compat.JsonFormat,
   Generics.Collections,
   Generics.Defaults,
   Aefos.Compat.IO,
@@ -225,6 +230,25 @@ const
   CMaxFrontmatterBytes   = 64 * 1024;
 
 // --- Internal string & path helpers (classic RTL, FPC-clean) ----------------
+
+{ 10 Seattle's System.IOUtils.TFile has no GetSize - it arrived in a later RTL,
+  and Aefos.Compat.IO only fills that gap for FPC (its Delphi branch aliases the
+  RTL type, so the gap stays open on old Delphi). Opening read-only and asking
+  the stream is the portable route to the same number. fmShareDenyNone on
+  purpose: the file may be written by someone else while we measure it, and a
+  size reading is never worth failing a tool over. Same pattern already in
+  Aefos.MCP.InspectorBridge and the terminal dock form. }
+function _FileSizeOf(const APath: string): Int64;
+var
+  LStream: TFileStream;
+begin
+  LStream := TFileStream.Create(APath, fmOpenRead or fmShareDenyNone);
+  try
+    Result := LStream.Size;
+  finally
+    LStream.Free;
+  end;
+end;
 
 function _ForwardSlashes(const APath: string): string;
 begin
@@ -772,7 +796,7 @@ end;
 
 function _EnumerateAndHashSkillDir(const ASkillDir, ASkillName: string): TArray<TSkillFileDigest>;
 var
-  LAllFiles: TArray<string>;
+  LAllFiles: TStringDynArray;
   LI: Integer;
   LFull, LRel: string;
   LSize, LTotalBytes: Int64;
@@ -795,7 +819,7 @@ begin
         raise ESkillError.Create(SKILL_ERR_BUDGET_EXCEEDED,
           Format('skill "%s" exceeds maximum file count budget (%d files).',
             [ASkillName, MAX_SKILL_FILES]));
-      LSize := TFile.GetSize(LFull);
+      LSize := _FileSizeOf(LFull);
       Inc(LTotalBytes, LSize);
       if LTotalBytes > MAX_SKILL_BYTES then
         raise ESkillError.Create(SKILL_ERR_BUDGET_EXCEEDED,
@@ -914,7 +938,7 @@ end;
 procedure TLocalSkillSource.List(out ASkills: TArray<TSkillListingEntry>;
   out ARejected: TArray<TSkillRejectedEntry>);
 var
-  LDirs: TArray<string>;
+  LDirs: TStringDynArray;
   LLedger: TArray<TInstalledAddon>;
   LSkills: TList<TSkillListingEntry>;
   LRej: TList<TSkillRejectedEntry>;
@@ -1107,7 +1131,7 @@ begin
   if not LFoundTarget then
   begin
     LTargetSha := TAefosSha256.HexDigestFile(LTargetFull);
-    LTargetSize := TFile.GetSize(LTargetFull);
+    LTargetSize := _FileSizeOf(LTargetFull);
   end;
 
   if (Trim(AQuery.ExpectedSha256) <> '') and
@@ -1147,7 +1171,7 @@ function TLocalSkillSource.TryLoad(const AQuery: TSkillQuery;
 var
   LLedger: TArray<TInstalledAddon>;
   LNormRel, LTargetFull, LSkillDir, LDirName, LMdPath: string;
-  LDirs: TArray<string>;
+  LDirs: TStringDynArray;
   LI: Integer;
   LFm: TSkillFrontmatter;
   LBytesRead: Int64;
@@ -1406,7 +1430,7 @@ begin
   if not LFoundTarget then
   begin
     LTargetSha := TAefosSha256.HexDigestFile(LTargetFull);
-    LTargetSize := TFile.GetSize(LTargetFull);
+    LTargetSize := _FileSizeOf(LTargetFull);
   end;
 
   if (Trim(AQuery.ExpectedSha256) <> '') and

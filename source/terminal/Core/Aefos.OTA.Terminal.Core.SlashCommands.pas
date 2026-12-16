@@ -74,6 +74,10 @@ uses
   {$ELSE}
   System.Classes,
   System.IOUtils,
+  // TStringDynArray: what System.IOUtils.TDirectory.GetDirectories returns on
+  // 10 Seattle, Berlin and Tokyo. From Rio on it is an alias of TArray<string>,
+  // so naming it here compiles on every supported Delphi.
+  System.Types,
   System.Generics.Collections,
   System.Generics.Defaults;
   {$ENDIF}
@@ -217,7 +221,15 @@ end;
 procedure _CollectFrom(const ACommandsDir: string; const AScope: TSlashCommandScope;
   const ACollected: TList<TSlashCommand>; const ASeen: TDictionary<string, Byte>);
 var
+  // Declared per compiler ON PURPOSE. Old Delphi returns TStringDynArray here,
+  // while Aefos.Compat.IO's FPC twin returns TArray<string>; this unit ships in
+  // the Lazarus package too, so one shape cannot serve both. Each branch keeps
+  // exactly the type its own TDirectory hands back.
+  {$IFDEF FPC}
   LDirs: TArray<string>;
+  {$ELSE}
+  LDirs: TStringDynArray;
+  {$ENDIF}
   LIndex: Integer;
   LFile, LName, LDesc, LBody, LKey: string;
   LCmd: TSlashCommand;

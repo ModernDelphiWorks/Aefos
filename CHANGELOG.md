@@ -8,6 +8,8 @@ Dates are in `YYYY-MM-DD`.
 
 ## [Unreleased]
 
+## [1.6.2] - 2026-12-16
+
 ### Fixed
 
 **A machine with only Delphi 10 could not install Aefos at all, while the
@@ -28,6 +30,58 @@ months after Delphi 10 Seattle through 10.4 Sydney joined it. It also names the
 per-user key it reads, `HKCU\Software\Embarcadero\BDS\<version>`, because a
 RAD Studio installed and never once opened has no such key and earns the same
 refusal for an entirely different reason.
+
+**`EditUnit` refused to edit a unit the agent had just read.** The
+read-before-edit gate keyed the unit by `LowerCase(Trim(path))` alone, so
+`C:\Proj\Unit1.pas` and `c:/proj/./unit1.pas` were two different units to it.
+`ReadUnit` recorded one key, `EditUnit` looked up the other, and the edit came
+back `-32002` "unit was not read in this session" -- advice the agent cannot act
+on, because re-reading stores the same mismatched pair and it loops. The key is
+now the fully resolved path: `/` folded to `\` on Windows only (on POSIX a
+backslash is a legal character IN a file name and rewriting it would corrupt the
+key), then `ExpandFileName`, then case folded. The tool descriptions now also
+demand an ABSOLUTE path and say why, since a relative path cannot be paired with
+the absolute form the IDE knows.
+
+**`ReadUnit` failed its own output schema whenever a read ended.** The schema
+declared `next_cursor` as `"type": "string"`, and the server emits JSON `null`
+there on the last page -- which is every single-page read. A client that
+validates `structuredContent` rejected the result, which is the "returned an
+invalid result" the agent was shown. `next_cursor` is now declared
+`"type": ["string", "null"]`.
+
+**The chat core pulled `ToolsAPI` and `Vcl` in for one boolean.**
+`Aefos.OTA.Chat.Core.CommandExecutor` read a single setting from
+`TAIFlowOptions`, which lives in an Options **frame** with `{$R *.dfm}` that uses
+`ToolsAPI`, `Vcl.Menus` and `Vcl.Dialogs`. It now reads the same key, with the
+same default, from the same `config.json`, through the pure
+`TAefosFlowConfigStore` -- which is what `TAIFlowOptions` was calling anyway.
+This surfaced because the OTA-free pure test suite could not compile at all.
+
+**Aefos could not be built for Delphi 10 Seattle, Berlin or Tokyo at all.**
+Three separate walls, each found by actually running those compilers, not by
+reading code:
+
+- `TFile.GetSize` does not exist before a later RTL. `Aefos.Compat.IO` looks
+  like it covers this -- it declares `TFile.GetSize` -- but only in its FPC
+  branch; the Delphi branch is a plain alias of the RTL type, so the gap stayed
+  open. Four call sites inside `Aefos.MCP.Core` sat on it.
+- `TDirectory.GetFiles` / `GetDirectories` return `TStringDynArray` on those
+  three compilers; only from 10.3 Rio on is it an alias of `TArray<string>`.
+  That is exactly why 10.3, 10.4 and Delphi 11 built clean and the three oldest
+  did not.
+- `TJSONAncestor.Format` does not exist there either. `Aefos.Compat.JsonFormat`
+  was written for this and is used by ten units; `Aefos.MCP.Skills` had never
+  listed it.
+
+All three are fixed with patterns this codebase already uses elsewhere. The
+terminal's slash-command scan needed a per-compiler declaration rather than the
+house type, because that unit ships in the Lazarus package too, where
+`Aefos.Compat.IO`'s FPC twin returns the other shape -- one declaration cannot
+serve both, and the FPC side is left exactly as it compiles today.
+
+Shipped 1.6.0 carried Delphi 10 BPLs built in September; every BPL in this
+release is rebuilt from this commit, on all eight IDEs.
 
 ### Changed
 
@@ -774,7 +828,9 @@ debugger**, and it can run entirely on **local models** — no cloud, no key.
 - Published a machine-readable **SBOM** (CycloneDX 1.5) and a **security disclosure
   policy** (coordinated vulnerability disclosure).
 
-[Unreleased]: https://github.com/ModernDelphiWorks/Aefos/compare/v1.5.1...HEAD
+[Unreleased]: https://github.com/ModernDelphiWorks/Aefos/compare/v1.6.2...HEAD
+[1.6.2]: https://github.com/ModernDelphiWorks/Aefos/compare/v1.6.0...v1.6.2
+[1.6.0]: https://github.com/ModernDelphiWorks/Aefos/compare/v1.5.2...v1.6.0
 [1.5.1]: https://github.com/ModernDelphiWorks/Aefos/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/ModernDelphiWorks/Aefos/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/ModernDelphiWorks/Aefos/compare/v1.3.0...v1.4.0

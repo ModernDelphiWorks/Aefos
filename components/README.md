@@ -29,23 +29,25 @@ d:\Ecossistema-Delphi\Aefos-AI\components\
 ├── docs/
 │   └── MANUAL.md                    # Manual completo do desenvolvedor (arquitetura, APIs e tutoriais)
 ├── source/
-│   ├── mcp/                         # Servidor MCP, Engine, Transporte HTTP, Guards, RTTI e Provisioning
+│   ├── mcp/                         # Servidor MCP, Engine, Transporte HTTP, Guards, API fluente e Provisioning
 │   ├── ai/                          # Cliente de IA, TAefosAIConnection e ProviderLinks (Ollama, OpenAI, ACP)
 │   └── design/                      # Registro da paleta de componentes "Aefos AI"
 ├── package/
 │   ├── Delphi/                      # Aefos.Components.dpk (Runtime) e dclAefosComponents.dpk (Designtime)
 │   └── Lazarus/                     # AefosComponents.lpk (Runtime) e dclAefosComponents.lpk (Designtime)
 ├── demos/
-│   ├── ERP-MCP/                     # Demo em modo Console (ErpMcpDemo.dpr) com RTTI e ToolSet
+│   ├── ERP-MCP/                     # Demo em modo Console (ErpMcpDemo.dpr) com API fluente e ToolSet
 │   └── ERP-MCP-Visual/              # Demo visual VCL (ErpMcpVisualDemo.dpr) com Grids, Guards e HITL
 ├── tests/
-│   └── AefosComponentsTests.dpr     # Suite com 22 testes unitários de ponta a ponta
+│   └── AefosComponentsTests.dpr     # Suite de testes unitários e de ponta a ponta
 └── README.md                        # Este documento
 ```
 
 ---
 
-## Início Rápido — Servidor MCP via RTTI em 3 Linhas
+## Início Rápido — Servidor MCP por Registro Fluente
+
+A classe do ERP não carrega nenhum atributo: a ferramenta é descrita na linha em que é registrada, e o código é o mesmo em Delphi e em Lazarus.
 
 ```pascal
 unit uMeuServicoERP;
@@ -53,43 +55,52 @@ unit uMeuServicoERP;
 interface
 
 uses
-  SysUtils, Classes, Aefos.Comp.MCP.Rtti, Aefos.Comp.MCP.Types, Aefos.Comp.MCP.Server;
+  SysUtils, Classes, Aefos.Compat.Json, Aefos.Comp.MCP.Types;
 
 type
   TErpServico = class
   public
-    [MCPTool('consultar_cliente', 'Consulta dados e limite do cliente')]
-    function ConsultarCliente(
-      [MCPParam('id', 'ID numérico do cliente', True)] AId: Integer
-    ): string;
+    procedure ConsultarCliente(Sender: TObject; const AParams: TJSONObject;
+      const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
   end;
 
 implementation
 
-function TErpServico.ConsultarCliente(AId: Integer): string;
+procedure TErpServico.ConsultarCliente(Sender: TObject; const AParams: TJSONObject;
+  const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+var
+  LId: Integer;
 begin
-  Result := Format('{"id":%d,"nome":"Cliente Alpha Ltda","limite":50000.00}', [AId]);
+  LId := AContext.AsInteger('id');
+  AResult := TAefosMCPToolResult.Text(
+    Format('{"id":%d,"nome":"Cliente Alpha Ltda","limite":50000.00}', [LId]));
 end;
 
 end.
 ```
 
-No seu código de inicialização:
+No seu formulário ou DataModule (`uses Aefos.Comp.MCP.Types, Aefos.Comp.MCP.Server, Aefos.Comp.MCP.ToolSet, Aefos.Comp.MCP.Fluent, Aefos.Comp.MCP.Provision, uMeuServicoERP`), com `FServico: TErpServico` declarado como campo — ele precisa viver enquanto o servidor estiver ativo:
 
 ```pascal
 var
   LServer: TAefosMCPServer;
-  LServico: TErpServico;
+  LToolSet: TAefosMCPToolSet;
 begin
+  FServico := TErpServico.Create;
   LServer := TAefosMCPServer.Create(Self);
-  LServico := TErpServico.Create;
+  LToolSet := TAefosMCPToolSet.Create(Self);
+  LToolSet.Server := LServer;
 
-  // 1. Inicia o servidor HTTP MCP na porta 8765
+  // 1. Registra a ferramenta
+  LToolSet.Fluent
+    .Add('erp_consultar_cliente', 'Consulta dados e limite do cliente')
+      .Param('id', 'ID numérico do cliente').AsInteger.Required
+      .Risk(mrlReadOnly)
+      .Execute(FServico.ConsultarCliente);
+
+  // 2. Inicia o servidor HTTP MCP na porta 8765
   LServer.Port := 8765;
   LServer.Active := True;
-
-  // 2. Registra o objeto ERP via reflexão RTTI
-  LServer.RegisterObject(LServico, 'erp_');
 
   // 3. Provisiona o Google Antigravity automaticamente
   LServer.InstallClientConfig(mctAntigravity, 'meu-erp');
@@ -146,9 +157,9 @@ Após a instalação, a paleta **Aefos AI** estará disponível com os component
 
 ## Demos e Testes
 
-- **`demos\ERP-MCP\ErpMcpDemo.dpr`**: Demonstração de console leve ilustrando RTTI, `TAefosMCPToolSet`, recursos dinâmicos e modo `--serve`.
+- **`demos\ERP-MCP\ErpMcpDemo.dpr`**: Demonstração de console leve ilustrando a API fluente, `TAefosMCPToolSet`, recursos dinâmicos e modo `--serve`.
 - **`demos\ERP-MCP-Visual\ErpMcpVisualDemo.dpr`**: Aplicação VCL completa com visualização em grid ao vivo de dados do ERP, interceptação de autorizações interativas (*Human-In-The-Loop*), guardiões de pré-requisito e bloqueio por estado de tela.
-- **`tests\AefosComponentsTests.dpr`**: Suite com 22 baterias de testes automatizados cobrindo transporte HTTP, JSON-RPC 2.0, RTTI, ciclo de vida, guardiões, provedores de IA e concorrência.
+- **`tests\AefosComponentsTests.dpr`**: Suite de testes automatizados cobrindo transporte HTTP, JSON-RPC 2.0, API fluente, ciclo de vida, guardiões, provedores de IA e concorrência.
 
 ### Compilação via Linha de Comando (Delphi)
 

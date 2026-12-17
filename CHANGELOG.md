@@ -8,6 +8,33 @@ Dates are in `YYYY-MM-DD`.
 
 ## [Unreleased]
 
+### Security
+
+**Components Suite: any web page could call the MCP server inside an ERP.** The
+HTTP transport answered `Access-Control-Allow-Origin: *` and never looked at
+`Origin`, so a page open in the user's browser could reach the tools on
+localhost. A request carrying an `Origin` that is not listed in the new
+`TAefosMCPServer.AllowedOrigins` now gets `403` before authentication and before
+any tool runs. The list is empty by default; command-line clients send no
+`Origin` and need no change. **A browser-based client must now be listed.**
+
+**Components Suite: "allow for this session" approved every connected client.**
+The answer was stored per tool, and the server gave the same session id to
+everybody. It is now stored per tool, authenticated principal and session, and
+each client that arrives without a session id gets its own random one.
+
+### Added
+
+- Components Suite: `IAefosMCPToolContext.GetPrincipal` and `GetSessionId`, and
+  `TAefosMCPAuditEntry.Principal`. The name returned by `OnAuthenticate` used to be
+  discarded, so a tool could not tell who was calling. Code that implements
+  `IAefosMCPToolContext` itself must add the two methods.
+
+### Fixed
+
+- Components Suite: the README quick start used a unit that no longer exists and
+  did not compile. It now shows the fluent registration.
+
 ## [1.6.2] - 2026-12-16
 
 ### Fixed

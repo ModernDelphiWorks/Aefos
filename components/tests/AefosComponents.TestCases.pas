@@ -2248,7 +2248,7 @@ begin
       LUrl := LServer.GetEndpointUrl;
       LResp := TTestHttpClient.Options(LUrl);
       AssertEqualsInt(204, LResp.StatusCode, 'OPTIONS returns 204');
-      AssertEquals('*', LResp.HeaderValue('Access-Control-Allow-Origin'), 'OPTIONS CORS Allow-Origin');
+      AssertEquals('', LResp.HeaderValue('Access-Control-Allow-Origin'), 'OPTIONS CORS Allow-Origin');
       AssertTrue(Pos('POST', LResp.HeaderValue('Access-Control-Allow-Methods')) > 0,
         'OPTIONS CORS Allow-Methods includes POST');
       AssertTrue(Pos('Mcp-Session-Id', LResp.HeaderValue('Access-Control-Allow-Headers')) > 0,
@@ -2260,7 +2260,7 @@ begin
       AssertEqualsInt(200, LResp.StatusCode, 'POST ping returns 200');
       LSessId := LResp.HeaderValue('Mcp-Session-Id');
       AssertTrue(LSessId <> '', 'Response carries generated Mcp-Session-Id');
-      AssertEquals('*', LResp.HeaderValue('Access-Control-Allow-Origin'), 'POST CORS Allow-Origin');
+      AssertEquals('', LResp.HeaderValue('Access-Control-Allow-Origin'), 'POST CORS Allow-Origin');
 
       SetLength(LHeaders, 2);
       LHeaders[0] := TAefosAIHeader.Create('Content-Type', 'application/json');
@@ -5852,9 +5852,297 @@ begin
   end;
 end;
 
+type
+  TSecurityTestSpy = class
+  public
+    ToolCalls: Integer;
+    LastPrincipal: string;
+    AuthAllowed: Boolean;
+    AuthPrincipal: string;
+    AuditEntries: TList<TAefosMCPAuditEntry>;
+    constructor Create;
+    destructor Destroy; override;
+    procedure OnTool(Sender: TObject; const AParams: TJSONObject;
+      const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+    procedure OnAuthenticate(Sender: TObject; const ARequest: TAefosMCPRequestContext;
+      var APrincipal: string; var AAllowed: Boolean);
+    procedure OnAudit(Sender: TObject; const AEntry: TAefosMCPAuditEntry);
+  end;
+
+constructor TSecurityTestSpy.Create;
+begin
+  inherited Create;
+  ToolCalls := 0;
+  LastPrincipal := '';
+  AuthAllowed := True;
+  AuthPrincipal := 'alice';
+  AuditEntries := TList<TAefosMCPAuditEntry>.Create;
+end;
+
+destructor TSecurityTestSpy.Destroy;
+begin
+  FreeAndNil(AuditEntries);
+  inherited Destroy;
+end;
+
+procedure TSecurityTestSpy.OnTool(Sender: TObject; const AParams: TJSONObject;
+  const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+begin
+  Inc(ToolCalls);
+  LastPrincipal := AContext.GetPrincipal;
+  AResult := TAefosMCPToolResult.Text('ok:' + LastPrincipal);
+end;
+
+procedure TSecurityTestSpy.OnAuthenticate(Sender: TObject;
+  const ARequest: TAefosMCPRequestContext; var APrincipal: string;
+  var AAllowed: Boolean);
+begin
+  AAllowed := AuthAllowed;
+  if AAllowed then
+    APrincipal := AuthPrincipal
+  else
+    APrincipal := '';
+end;
+
+procedure TSecurityTestSpy.OnAudit(Sender: TObject;
+  const AEntry: TAefosMCPAuditEntry);
+begin
+  AuditEntries.Add(AEntry);
+end;
+
+procedure Test28_OriginSessionPrincipal;
+var
+  LServer: TAefosMCPServer;
+  LToolSet: TAefosMCPToolSet;
+  LTool: TAefosMCPToolItem;
+  LSpy: TSecurityTestSpy;
+  LGuardHarness: TGuardTestHarness;
+  LUrl: string;
+  LHeaders: TArray<TAefosAIHeader>;
+  LResp: TTestHttpResponse;
+  LSess1: string;
+  LSess2: string;
+  LCallBody: string;
+  LPingBody: string;
+begin
+  WriteLn('Test 28: Origin allowlist, per-session permissions, and Principal propagation...');
+  LCallBody := '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"danger_op","arguments":{}}}';
+  LPingBody := '{"jsonrpc":"2.0","id":2,"method":"ping"}';
+
+  LServer := TAefosMCPServer.Create(nil);
+  LToolSet := TAefosMCPToolSet.Create(nil);
+  LSpy := TSecurityTestSpy.Create;
+  LGuardHarness := TGuardTestHarness.Create;
+  try
+    LServer.Host := '127.0.0.1';
+    LServer.Port := TAefosMCPHttpTransport.FindFreePort('127.0.0.1');
+    LServer.EndpointPath := '/mcp';
+    LServer.MarshalToMainThread := False;
+    LServer.OnAuthenticate := LSpy.OnAuthenticate;
+    LServer.OnAudit := LSpy.OnAudit;
+    LServer.OnRequestPermission := LGuardHarness.OnRequestPermission;
+
+    LToolSet.Server := LServer;
+    LTool := LToolSet.Tools.Add;
+    LTool.Name := 'danger_op';
+    LTool.RiskLevel := mrlDestructive;
+    LTool.OnExecute := LSpy.OnTool;
+
+    // a) Default AllowedOrigins = '' refuses all browser origins, accepts no Origin
+    LServer.Start;
+    try
+      LUrl := LServer.GetEndpointUrl;
+
+      SetLength(LHeaders, 2);
+      LHeaders[0] := TAefosAIHeader.Create('Content-Type', 'application/json');
+      LHeaders[1] := TAefosAIHeader.Create('Origin', 'https://evil.example');
+      LResp := TTestHttpClient.Post(LUrl, LCallBody, LHeaders);
+      AssertEqualsInt(403, LResp.StatusCode, 'Default refuses evil.example POST with 403');
+      AssertEquals('', LResp.HeaderValue('Access-Control-Allow-Origin'), '403 carries no ACAO');
+      AssertEqualsInt(0, LSpy.ToolCalls, 'Tool NOT executed on 403');
+
+      SetLength(LHeaders, 1);
+      LHeaders[0] := TAefosAIHeader.Create('Origin', 'https://evil.example');
+      LResp := TTestHttpClient.Options(LUrl, LHeaders);
+      AssertEqualsInt(403, LResp.StatusCode, 'Default refuses evil.example OPTIONS with 403');
+      AssertEquals('', LResp.HeaderValue('Access-Control-Allow-Origin'), 'OPTIONS 403 carries no ACAO');
+
+      SetLength(LHeaders, 2);
+      LHeaders[0] := TAefosAIHeader.Create('Content-Type', 'application/json');
+      LHeaders[1] := TAefosAIHeader.Create('Origin', 'http://localhost:3000');
+      LResp := TTestHttpClient.Post(LUrl, LCallBody, LHeaders);
+      AssertEqualsInt(403, LResp.StatusCode, 'Default refuses localhost:3000 with 403');
+      AssertEqualsInt(0, LSpy.ToolCalls, 'Tool NOT executed for localhost:3000 by default');
+
+      LHeaders[1] := TAefosAIHeader.Create('Origin', 'null');
+      LResp := TTestHttpClient.Post(LUrl, LCallBody, LHeaders);
+      AssertEqualsInt(403, LResp.StatusCode, 'Default refuses null origin with 403');
+      AssertEqualsInt(0, LSpy.ToolCalls, 'Tool NOT executed for null origin');
+
+      SetLength(LHeaders, 1);
+      LHeaders[0] := TAefosAIHeader.Create('Content-Type', 'application/json');
+      LResp := TTestHttpClient.Post(LUrl, LCallBody, LHeaders);
+      AssertEqualsInt(200, LResp.StatusCode, 'No Origin header accepted with 200');
+      AssertEquals('', LResp.HeaderValue('Access-Control-Allow-Origin'), 'No Origin -> no ACAO');
+      AssertEquals('', LResp.HeaderValue('Vary'), 'No Origin -> no Vary');
+      AssertEqualsInt(1, LSpy.ToolCalls, 'Tool executed when no Origin sent');
+    finally
+      LServer.Stop;
+    end;
+
+    // b) Explicit AllowedOrigins list with trailing slash normalization & exact match
+    LServer.AllowedOrigins := 'https://app.example; http://localhost:3000/';
+    LServer.Start;
+    try
+      LUrl := LServer.GetEndpointUrl;
+      SetLength(LHeaders, 2);
+      LHeaders[0] := TAefosAIHeader.Create('Content-Type', 'application/json');
+
+      LHeaders[1] := TAefosAIHeader.Create('Origin', 'https://app.example');
+      LResp := TTestHttpClient.Post(LUrl, LCallBody, LHeaders);
+      AssertEqualsInt(200, LResp.StatusCode, 'Allowed origin app.example returns 200');
+      AssertEquals('https://app.example', LResp.HeaderValue('Access-Control-Allow-Origin'),
+        'ACAO echoes exact origin app.example');
+      AssertEquals('Origin', LResp.HeaderValue('Vary'), 'Vary: Origin present');
+      AssertEqualsInt(2, LSpy.ToolCalls, 'Tool executed for app.example');
+
+      LHeaders[1] := TAefosAIHeader.Create('Origin', 'http://localhost:3000');
+      LResp := TTestHttpClient.Post(LUrl, LCallBody, LHeaders);
+      AssertEqualsInt(200, LResp.StatusCode, 'Allowed origin localhost:3000 returns 200');
+      AssertEquals('http://localhost:3000', LResp.HeaderValue('Access-Control-Allow-Origin'),
+        'ACAO echoes exact origin localhost:3000');
+      AssertEquals('Origin', LResp.HeaderValue('Vary'), 'Vary: Origin present for localhost:3000');
+      AssertEqualsInt(3, LSpy.ToolCalls, 'Tool executed for localhost:3000');
+
+      LHeaders[1] := TAefosAIHeader.Create('Origin', 'https://app.example.evil.com');
+      LResp := TTestHttpClient.Post(LUrl, LCallBody, LHeaders);
+      AssertEqualsInt(403, LResp.StatusCode, 'Prefix spoof app.example.evil.com returns 403');
+      AssertEquals('', LResp.HeaderValue('Access-Control-Allow-Origin'), 'Prefix spoof 403 has no ACAO');
+      AssertEqualsInt(3, LSpy.ToolCalls, 'Tool NOT executed for prefix spoof');
+    finally
+      LServer.Stop;
+    end;
+
+    // c) Wildcard '*' accepts arbitrary origin but still refuses 'null'
+    LServer.AllowedOrigins := '*';
+    LServer.Start;
+    try
+      LUrl := LServer.GetEndpointUrl;
+      SetLength(LHeaders, 2);
+      LHeaders[0] := TAefosAIHeader.Create('Content-Type', 'application/json');
+
+      LHeaders[1] := TAefosAIHeader.Create('Origin', 'https://any.example');
+      LResp := TTestHttpClient.Post(LUrl, LCallBody, LHeaders);
+      AssertEqualsInt(200, LResp.StatusCode, 'Wildcard accepts https://any.example');
+      AssertEquals('https://any.example', LResp.HeaderValue('Access-Control-Allow-Origin'),
+        'Wildcard echoes request Origin instead of *');
+      AssertEqualsInt(4, LSpy.ToolCalls, 'Tool executed for wildcard-allowed origin');
+
+      LHeaders[1] := TAefosAIHeader.Create('Origin', 'null');
+      LResp := TTestHttpClient.Post(LUrl, LCallBody, LHeaders);
+      AssertEqualsInt(403, LResp.StatusCode, 'Wildcard still refuses null origin');
+      AssertEqualsInt(4, LSpy.ToolCalls, 'Tool NOT executed for null under wildcard');
+    finally
+      LServer.Stop;
+    end;
+
+    // d) 401 to an allowed origin carries ACAO; e) distinct random session IDs;
+    // f) mppAskOnDestructive isolation by session and principal; g) Principal + Audit
+    LServer.AllowedOrigins := 'https://app.example';
+    LServer.PermissionPolicy := mppAskOnDestructive;
+    LGuardHarness.NextDecision := mpdAllowSession;
+    LGuardHarness.PromptCount := 0;
+    LSpy.AuthAllowed := False;
+    LServer.Start;
+    try
+      LUrl := LServer.GetEndpointUrl;
+
+      // d) 401 carries ACAO
+      SetLength(LHeaders, 2);
+      LHeaders[0] := TAefosAIHeader.Create('Content-Type', 'application/json');
+      LHeaders[1] := TAefosAIHeader.Create('Origin', 'https://app.example');
+      LResp := TTestHttpClient.Post(LUrl, LCallBody, LHeaders);
+      AssertEqualsInt(401, LResp.StatusCode, 'Auth failure returns 401');
+      AssertEquals('https://app.example', LResp.HeaderValue('Access-Control-Allow-Origin'),
+        '401 to allowed origin carries ACAO');
+      AssertEquals('Origin', LResp.HeaderValue('Vary'), '401 to allowed origin carries Vary');
+      AssertEqualsInt(4, LSpy.ToolCalls, 'Tool NOT executed on 401');
+
+      LSpy.AuthAllowed := True;
+
+      // e) Two requests without Mcp-Session-Id get different IDs
+      SetLength(LHeaders, 1);
+      LHeaders[0] := TAefosAIHeader.Create('Content-Type', 'application/json');
+      LResp := TTestHttpClient.Post(LUrl, LPingBody, LHeaders);
+      AssertEqualsInt(200, LResp.StatusCode, 'Ping 1 returns 200');
+      LSess1 := LResp.HeaderValue('Mcp-Session-Id');
+      LResp := TTestHttpClient.Post(LUrl, LPingBody, LHeaders);
+      AssertEqualsInt(200, LResp.StatusCode, 'Ping 2 returns 200');
+      LSess2 := LResp.HeaderValue('Mcp-Session-Id');
+      AssertTrue((LSess1 <> '') and (LSess2 <> '') and (LSess1 <> LSess2),
+        'Two requests without session get distinct random session IDs');
+
+      // f) mppAskOnDestructive over HTTP: session + principal isolation
+      LSpy.AuthPrincipal := 'alice';
+      SetLength(LHeaders, 2);
+      LHeaders[0] := TAefosAIHeader.Create('Content-Type', 'application/json');
+      LHeaders[1] := TAefosAIHeader.Create('Mcp-Session-Id', 'a');
+
+      LResp := TTestHttpClient.Post(LUrl, LCallBody, LHeaders);
+      AssertEqualsInt(200, LResp.StatusCode, 'Client A first call returns 200');
+      AssertEqualsInt(1, LGuardHarness.PromptCount, 'Client A first call prompts (PromptCount=1)');
+      AssertEqualsInt(5, LSpy.ToolCalls, 'Tool executed for Client A first call');
+
+      LResp := TTestHttpClient.Post(LUrl, LCallBody, LHeaders);
+      AssertEqualsInt(200, LResp.StatusCode, 'Client A second call returns 200');
+      AssertEqualsInt(1, LGuardHarness.PromptCount, 'Client A second call does NOT prompt');
+      AssertEqualsInt(6, LSpy.ToolCalls, 'Tool executed for Client A second call');
+
+      LHeaders[1] := TAefosAIHeader.Create('Mcp-Session-Id', 'b');
+      LResp := TTestHttpClient.Post(LUrl, LCallBody, LHeaders);
+      AssertEqualsInt(200, LResp.StatusCode, 'Client B call returns 200');
+      AssertEqualsInt(2, LGuardHarness.PromptCount, 'Client B IS asked (PromptCount=2)');
+      AssertEqualsInt(7, LSpy.ToolCalls, 'Tool executed for Client B');
+
+      SetLength(LHeaders, 1);
+      LHeaders[0] := TAefosAIHeader.Create('Content-Type', 'application/json');
+      LResp := TTestHttpClient.Post(LUrl, LCallBody, LHeaders);
+      AssertEqualsInt(200, LResp.StatusCode, 'Request without session returns 200');
+      AssertEqualsInt(3, LGuardHarness.PromptCount, 'Request without session IS asked (PromptCount=3)');
+      AssertEqualsInt(8, LSpy.ToolCalls, 'Tool executed for request without session');
+
+      LSpy.AuthPrincipal := 'bob';
+      SetLength(LHeaders, 2);
+      LHeaders[0] := TAefosAIHeader.Create('Content-Type', 'application/json');
+      LHeaders[1] := TAefosAIHeader.Create('Mcp-Session-Id', 'a');
+      LResp := TTestHttpClient.Post(LUrl, LCallBody, LHeaders);
+      AssertEqualsInt(200, LResp.StatusCode, 'Same session a with bob returns 200');
+      AssertEqualsInt(4, LGuardHarness.PromptCount, 'Same session a with another principal IS asked (PromptCount=4)');
+      AssertEqualsInt(9, LSpy.ToolCalls, 'Tool executed for bob in session a');
+
+      // g) Principal propagated to AContext.GetPrincipal and AuditEntry.Principal
+      LSpy.AuditEntries.Clear;
+      LSpy.AuthPrincipal := 'charlie';
+      LHeaders[1] := TAefosAIHeader.Create('Mcp-Session-Id', 'sess-g');
+      LResp := TTestHttpClient.Post(LUrl, LCallBody, LHeaders);
+      AssertEqualsInt(200, LResp.StatusCode, 'Call for charlie returns 200');
+      AssertEquals('charlie', LSpy.LastPrincipal, 'Tool handler sees AContext.GetPrincipal = charlie');
+      AssertEqualsInt(1, LSpy.AuditEntries.Count, 'Audit entry recorded');
+      AssertEquals('charlie', LSpy.AuditEntries[0].Principal, 'Audit entry carries Principal = charlie');
+    finally
+      LServer.Stop;
+    end;
+  finally
+    LGuardHarness.Free;
+    LSpy.Free;
+    LToolSet.Free;
+    LServer.Free;
+  end;
+end;
+
 function TestCaseCount: Integer;
 begin
-  Result := 25;
+  Result := 26;
 end;
 
 function TestCaseName(const AIndex: Integer): string;
@@ -5885,6 +6173,7 @@ begin
     22: Result := 'Test 25: MCP Fluent tool registration API...';
     23: Result := 'Test 26: Fluent JSON builder for tool result + DataSet adapter...';
     24: Result := 'Test 27: Conversation layer (Ask fluent builder, attachments, multimodality, FromDataSet)...';
+    25: Result := 'Test 28: Origin allowlist, per-session permissions, and Principal propagation...';
   else
     Result := '';
   end;
@@ -5918,6 +6207,7 @@ begin
     22: Result := Test25_MCPFluentRegistration;
     23: Result := Test26_FluentJsonBuilder;
     24: Result := Test27_ConversationLayerAndAttachments;
+    25: Result := Test28_OriginSessionPrincipal;
   else
     Result := nil;
   end;

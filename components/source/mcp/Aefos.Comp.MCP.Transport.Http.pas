@@ -36,6 +36,7 @@ type
     FHost: string;
     FPort: Word;
     FEndpointPath: string;
+    FAllowedOrigins: string;
     FHandler: TAefosMCPFrameHandler;
     FAuthenticator: IAefosMCPAuthenticator;
     FListen: TSocket;
@@ -46,7 +47,6 @@ type
     FCancelled: Boolean;
     FRunning: Boolean;
     FWsaUp: Boolean;
-    FSessionId: string;
     class function ResolveIPv4(const AHost: string; out AAddrNet: Cardinal): Boolean; static;
     procedure RunAcceptLoop;
     procedure AdoptConnection(ASock: TSocket);
@@ -67,10 +67,12 @@ type
     function IsRunning: Boolean;
     procedure SetFrameHandler(const AHandler: TAefosMCPFrameHandler);
     procedure SetAuthenticator(const AAuth: IAefosMCPAuthenticator);
+    function IsOriginAllowed(const AOrigin: string): Boolean;
     class function FindFreePort(const AHost: string = '127.0.0.1'): Word; static;
     property Host: string read FHost write FHost;
     property Port: Word read FPort write FPort;
     property EndpointPath: string read FEndpointPath write FEndpointPath;
+    property AllowedOrigins: string read FAllowedOrigins write FAllowedOrigins;
   end;
 
 implementation
@@ -142,6 +144,50 @@ begin
     Result := SameText(Copy(AText, 1, Length(APrefix)), APrefix);
 end;
 
+function NormalizeOriginEntry(const AOrigin: string): string;
+begin
+  Result := LowerCase(Trim(AOrigin));
+  if (Length(Result) > 0) and (Result[Length(Result)] = '/') then
+    Result := Copy(Result, 1, Length(Result) - 1);
+end;
+
+function TryGenerateSessionId(out ASessionId: string): Boolean;
+var
+  LGuid: TGUID;
+begin
+  if CreateGUID(LGuid) = 0 then
+  begin
+    ASessionId := LowerCase(Copy(GUIDToString(LGuid), 2, 36));
+    Result := True;
+  end
+  else
+  begin
+    ASessionId := '';
+    Result := False;
+  end;
+end;
+
+function BuildCorsHeaders(const AOrigin: string): string;
+begin
+  if AOrigin <> '' then
+    Result :=
+      'Access-Control-Allow-Origin: ' + AOrigin + #13#10 +
+      'Vary: Origin' + #13#10 +
+      'Access-Control-Expose-Headers: Mcp-Session-Id, WWW-Authenticate'
+  else
+    Result := '';
+end;
+
+function CombineHeaders(const AFirst, ASecond: string): string;
+begin
+  if AFirst = '' then
+    Result := ASecond
+  else if ASecond = '' then
+    Result := AFirst
+  else
+    Result := AFirst + #13#10 + ASecond;
+end;
+
 { TAcceptThread }
 
 constructor TAcceptThread.Create(AOwner: TAefosMCPHttpTransport);
@@ -186,23 +232,18 @@ end;
 { TAefosMCPHttpTransport }
 
 constructor TAefosMCPHttpTransport.Create;
-var
-  LGuid: TGUID;
 begin
   inherited Create;
   InitializeCriticalSection(FConnLock);
   FHost := '127.0.0.1';
   FPort := 8765;
   FEndpointPath := '/mcp';
+  FAllowedOrigins := '';
   FListen := INVALID_SOCKET;
   FCancelEvent := 0;
   FCancelled := False;
   FRunning := False;
   FWsaUp := False;
-  if CreateGUID(LGuid) = 0 then
-    FSessionId := LowerCase(Copy(GUIDToString(LGuid), 2, 36))
-  else
-    FSessionId := IntToStr(GetTickCount64);
 end;
 
 destructor TAefosMCPHttpTransport.Destroy;
@@ -287,6 +328,38 @@ end;
 function TAefosMCPHttpTransport.IsRunning: Boolean;
 begin
   Result := FRunning;
+end;
+
+function TAefosMCPHttpTransport.IsOriginAllowed(const AOrigin: string): Boolean;
+var
+  LNormOrigin: string;
+  LList: string;
+  LStart: Integer;
+  LIdx: Integer;
+  LEntry: string;
+  LLen: Integer;
+begin
+  Result := False;
+  LNormOrigin := NormalizeOriginEntry(AOrigin);
+  if (LNormOrigin = '') or (LNormOrigin = 'null') then
+    Exit;
+
+  LList := FAllowedOrigins;
+  LLen := Length(LList);
+  LStart := 1;
+  for LIdx := 1 to LLen + 1 do
+  begin
+    if (LIdx > LLen) or (LList[LIdx] = ',') or (LList[LIdx] = ';') then
+    begin
+      LEntry := NormalizeOriginEntry(Copy(LList, LStart, LIdx - LStart));
+      if LEntry <> '' then
+      begin
+        if (LEntry = '*') or (LEntry = LNormOrigin) then
+          Exit(True);
+      end;
+      LStart := LIdx + 1;
+    end;
+  end;
 end;
 
 procedure TAefosMCPHttpTransport.Start;
@@ -604,6 +677,9 @@ begin
   ARequest.ApiKey := '';
   ARequest.RemoteAddress := '';
   ARequest.Path := '';
+  ARequest.Origin := '';
+  ARequest.SessionId := '';
+  ARequest.Principal := '';
 
   FillChar(LPeerAddr, SizeOf(LPeerAddr), 0);
   LPeerLen := SizeOf(LPeerAddr);
@@ -681,6 +757,10 @@ begin
       else if SameText(LHdrName, 'Mcp-Session-Id') then
       begin
         ASessionId := LHdrVal;
+      end
+      else if SameText(LHdrName, 'Origin') then
+      begin
+        ARequest.Origin := LHdrVal;
       end;
     end;
   finally
@@ -765,6 +845,7 @@ var
   LPrincipal: string;
   LResponse: string;
   LRespSessionId: string;
+  LCorsHeaders: string;
   LExtraHeaders: string;
 begin
   if not ReadHttpRequest(ASock, LMethod, LBody, LIncomingSessionId, LReqCtx) then
@@ -781,12 +862,19 @@ begin
     Exit;
   end;
 
+  if (LReqCtx.Origin <> '') and (not IsOriginAllowed(LReqCtx.Origin)) then
+  begin
+    SendHttpResponse(ASock, '403 Forbidden', 'application/json',
+      '{"error":"Origin not allowed"}');
+    Exit;
+  end;
+  LCorsHeaders := BuildCorsHeaders(LReqCtx.Origin);
+
   if SameText(LMethod, 'OPTIONS') then
   begin
-    LExtraHeaders :=
-      'Access-Control-Allow-Origin: *' + #13#10 +
+    LExtraHeaders := CombineHeaders(LCorsHeaders,
       'Access-Control-Allow-Methods: POST, OPTIONS' + #13#10 +
-      'Access-Control-Allow-Headers: Content-Type, Authorization, X-API-Key, Mcp-Session-Id';
+      'Access-Control-Allow-Headers: Content-Type, Authorization, X-API-Key, Mcp-Session-Id, MCP-Protocol-Version');
     SendHttpResponse(ASock, '204 No Content', '', '', LExtraHeaders);
     Exit;
   end;
@@ -794,7 +882,8 @@ begin
   if not SameText(LMethod, 'POST') then
   begin
     SendHttpResponse(ASock, '405 Method Not Allowed', 'application/json',
-      '{"error":"Method Not Allowed"}', 'Allow: POST, OPTIONS');
+      '{"error":"Method Not Allowed"}',
+      CombineHeaders(LCorsHeaders, 'Allow: POST, OPTIONS'));
     Exit;
   end;
 
@@ -804,32 +893,40 @@ begin
     if not FAuthenticator.Authenticate(LReqCtx, LPrincipal) then
     begin
       SendHttpResponse(ASock, '401 Unauthorized', 'application/json',
-        '{"error":"Unauthorized"}', 'WWW-Authenticate: Bearer');
+        '{"error":"Unauthorized"}',
+        CombineHeaders(LCorsHeaders, 'WWW-Authenticate: Bearer'));
       Exit;
     end;
+    LReqCtx.Principal := LPrincipal;
   end;
 
   if Trim(LBody) = '' then
   begin
     SendHttpResponse(ASock, '400 Bad Request', 'application/json',
-      '{"error":"Empty request body"}');
+      '{"error":"Empty request body"}', LCorsHeaders);
     Exit;
   end;
 
   if not Assigned(FHandler) then
   begin
     SendHttpResponse(ASock, '500 Internal Server Error', 'application/json',
-      '{"error":"No frame handler configured"}');
+      '{"error":"No frame handler configured"}', LCorsHeaders);
     Exit;
   end;
 
   LRespSessionId := Trim(LIncomingSessionId);
   if LRespSessionId = '' then
-    LRespSessionId := FSessionId;
+  begin
+    if not TryGenerateSessionId(LRespSessionId) then
+    begin
+      SendHttpResponse(ASock, '500 Internal Server Error', 'application/json',
+        '{"error":"Failed to generate session ID"}', LCorsHeaders);
+      Exit;
+    end;
+  end;
+  LReqCtx.SessionId := LRespSessionId;
 
-  LExtraHeaders :=
-    'Access-Control-Allow-Origin: *' + #13#10 +
-    'Mcp-Session-Id: ' + LRespSessionId;
+  LExtraHeaders := CombineHeaders(LCorsHeaders, 'Mcp-Session-Id: ' + LRespSessionId);
 
   LResponse := FHandler(LBody, LReqCtx);
   if LResponse = '' then

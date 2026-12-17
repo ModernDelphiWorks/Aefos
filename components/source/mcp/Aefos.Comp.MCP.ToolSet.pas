@@ -15,6 +15,7 @@ uses
 type
   TAefosMCPToolSet = class;
   TAefosMCPToolItem = class;
+  TAefosMCPParamCollection = class;
 
   TAefosMCPToolExecuteEvent = Aefos.Comp.MCP.Types.TAefosMCPToolExecuteEvent;
 
@@ -23,9 +24,16 @@ type
     FName: string;
     FDescription: string;
     FParamType: TAefosMCPParamType;
+    FItemType: TAefosMCPParamType;
+    FItemTypeDeclared: Boolean;
     FRequired: Boolean;
     FDefaultValue: string;
+    FEnumValues: TStrings;
+    FProperties: TAefosMCPParamCollection;
     procedure SetName(const AValue: string);
+    procedure SetItemType(AValue: TAefosMCPParamType);
+    procedure SetEnumValues(const AValue: TStrings);
+    procedure SetProperties(const AValue: TAefosMCPParamCollection);
   protected
     // See Aefos.Comp.MCP.Guards.pas for why.
     {$IFDEF FPC}
@@ -35,13 +43,20 @@ type
     {$ENDIF}
   public
     constructor Create(Collection: TCollection); override;
+    destructor Destroy; override;
     procedure Assign(Source: TPersistent); override;
+    function BuildSchema: TJSONObject;
+    function BuildSchemaAtDepth(ADepth: Integer): TJSONObject;
+    property ItemTypeDeclared: Boolean read FItemTypeDeclared;
   published
     property Name: string read FName write SetName;
     property Description: string read FDescription write FDescription;
     property ParamType: TAefosMCPParamType read FParamType write FParamType default mptString;
+    property ItemType: TAefosMCPParamType read FItemType write SetItemType stored FItemTypeDeclared;
     property Required: Boolean read FRequired write FRequired default True;
     property DefaultValue: string read FDefaultValue write FDefaultValue;
+    property EnumValues: TStrings read FEnumValues write SetEnumValues;
+    property Properties: TAefosMCPParamCollection read FProperties write SetProperties;
   end;
 
   TAefosMCPParamCollection = class(TOwnedCollection)
@@ -140,6 +155,11 @@ type
     property Server: TAefosMCPServer read FServer write SetServer;
     property Tools: TAefosMCPToolCollection read FTools write SetTools;
   end;
+
+  function AefosMCPBuildEnumArray(const AParamName: string; AEffectiveType: TAefosMCPParamType;
+    AEnumValues: TStrings): TJSONArray;
+  function AefosMCPParseDefaultJson(const AParamName: string; AParamType, AItemType: TAefosMCPParamType;
+    const ADefaultValue: string; AEnumValues: TStrings): TJSONValue;
 
 implementation
 
@@ -307,13 +327,282 @@ begin
   Result := FItem.OpenWorld;
 end;
 
+function TryParseInvariantFloat(const AText: string; out AValue: Double): Boolean;
+var
+  LTrimmed: string;
+  LFormat: TFormatSettings;
+begin
+  LTrimmed := Trim(AText);
+  if LTrimmed = '' then
+    Exit(False);
+  {$IFDEF FPC}
+  LFormat := DefaultFormatSettings;
+  {$ELSE}
+  LFormat := TFormatSettings.Create;
+  {$ENDIF}
+  LFormat.DecimalSeparator := '.';
+  LFormat.ThousandSeparator := #0;
+  Result := TryStrToFloat(LTrimmed, AValue, LFormat);
+end;
+
+function HasNamedParams(const AParams: TAefosMCPParamCollection): Boolean;
+var
+  LIdx: Integer;
+begin
+  if not Assigned(AParams) then
+    Exit(False);
+  for LIdx := 0 to AParams.Count - 1 do
+  begin
+    if Trim(AParams[LIdx].Name) <> '' then
+      Exit(True);
+  end;
+  Result := False;
+end;
+
+procedure PopulateObjectSchemaFromParams(const ATarget: TJSONObject;
+  const AParams: TAefosMCPParamCollection; ADepth: Integer);
+var
+  LProps: TJSONObject;
+  LRequired: TJSONArray;
+  LIdx: Integer;
+  LParam: TAefosMCPParamItem;
+  LPropObj: TJSONObject;
+begin
+  LProps := TJSONObject.Create;
+  LRequired := TJSONArray.Create;
+  try
+    for LIdx := 0 to AParams.Count - 1 do
+    begin
+      LParam := AParams[LIdx];
+      if Trim(LParam.Name) = '' then
+        Continue;
+      LPropObj := LParam.BuildSchemaAtDepth(ADepth);
+      LProps.AddPair(LParam.Name, LPropObj);
+      if LParam.Required then
+        LRequired.Add(LParam.Name);
+    end;
+  except
+    LProps.Free;
+    LRequired.Free;
+    raise;
+  end;
+  ATarget.AddPair('properties', LProps);
+  ATarget.AddPair('required', LRequired);
+end;
+
+function AefosMCPBuildEnumArray(const AParamName: string; AEffectiveType: TAefosMCPParamType;
+  AEnumValues: TStrings): TJSONArray;
+var
+  LIdx: Integer;
+  LValStr: string;
+  LIntVal: Int64;
+  LFloatVal: Double;
+begin
+  if (not Assigned(AEnumValues)) or (AEnumValues.Count = 0) then
+    Exit(nil);
+  if AEffectiveType in [mptBoolean, mptObject, mptArray] then
+    raise EAefosMCPFluentError.CreateFmt(
+      'Enum values are not supported for parameter "%s" of type %s',
+      [AParamName, MCPParamTypeToJsonType(AEffectiveType)]);
+
+  Result := TJSONArray.Create;
+  try
+    for LIdx := 0 to AEnumValues.Count - 1 do
+    begin
+      LValStr := AEnumValues[LIdx];
+      case AEffectiveType of
+        mptString, mptDate, mptDateTime:
+          Result.Add(LValStr);
+        mptInteger:
+          begin
+            if not TryStrToInt64(Trim(LValStr), LIntVal) then
+              raise EAefosMCPFluentError.CreateFmt(
+                'Invalid integer enum value "%s" for parameter "%s"',
+                [LValStr, AParamName]);
+            Result.AddElement(TJSONNumber.Create(LIntVal));
+          end;
+        mptNumber:
+          begin
+            if not TryParseInvariantFloat(LValStr, LFloatVal) then
+              raise EAefosMCPFluentError.CreateFmt(
+                'Invalid number enum value "%s" for parameter "%s"',
+                [LValStr, AParamName]);
+            Result.AddElement(TJSONNumber.Create(LFloatVal));
+          end;
+      end;
+    end;
+  except
+    Result.Free;
+    raise;
+  end;
+end;
+
+function ScalarMatchesEnum(AEffectiveType: TAefosMCPParamType;
+  const AValueStr: string; AIntVal: Int64; AFloatVal: Double;
+  AEnumValues: TStrings): Boolean;
+var
+  LIdx: Integer;
+  LEnumInt: Int64;
+  LEnumFloat: Double;
+begin
+  Result := False;
+  for LIdx := 0 to AEnumValues.Count - 1 do
+  begin
+    case AEffectiveType of
+      mptString, mptDate, mptDateTime:
+        if AEnumValues[LIdx] = AValueStr then
+          Exit(True);
+      mptInteger:
+        if TryStrToInt64(Trim(AEnumValues[LIdx]), LEnumInt) and (LEnumInt = AIntVal) then
+          Exit(True);
+      mptNumber:
+        if TryParseInvariantFloat(AEnumValues[LIdx], LEnumFloat) and (LEnumFloat = AFloatVal) then
+          Exit(True);
+    end;
+  end;
+end;
+
+function JsonElemMatchesEnum(AEffectiveType: TAefosMCPParamType;
+  const AElem: TJSONValue; AEnumValues: TStrings): Boolean;
+var
+  LNum: TJSONNumber;
+begin
+  case AEffectiveType of
+    mptString, mptDate, mptDateTime:
+      Result := AefosMCPIsJsonString(AElem) and
+        ScalarMatchesEnum(AEffectiveType, TJSONString(AElem).Value, 0, 0, AEnumValues);
+    mptInteger:
+      begin
+        if not ((AElem is TJSONNumber) and (Frac(TJSONNumber(AElem).AsDouble) = 0)) then
+          Exit(False);
+        LNum := TJSONNumber(AElem);
+        Result := ScalarMatchesEnum(mptInteger, '', StrToInt64Def(LNum.Value, Trunc(LNum.AsDouble)), 0, AEnumValues);
+      end;
+    mptNumber:
+      Result := (AElem is TJSONNumber) and
+        ScalarMatchesEnum(mptNumber, '', 0, TJSONNumber(AElem).AsDouble, AEnumValues);
+  else
+    Result := False;
+  end;
+end;
+
+function AefosMCPParseDefaultJson(const AParamName: string; AParamType, AItemType: TAefosMCPParamType;
+  const ADefaultValue: string; AEnumValues: TStrings): TJSONValue;
+var
+  LTrimmed: string;
+  LIntVal: Int64;
+  LFloatVal: Double;
+  LParsed: TJSONValue;
+  LArr: TJSONArray;
+  LIdx: Integer;
+begin
+  Result := nil;
+  LTrimmed := Trim(ADefaultValue);
+  LIntVal := 0;
+  LFloatVal := 0;
+
+  case AParamType of
+    mptString, mptDate, mptDateTime:
+      Result := TJSONString.Create(ADefaultValue);
+    mptInteger:
+      begin
+        if not TryStrToInt64(LTrimmed, LIntVal) then
+          raise EAefosMCPFluentError.CreateFmt(
+            'Invalid integer default value "%s" for parameter "%s"',
+            [ADefaultValue, AParamName]);
+        Result := TJSONNumber.Create(LIntVal);
+      end;
+    mptNumber:
+      begin
+        if not TryParseInvariantFloat(LTrimmed, LFloatVal) then
+          raise EAefosMCPFluentError.CreateFmt(
+            'Invalid number default value "%s" for parameter "%s"',
+            [ADefaultValue, AParamName]);
+        Result := TJSONNumber.Create(LFloatVal);
+      end;
+    mptBoolean:
+      begin
+        if SameText(LTrimmed, 'true') or (LTrimmed = '1') then
+          Result := TJSONBool.Create(True)
+        else if SameText(LTrimmed, 'false') or (LTrimmed = '0') then
+          Result := TJSONBool.Create(False)
+        else
+          raise EAefosMCPFluentError.CreateFmt(
+            'Invalid boolean default value "%s" for parameter "%s"',
+            [ADefaultValue, AParamName]);
+      end;
+    mptObject:
+      begin
+        LParsed := TJSONObject.ParseJSONValue(ADefaultValue);
+        if (not Assigned(LParsed)) or (not (LParsed is TJSONObject)) then
+        begin
+          LParsed.Free;
+          raise EAefosMCPFluentError.CreateFmt(
+            'Invalid object default value "%s" for parameter "%s"',
+            [ADefaultValue, AParamName]);
+        end;
+        Result := LParsed;
+      end;
+    mptArray:
+      begin
+        LParsed := TJSONObject.ParseJSONValue(ADefaultValue);
+        if (not Assigned(LParsed)) or (not (LParsed is TJSONArray)) then
+        begin
+          LParsed.Free;
+          raise EAefosMCPFluentError.CreateFmt(
+            'Invalid array default value "%s" for parameter "%s"',
+            [ADefaultValue, AParamName]);
+        end;
+        Result := LParsed;
+      end;
+  end;
+
+  if Assigned(AEnumValues) and (AEnumValues.Count > 0) then
+  begin
+    try
+      if AParamType = mptArray then
+      begin
+        LArr := TJSONArray(Result);
+        for LIdx := 0 to LArr.Count - 1 do
+        begin
+          if not JsonElemMatchesEnum(AItemType, LArr.Items[LIdx], AEnumValues) then
+            raise EAefosMCPFluentError.CreateFmt(
+              'Default value "%s" for parameter "%s" is outside allowed enum values',
+              [ADefaultValue, AParamName]);
+        end;
+      end
+      else
+      begin
+        if not ScalarMatchesEnum(AParamType, ADefaultValue, LIntVal, LFloatVal, AEnumValues) then
+          raise EAefosMCPFluentError.CreateFmt(
+            'Default value "%s" for parameter "%s" is outside allowed enum values',
+            [ADefaultValue, AParamName]);
+      end;
+    except
+      Result.Free;
+      raise;
+    end;
+  end;
+end;
+
 { TAefosMCPParamItem }
 
 constructor TAefosMCPParamItem.Create(Collection: TCollection);
 begin
   inherited Create(Collection);
   FParamType := mptString;
+  FItemType := mptString;
+  FItemTypeDeclared := False;
   FRequired := True;
+  FEnumValues := TStringList.Create;
+  FProperties := TAefosMCPParamCollection.Create(Self);
+end;
+
+destructor TAefosMCPParamItem.Destroy;
+begin
+  FreeAndNil(FProperties);
+  FreeAndNil(FEnumValues);
+  inherited Destroy;
 end;
 
 procedure TAefosMCPParamItem.Assign(Source: TPersistent);
@@ -326,8 +615,12 @@ begin
     FName := LSrc.Name;
     FDescription := LSrc.Description;
     FParamType := LSrc.ParamType;
+    FItemType := LSrc.ItemType;
+    FItemTypeDeclared := LSrc.ItemTypeDeclared;
     FRequired := LSrc.Required;
     FDefaultValue := LSrc.DefaultValue;
+    FEnumValues.Assign(LSrc.EnumValues);
+    FProperties.Assign(LSrc.Properties);
     Changed(False);
   end
   else
@@ -352,6 +645,103 @@ begin
   begin
     FName := AValue;
     Changed(False);
+  end;
+end;
+
+procedure TAefosMCPParamItem.SetItemType(AValue: TAefosMCPParamType);
+begin
+  FItemTypeDeclared := True;
+  if FItemType <> AValue then
+  begin
+    FItemType := AValue;
+    Changed(False);
+  end;
+end;
+
+procedure TAefosMCPParamItem.SetEnumValues(const AValue: TStrings);
+begin
+  if Assigned(AValue) then
+    FEnumValues.Assign(AValue)
+  else
+    FEnumValues.Clear;
+  Changed(False);
+end;
+
+procedure TAefosMCPParamItem.SetProperties(const AValue: TAefosMCPParamCollection);
+begin
+  if Assigned(AValue) then
+    FProperties.Assign(AValue)
+  else
+    FProperties.Clear;
+  Changed(False);
+end;
+
+function TAefosMCPParamItem.BuildSchema: TJSONObject;
+begin
+  Result := BuildSchemaAtDepth(0);
+end;
+
+function TAefosMCPParamItem.BuildSchemaAtDepth(ADepth: Integer): TJSONObject;
+var
+  LFormat: string;
+  LItemsObj: TJSONObject;
+  LItemFormat: string;
+  LEnumArr: TJSONArray;
+  LDefaultVal: TJSONValue;
+begin
+  if ADepth > 32 then
+    raise EAefosMCPFluentError.CreateFmt(
+      'Parameter "%s" exceeds maximum schema recursion depth of 32', [FName]);
+
+  Result := TJSONObject.Create;
+  try
+    Result.AddPair('type', MCPParamTypeToJsonType(FParamType));
+    LFormat := MCPParamTypeToJsonFormat(FParamType);
+    if LFormat <> '' then
+      Result.AddPair('format', LFormat);
+    if FDescription <> '' then
+      Result.AddPair('description', FDescription);
+
+    if FParamType = mptArray then
+    begin
+      if FItemTypeDeclared or (FEnumValues.Count > 0) then
+      begin
+        LItemsObj := TJSONObject.Create;
+        try
+          LItemsObj.AddPair('type', MCPParamTypeToJsonType(FItemType));
+          LItemFormat := MCPParamTypeToJsonFormat(FItemType);
+          if LItemFormat <> '' then
+            LItemsObj.AddPair('format', LItemFormat);
+          LEnumArr := AefosMCPBuildEnumArray(FName, FItemType, FEnumValues);
+          if Assigned(LEnumArr) then
+            LItemsObj.AddPair('enum', LEnumArr);
+          if (FItemType = mptObject) and HasNamedParams(FProperties) then
+            PopulateObjectSchemaFromParams(LItemsObj, FProperties, ADepth + 1);
+        except
+          LItemsObj.Free;
+          raise;
+        end;
+        Result.AddPair('items', LItemsObj);
+      end;
+    end
+    else
+    begin
+      LEnumArr := AefosMCPBuildEnumArray(FName, FParamType, FEnumValues);
+      if Assigned(LEnumArr) then
+        Result.AddPair('enum', LEnumArr);
+      if (FParamType = mptObject) and HasNamedParams(FProperties) then
+        PopulateObjectSchemaFromParams(Result, FProperties, ADepth + 1);
+    end;
+
+    if FDefaultValue <> '' then
+    begin
+      LDefaultVal := AefosMCPParseDefaultJson(FName, FParamType, FItemType,
+        FDefaultValue, FEnumValues);
+      Result.AddPair('default', LDefaultVal);
+    end;
+  except
+    Result.Free;
+    raise;
   end;
 end;
 
@@ -478,40 +868,15 @@ begin
 end;
 
 function TAefosMCPToolItem.BuildSchemaFromParams(const AParams: TAefosMCPParamCollection): TJSONObject;
-var
-  LProps: TJSONObject;
-  LRequired: TJSONArray;
-  LIdx: Integer;
-  LParam: TAefosMCPParamItem;
-  LPropObj: TJSONObject;
-  LFormat: string;
 begin
   Result := TJSONObject.Create;
-  Result.AddPair('type', 'object');
-  LProps := TJSONObject.Create;
-  LRequired := TJSONArray.Create;
-
-  for LIdx := 0 to AParams.Count - 1 do
-  begin
-    LParam := AParams[LIdx];
-    if Trim(LParam.Name) = '' then
-      Continue;
-    LPropObj := TJSONObject.Create;
-    LPropObj.AddPair('type', MCPParamTypeToJsonType(LParam.ParamType));
-    LFormat := MCPParamTypeToJsonFormat(LParam.ParamType);
-    if LFormat <> '' then
-      LPropObj.AddPair('format', LFormat);
-    if LParam.Description <> '' then
-      LPropObj.AddPair('description', LParam.Description);
-    if LParam.DefaultValue <> '' then
-      LPropObj.AddPair('default', LParam.DefaultValue);
-    LProps.AddPair(LParam.Name, LPropObj);
-    if LParam.Required then
-      LRequired.Add(LParam.Name);
+  try
+    Result.AddPair('type', 'object');
+    PopulateObjectSchemaFromParams(Result, AParams, 0);
+  except
+    Result.Free;
+    raise;
   end;
-
-  Result.AddPair('properties', LProps);
-  Result.AddPair('required', LRequired);
 end;
 
 function TAefosMCPToolItem.BuildInputSchema: TJSONObject;

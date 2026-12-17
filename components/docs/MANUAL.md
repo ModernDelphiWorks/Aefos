@@ -35,7 +35,7 @@
 7. [Demos e Testes Unitários](#7-demos-e-testes-unitários)
    - [ErpMcpDemo (Console)](#erpmcpdemo-console)
    - [ErpMcpVisualDemo (VCL)](#erpmcpvisualdemo-vcl)
-   - [AefosComponentsTests (Suite com 29 Cenários)](#aefoscomponentstests-suite-com-29-cenários)
+   - [AefosComponentsTests (Suite com 30 Cenários)](#aefoscomponentstests-suite-com-30-cenários)
    - [Comandos de Compilação e Execução via Linha de Comando](#comandos-de-compilação-e-execução-via-linha-de-comando)
 8. [Licença — Incorporação em Produtos Comerciais e Fechados](#8-licença--incorporação-em-produtos-comerciais-e-fechados)
    - [O que a exceção cobre (o "Components Runtime")](#81-o-que-a-exceção-cobre-o-components-runtime)
@@ -408,6 +408,12 @@ end;
 - `mptDateTime`: Data e hora completas no formato ISO 8601 (`TDateTime`).
 - `mptDate`: Data no formato ISO 8601 (`YYYY-MM-DD`, `TDateTime`).
 
+Propriedades adicionais de `TAefosMCPParamItem` para esquemas ricos:
+- `ItemType: TAefosMCPParamType` (sem padrão gravado; só é salvo no DFM/LFM e anuncia `"items"` quando atribuído ou quando `EnumValues` está preenchido): tipo dos elementos quando `ParamType = mptArray` (emite `"items"` no JSON Schema). Com apenas `.AsArray`, `"items"` não é anunciado.
+- `EnumValues: TStrings`: lista de valores permitidos (`"enum"`). Para `mptInteger` e `mptNumber` os itens são emitidos como números JSON (sem depender do separador decimal do sistema); em `mptArray`, o `enum` é emitido dentro de `items` usando `ItemType`.
+- `Properties: TAefosMCPParamCollection`: campos aninhados quando `ParamType = mptObject`, ou campos de cada elemento quando `ParamType = mptArray` e `ItemType = mptObject` (recursivo até 32 níveis).
+- `DefaultValue`: valor padrão agora emitido de forma tipada no esquema (`integer`, `number`, `boolean`, `object`, `array` ou `string`), validado na construção do esquema.
+
 #### Assinatura do Evento OnExecute
 
 ```pascal
@@ -524,7 +530,29 @@ Modificadores disponíveis para cada parâmetro:
 - **`.Required`** / **`.Required(ARequired: Boolean)`**: Marca o parâmetro como obrigatório no esquema JSON-Schema.
 - **`.Optional`**: Marca o parâmetro como opcional.
 - **`.Desc(const ADescription: string)`** / **`.Description(const ADescription: string)`**: Define a documentação do parâmetro entregue ao modelo.
-- **`.DefaultValue(const AValue: string)`**: Especifica valor padrão textual quando omitido pelo agente.
+- **`.DefaultValue(const AValue: string)`**: Especifica o valor padrão tipado (convertido conforme o tipo do parâmetro: número, booleano, objeto/array JSON ou string) e validado imediatamente.
+- **`.Enum(const AValues: array of string)`**: Define os valores permitidos (`enum`) para o parâmetro (ou para os elementos de um array), validando imediatamente contra o tipo e `DefaultValue`.
+- **`.ArrayOf(AItemType: TAefosMCPParamType)`**: Define `ParamType = mptArray` e `ItemType = AItemType`, emitindo `"items"` no esquema (`"items"` só é anunciado quando `ArrayOf` ou `Enum` é usado).
+- **`.Field(const AName: string; const ADescription: string = '')`**: Adiciona um campo filho em `Properties` (permitido em `mptObject` ou `ArrayOf(mptObject)`) e retorna o builder desse campo.
+- **`.EndObject`**: Retorna ao builder do parâmetro pai após declarar campos com `.Field(...)`.
+
+Exemplo ERP com enum, lista de itens (`sku`/`qty`) e objeto `endereco`:
+
+```pascal
+ToolSet.Fluent
+  .Add('emitir_pedido', 'Emite um pedido de venda no ERP')
+    .Param('status', 'Status inicial do pedido').AsString.Enum(['aberto', 'fechado']).DefaultValue('aberto')
+    .Param('itens', 'Itens do pedido').ArrayOf(mptObject)
+      .Field('sku', 'Código do produto').AsString
+      .Field('qty', 'Quantidade').AsInteger
+    .EndObject
+    .Param('endereco', 'Endereço de entrega').AsObject
+      .Field('rua', 'Logradouro').AsString
+      .Field('cep', 'CEP').AsString.Optional
+    .EndObject
+    .Risk(mrlWrite)
+    .Execute(DoEmitirPedido);
+```
 
 #### Níveis de Risco (`TAefosMCPRiskLevel`)
 
@@ -1311,11 +1339,11 @@ Demonstração interativa e visual rica para Delphi VCL:
   - Sem provedor de IA instalado o demo **continua abrindo e servindo MCP**: o chat
     avisa o que falta em uma linha, sem diálogo modal e sem exceção na tela.
 
-### AefosComponentsTests (Suite com 29 Cenários)
+### AefosComponentsTests (Suite com 30 Cenários)
 
 Suite completa de testes automatizados com cobertura rigorosa de regressão:
 - Localização: `components\tests\AefosComponentsTests.dpr`
-- 29 Cenários de teste integrados:
+- 30 Cenários de teste integrados:
   1. `Test 1`: Handshake, ping, unknown method, parse error...
   2. `Test 2`: TAefosMCPToolSet + validation + exceptions...
   3. `Test 3`: Component lifecycle safety (both destruction orders)...
@@ -1345,11 +1373,12 @@ Suite completa de testes automatizados com cobertura rigorosa de regressão:
   27. `Test 29`: JSON string vs number, caller-scoped RequirePriorTool, and network binding guard...
   28. `Test 30`: Stdio transport (framing, UTF-8, auth, stop, real child process, provisioning)...
   29. `Test 31`: Tool results (multiple contents, audio, links, structured content, output schema, annotations)...
+  30. `Test 32`: Rich schemas (enum, array items, nested objects, typed defaults)...
 
 #### Totais Provados e Medidos em Teste
 
-- **Delphi 13 e Delphi 12 (Win32)**: **1058/1058** asserções aprovadas.
-- **FPC 3.2.2 i386 e x86_64**: **1058/1058** asserções aprovadas.
+- **Delphi 13 e Delphi 12 (Win32)**: **1153/1153** asserções aprovadas.
+- **FPC 3.2.2 i386 e x86_64**: **1153/1153** asserções aprovadas.
 
 ---
 

@@ -37,6 +37,12 @@ that relied on that must set a token, or set `AllowUnauthenticatedNetwork`.**
 
 ### Added
 
+- Components Suite: **rich parameter and output schemas** (JSON Schema / MCP
+  2025-06-18). `TAefosMCPParamItem` adds `ItemType`, `EnumValues`, `Properties`,
+  and `BuildSchema`; `Aefos.Comp.MCP.Fluent` adds `.Enum(...)`, `.ArrayOf(...)`,
+  `.Field(...)`, and `.EndObject`; and `TAefosMCPEngine` validates nested
+  objects, array `items`, and `enum` constraints recursively with full paths
+  for both arguments and `structuredContent` (depth limit 32).
 - Components Suite: **rich tool results and tool metadata** (MCP 2025-06-18).
   `TAefosMCPToolResult` now supports multiple content items (`AddText`,
   `AddImage`, `AddAudio`, `AddResourceLink`, `AddEmbeddedText`,
@@ -59,6 +65,10 @@ that relied on that must set a token, or set `AllowUnauthenticatedNetwork`.**
 
 ### Fixed
 
+- Components Suite: parameter `default` values were always emitted as JSON
+  strings in `inputSchema` / `outputSchema`, so numeric, boolean, array, and
+  object defaults were announced with the wrong JSON type. They are now parsed
+  and emitted with the parameter's declared type (locale-independent).
 - Components Suite: the README quick start used a unit that no longer exists and
   did not compile. It now shows the fluent registration.
 - Components Suite: on Delphi 12 a number was accepted where a tool requires a

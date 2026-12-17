@@ -12,6 +12,8 @@ var
   I: Integer;
   LProc: TAefosTestProc;
 begin
+  if RunStdioChildIfRequested then
+    Exit;
   {$IFNDEF FPC}
   ReportMemoryLeaksOnShutdown := True;
   {$ENDIF}

@@ -10,6 +10,7 @@ interface
 uses
   Aefos.Compat.Json, Aefos.Compat.JsonFormat, Aefos.Comp.MCP.Types, 
   Aefos.Comp.MCP.Engine, Aefos.Comp.MCP.Transport.Http, 
+  Aefos.Comp.MCP.Transport.Stdio, 
   Aefos.Comp.MCP.Provision, Aefos.Comp.MCP.Guards, Aefos.Comp.MCP.Server, 
   Aefos.Comp.MCP.ToolSet, Aefos.Comp.MCP.Fluent, Aefos.Comp.MCP.Json, 
   Aefos.Comp.MCP.Resources, Aefos.Comp.AI.Types, Aefos.Comp.AI.HttpClient, 

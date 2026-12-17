@@ -10,6 +10,7 @@ uses
   Aefos.Comp.MCP.Types,
   Aefos.Comp.MCP.Engine,
   Aefos.Comp.MCP.Transport.Http,
+  Aefos.Comp.MCP.Transport.Stdio,
   Aefos.Comp.MCP.Provision;
 
 type
@@ -39,6 +40,8 @@ type
     FAllowedOrigins: string;
     FAuthToken: string;
     FAllowUnauthenticatedNetwork: Boolean;
+    FTransportKind: TAefosMCPTransportKind;
+    FStdioArguments: TStrings;
     FActive: Boolean;
     FStreamedActive: Boolean;
     FMarshalToMainThread: Boolean;
@@ -54,6 +57,7 @@ type
     procedure SetHost(const AValue: string);
     procedure SetPort(AValue: Word);
     procedure SetEndpointPath(const AValue: string);
+    procedure SetStdioArguments(const AValue: TStrings);
     procedure SetActive(AValue: Boolean);
     procedure SetPermissionPolicy(AValue: TAefosMCPPermissionPolicy);
     procedure SetOnRequestPermission(const AValue: TAefosMCPRequestPermissionEvent);
@@ -73,6 +77,7 @@ type
     destructor Destroy; override;
     procedure Start;
     procedure Stop;
+    procedure RunUntilClosed;
     procedure ValidateRegisteredTools;
     procedure RegisterTool(const ATool: IAefosMCPTool);
     procedure UnregisterTool(const AName: string);
@@ -101,6 +106,8 @@ type
     property AllowedOrigins: string read FAllowedOrigins write FAllowedOrigins;
     property AuthToken: string read FAuthToken write FAuthToken;
     property AllowUnauthenticatedNetwork: Boolean read FAllowUnauthenticatedNetwork write FAllowUnauthenticatedNetwork default False;
+    property TransportKind: TAefosMCPTransportKind read FTransportKind write FTransportKind default mtkHttp;
+    property StdioArguments: TStrings read FStdioArguments write SetStdioArguments;
     property Active: Boolean read GetActive write SetActive default False;
     property MarshalToMainThread: Boolean read FMarshalToMainThread write FMarshalToMainThread default True;
     property PermissionPolicy: TAefosMCPPermissionPolicy read FPermissionPolicy write SetPermissionPolicy default mppAllowAll;
@@ -228,6 +235,8 @@ begin
   FAllowedOrigins := '';
   FAuthToken := '';
   FAllowUnauthenticatedNetwork := False;
+  FTransportKind := mtkHttp;
+  FStdioArguments := TStringList.Create;
   FActive := False;
   FStreamedActive := False;
   FMarshalToMainThread := True;
@@ -273,6 +282,7 @@ begin
   FCustomTransport := nil;
   FActiveTransport := nil;
   FBridgeKeepAlive := nil;
+  FreeAndNil(FStdioArguments);
   inherited Destroy;
 end;
 
@@ -313,6 +323,14 @@ end;
 procedure TAefosMCPServer.SetEndpointPath(const AValue: string);
 begin
   FEndpointPath := AValue;
+end;
+
+procedure TAefosMCPServer.SetStdioArguments(const AValue: TStrings);
+begin
+  if Assigned(AValue) then
+    FStdioArguments.Assign(AValue)
+  else
+    FStdioArguments.Clear;
 end;
 
 function TAefosMCPServer.GetActive: Boolean;
@@ -374,6 +392,7 @@ end;
 procedure TAefosMCPServer.Start;
 var
   LHttp: TAefosMCPHttpTransport;
+  LStdio: TAefosMCPStdioTransport;
   LTransport: IAefosMCPTransport;
   LAuth: IAefosMCPAuthenticator;
 begin
@@ -383,14 +402,19 @@ begin
     Exit;
   end;
 
-  if Assigned(FActiveTransport) and FActiveTransport.IsRunning then
-    Exit;
+  if Assigned(FActiveTransport) then
+  begin
+    if FActiveTransport.IsRunning then
+      Exit;
+    FActiveTransport.Stop;
+    FActiveTransport := nil;
+  end;
 
   ValidateRegisteredTools;
 
-  if (not Assigned(FCustomTransport)) and (not IsLoopbackHost(FHost)) and
-    (FAuthToken = '') and (not Assigned(FOnAuthenticate)) and
-    (not FAllowUnauthenticatedNetwork) then
+  if (not Assigned(FCustomTransport)) and (FTransportKind = mtkHttp) and
+    (not IsLoopbackHost(FHost)) and (FAuthToken = '') and
+    (not Assigned(FOnAuthenticate)) and (not FAllowUnauthenticatedNetwork) then
   begin
     raise EAefosMCPInsecureBinding.CreateFmt(
       'Refusing to bind unauthenticated MCP server to non-loopback host "%s". ' +
@@ -400,6 +424,11 @@ begin
 
   if Assigned(FCustomTransport) then
     LTransport := FCustomTransport
+  else if FTransportKind = mtkStdio then
+  begin
+    LStdio := TAefosMCPStdioTransport.Create;
+    LTransport := LStdio;
+  end
   else
   begin
     LHttp := TAefosMCPHttpTransport.Create;
@@ -441,6 +470,17 @@ begin
   FActive := False;
 end;
 
+procedure TAefosMCPServer.RunUntilClosed;
+begin
+  while Active do
+  begin
+    if TThread.CurrentThread.ThreadID = MainThreadID then
+      CheckSynchronize(50)
+    else
+      Sleep(50);
+  end;
+end;
+
 procedure TAefosMCPServer.SetCustomTransport(const ATransport: IAefosMCPTransport);
 var
   LWasRunning: Boolean;
@@ -466,8 +506,12 @@ begin
   LKey := Trim(AKeyName);
   if LKey = '' then
     LKey := FServerName;
-  Result := TAefosMCPProvision.BuildClientConfigText(
-    ATarget, LKey, GetEndpointUrl, FAuthToken);
+  if FTransportKind = mtkStdio then
+    Result := TAefosMCPProvision.BuildStdioClientConfigText(
+      ATarget, LKey, ParamStr(0), FStdioArguments, FAuthToken)
+  else
+    Result := TAefosMCPProvision.BuildClientConfigText(
+      ATarget, LKey, GetEndpointUrl, FAuthToken);
 end;
 
 function TAefosMCPServer.InstallClientConfig(ATarget: TAefosMCPClientTarget;
@@ -478,8 +522,12 @@ begin
   LKey := Trim(AKeyName);
   if LKey = '' then
     LKey := FServerName;
-  Result := TAefosMCPProvision.InstallClientConfig(
-    ATarget, LKey, GetEndpointUrl, FAuthToken, ACustomFilePath);
+  if FTransportKind = mtkStdio then
+    Result := TAefosMCPProvision.InstallStdioClientConfig(
+      ATarget, LKey, ParamStr(0), FStdioArguments, FAuthToken, ACustomFilePath)
+  else
+    Result := TAefosMCPProvision.InstallClientConfig(
+      ATarget, LKey, GetEndpointUrl, FAuthToken, ACustomFilePath);
 end;
 
 procedure TAefosMCPServer.RegisterTool(const ATool: IAefosMCPTool);

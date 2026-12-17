@@ -23,21 +23,38 @@ type
     class function EscapeTomlString(const AValue: string): string; static;
     class function BuildServerEntryObject(ATarget: TAefosMCPClientTarget;
       const AEndpointUrl, AAuthToken: string): TJSONObject; static;
+    class function BuildStdioServerEntryObject(ATarget: TAefosMCPClientTarget;
+      const ACommand: string; AArguments: TStrings;
+      const AAuthToken: string): TJSONObject; static;
     class function BuildTomlSectionText(const AKeyName, AEndpointUrl,
       AAuthToken: string): string; static;
+    class function BuildStdioTomlSectionText(const AKeyName, ACommand: string;
+      AArguments: TStrings; const AAuthToken: string): string; static;
+    class function BuildJsonConfigText(const AKeyName: string;
+      AEntry: TJSONObject): string; static;
     class function ReadUtf8NoBom(const AFilePath: string): string; static;
     class procedure WriteUtf8NoBom(const AFilePath, AContent: string); static;
     class function MergeTomlConfig(const AExistingText, AKeyName,
       ASectionText: string): string; static;
+    class function InstallTomlConfig(const AKeyName, ASectionText,
+      ACustomFilePath: string): string; static;
+    class function InstallJsonConfig(const AKeyName: string;
+      AEntry: TJSONObject; const ACustomFilePath: string): string; static;
   public
     class function BuildEndpointUrl(const AHost: string; APort: Word;
       const AEndpointPath: string): string; static;
     class function ResolveDefaultConfigPath(ATarget: TAefosMCPClientTarget): string; static;
     class function BuildClientConfigText(ATarget: TAefosMCPClientTarget;
       const AKeyName, AEndpointUrl, AAuthToken: string): string; static;
+    class function BuildStdioClientConfigText(ATarget: TAefosMCPClientTarget;
+      const AKeyName, ACommand: string; AArguments: TStrings;
+      const AAuthToken: string): string; static;
     class function InstallClientConfig(ATarget: TAefosMCPClientTarget;
       const AKeyName, AEndpointUrl, AAuthToken: string;
       const ACustomFilePath: string = ''): string; static;
+    class function InstallStdioClientConfig(ATarget: TAefosMCPClientTarget;
+      const AKeyName, ACommand: string; AArguments: TStrings;
+      const AAuthToken: string; const ACustomFilePath: string = ''): string; static;
   end;
 
 implementation
@@ -128,6 +145,37 @@ begin
   end;
 end;
 
+class function TAefosMCPProvision.BuildStdioServerEntryObject(
+  ATarget: TAefosMCPClientTarget; const ACommand: string; AArguments: TStrings;
+  const AAuthToken: string): TJSONObject;
+var
+  LArgs: TJSONArray;
+  LEnv: TJSONObject;
+  LIdx: Integer;
+  LToken: string;
+begin
+  Result := TJSONObject.Create;
+  if ATarget <> mctAntigravity then
+    Result.AddPair('type', 'stdio');
+  Result.AddPair('command', ACommand);
+
+  LArgs := TJSONArray.Create;
+  if Assigned(AArguments) then
+  begin
+    for LIdx := 0 to AArguments.Count - 1 do
+      LArgs.Add(AArguments[LIdx]);
+  end;
+  Result.AddPair('args', LArgs);
+
+  LToken := Trim(AAuthToken);
+  if LToken <> '' then
+  begin
+    LEnv := TJSONObject.Create;
+    LEnv.AddPair('AEFOS_MCP_TOKEN', LToken);
+    Result.AddPair('env', LEnv);
+  end;
+end;
+
 class function TAefosMCPProvision.BuildTomlSectionText(const AKeyName,
   AEndpointUrl, AAuthToken: string): string;
 var
@@ -143,30 +191,82 @@ begin
       EscapeTomlString(LToken) + '" }' + sLineBreak;
 end;
 
-class function TAefosMCPProvision.BuildClientConfigText(
-  ATarget: TAefosMCPClientTarget; const AKeyName, AEndpointUrl,
-  AAuthToken: string): string;
+class function TAefosMCPProvision.BuildStdioTomlSectionText(const AKeyName,
+  ACommand: string; AArguments: TStrings; const AAuthToken: string): string;
+var
+  LKey: string;
+  LToken: string;
+  LArgsText: string;
+  LIdx: Integer;
+begin
+  LKey := NormalizeKeyName(AKeyName);
+  LToken := Trim(AAuthToken);
+
+  LArgsText := '';
+  if Assigned(AArguments) then
+  begin
+    for LIdx := 0 to AArguments.Count - 1 do
+    begin
+      if LIdx > 0 then
+        LArgsText := LArgsText + ', ';
+      LArgsText := LArgsText + '"' + EscapeTomlString(AArguments[LIdx]) + '"';
+    end;
+  end;
+
+  Result := '[mcp_servers.' + LKey + ']' + sLineBreak +
+    'command = "' + EscapeTomlString(ACommand) + '"' + sLineBreak +
+    'args = [' + LArgsText + ']' + sLineBreak;
+  if LToken <> '' then
+    Result := Result + 'env = { AEFOS_MCP_TOKEN = "' +
+      EscapeTomlString(LToken) + '" }' + sLineBreak;
+end;
+
+class function TAefosMCPProvision.BuildJsonConfigText(const AKeyName: string;
+  AEntry: TJSONObject): string;
 var
   LKey: string;
   LRoot: TJSONObject;
   LServers: TJSONObject;
 begin
   LKey := NormalizeKeyName(AKeyName);
-  if ATarget = mctCodex then
-  begin
-    Result := BuildTomlSectionText(LKey, AEndpointUrl, AAuthToken);
-    Exit;
-  end;
-
   LRoot := TJSONObject.Create;
   try
     LServers := TJSONObject.Create;
-    LServers.AddPair(LKey, BuildServerEntryObject(ATarget, AEndpointUrl, AAuthToken));
+    LServers.AddPair(LKey, AEntry);
+    AEntry := nil;
     LRoot.AddPair('mcpServers', LServers);
     Result := LRoot.Format(2) + sLineBreak;
   finally
+    AEntry.Free;
     LRoot.Free;
   end;
+end;
+
+class function TAefosMCPProvision.BuildClientConfigText(
+  ATarget: TAefosMCPClientTarget; const AKeyName, AEndpointUrl,
+  AAuthToken: string): string;
+var
+  LKey: string;
+begin
+  LKey := NormalizeKeyName(AKeyName);
+  if ATarget = mctCodex then
+    Result := BuildTomlSectionText(LKey, AEndpointUrl, AAuthToken)
+  else
+    Result := BuildJsonConfigText(LKey, BuildServerEntryObject(ATarget, AEndpointUrl, AAuthToken));
+end;
+
+class function TAefosMCPProvision.BuildStdioClientConfigText(
+  ATarget: TAefosMCPClientTarget; const AKeyName, ACommand: string;
+  AArguments: TStrings; const AAuthToken: string): string;
+var
+  LKey: string;
+begin
+  LKey := NormalizeKeyName(AKeyName);
+  if ATarget = mctCodex then
+    Result := BuildStdioTomlSectionText(LKey, ACommand, AArguments, AAuthToken)
+  else
+    Result := BuildJsonConfigText(LKey,
+      BuildStdioServerEntryObject(ATarget, ACommand, AArguments, AAuthToken));
 end;
 
 class function TAefosMCPProvision.ReadUtf8NoBom(const AFilePath: string): string;
@@ -221,7 +321,10 @@ end;
 class function TAefosMCPProvision.MergeTomlConfig(const AExistingText,
   AKeyName, ASectionText: string): string;
 var
+  LKey: string;
   LTargetHeader: string;
+  LEnvHeader: string;
+  LHeadersHeader: string;
   LLines: TStringList;
   LOut: TStringList;
   LIdx: Integer;
@@ -231,7 +334,10 @@ var
   LSecLines: TStringList;
   LJ: Integer;
 begin
-  LTargetHeader := '[mcp_servers.' + NormalizeKeyName(AKeyName) + ']';
+  LKey := NormalizeKeyName(AKeyName);
+  LTargetHeader := '[mcp_servers.' + LKey + ']';
+  LEnvHeader := '[mcp_servers.' + LKey + '.env]';
+  LHeadersHeader := '[mcp_servers.' + LKey + '.http_headers]';
   if Trim(AExistingText) = '' then
   begin
     Result := ASectionText;
@@ -264,6 +370,12 @@ begin
             LReplaced := True;
           end;
           Continue;
+        end
+        else if (LTrimmed = LEnvHeader) or (LTrimmed = LHeadersHeader) then
+        begin
+          // Drop legacy sub-tables that duplicate inline keys.
+          LInTarget := True;
+          Continue;
         end;
       end;
 
@@ -287,9 +399,27 @@ begin
   end;
 end;
 
-class function TAefosMCPProvision.InstallClientConfig(
-  ATarget: TAefosMCPClientTarget; const AKeyName, AEndpointUrl,
-  AAuthToken: string; const ACustomFilePath: string): string;
+class function TAefosMCPProvision.InstallTomlConfig(const AKeyName,
+  ASectionText, ACustomFilePath: string): string;
+var
+  LPath: string;
+  LKey: string;
+  LExisting: string;
+  LOutText: string;
+begin
+  LKey := NormalizeKeyName(AKeyName);
+  LPath := Trim(ACustomFilePath);
+  if LPath = '' then
+    LPath := ResolveDefaultConfigPath(mctCodex);
+
+  LExisting := ReadUtf8NoBom(LPath);
+  LOutText := MergeTomlConfig(LExisting, LKey, ASectionText);
+  WriteUtf8NoBom(LPath, LOutText);
+  Result := LPath;
+end;
+
+class function TAefosMCPProvision.InstallJsonConfig(const AKeyName: string;
+  AEntry: TJSONObject; const ACustomFilePath: string): string;
 var
   LPath: string;
   LKey: string;
@@ -302,21 +432,10 @@ var
 begin
   LKey := NormalizeKeyName(AKeyName);
   LPath := Trim(ACustomFilePath);
-  if LPath = '' then
-    LPath := ResolveDefaultConfigPath(ATarget);
-
-  LExisting := ReadUtf8NoBom(LPath);
-
-  if ATarget = mctCodex then
-  begin
-    LOutText := MergeTomlConfig(LExisting, LKey,
-      BuildTomlSectionText(LKey, AEndpointUrl, AAuthToken));
-    WriteUtf8NoBom(LPath, LOutText);
-    Exit(LPath);
-  end;
 
   LRoot := nil;
   try
+    LExisting := ReadUtf8NoBom(LPath);
     if Trim(LExisting) <> '' then
     begin
       LRootVal := TJSONObject.ParseJSONValue(LExisting);
@@ -343,14 +462,57 @@ begin
     end;
 
     LServers.RemovePair(LKey).Free;
-    LServers.AddPair(LKey, BuildServerEntryObject(ATarget, AEndpointUrl, AAuthToken));
+    LServers.AddPair(LKey, AEntry);
+    AEntry := nil;
 
     LOutText := LRoot.Format(2) + sLineBreak;
     WriteUtf8NoBom(LPath, LOutText);
     Result := LPath;
   finally
+    AEntry.Free;
     LRoot.Free;
   end;
+end;
+
+class function TAefosMCPProvision.InstallClientConfig(
+  ATarget: TAefosMCPClientTarget; const AKeyName, AEndpointUrl,
+  AAuthToken: string; const ACustomFilePath: string): string;
+var
+  LKey: string;
+  LPath: string;
+begin
+  LKey := NormalizeKeyName(AKeyName);
+  LPath := Trim(ACustomFilePath);
+  if LPath = '' then
+    LPath := ResolveDefaultConfigPath(ATarget);
+
+  if ATarget = mctCodex then
+    Result := InstallTomlConfig(LKey,
+      BuildTomlSectionText(LKey, AEndpointUrl, AAuthToken), LPath)
+  else
+    Result := InstallJsonConfig(LKey,
+      BuildServerEntryObject(ATarget, AEndpointUrl, AAuthToken), LPath);
+end;
+
+class function TAefosMCPProvision.InstallStdioClientConfig(
+  ATarget: TAefosMCPClientTarget; const AKeyName, ACommand: string;
+  AArguments: TStrings; const AAuthToken: string;
+  const ACustomFilePath: string): string;
+var
+  LKey: string;
+  LPath: string;
+begin
+  LKey := NormalizeKeyName(AKeyName);
+  LPath := Trim(ACustomFilePath);
+  if LPath = '' then
+    LPath := ResolveDefaultConfigPath(ATarget);
+
+  if ATarget = mctCodex then
+    Result := InstallTomlConfig(LKey,
+      BuildStdioTomlSectionText(LKey, ACommand, AArguments, AAuthToken), LPath)
+  else
+    Result := InstallJsonConfig(LKey,
+      BuildStdioServerEntryObject(ATarget, ACommand, AArguments, AAuthToken), LPath);
 end;
 
 end.

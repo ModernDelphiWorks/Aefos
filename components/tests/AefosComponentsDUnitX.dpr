@@ -44,6 +44,7 @@ type
     [Test] procedure Case27_ConversationLayerAndAttachments;
     [Test] procedure Case28_OriginSessionPrincipal;
     [Test] procedure Case29_CallerScopeAndExposure;
+    [Test] procedure Case30_StdioTransport;
   end;
 
 procedure TAefosComponentsFixture.RunCase(const AIndex: Integer);
@@ -197,12 +198,19 @@ begin
   RunCase(26);
 end;
 
+procedure TAefosComponentsFixture.Case30_StdioTransport;
+begin
+  RunCase(27);
+end;
+
 var
   LRunner: ITestRunner;
   LResults: IRunResults;
   LLogger: ITestLogger;
   LNUnitLogger: ITestLogger;
 begin
+  if RunStdioChildIfRequested then
+    Exit;
   try
     ReportMemoryLeaksOnShutdown := True;
     TDUnitX.CheckCommandLine;

@@ -23,6 +23,7 @@ uses
   Aefos.Comp.MCP.Types,
   Aefos.Comp.MCP.Engine,
   Aefos.Comp.MCP.Transport.Http,
+  Aefos.Comp.MCP.Transport.Stdio,
   Aefos.Comp.MCP.Provision,
   Aefos.Comp.MCP.Guards,
   Aefos.Comp.MCP.Server,
@@ -62,6 +63,7 @@ type
 function TestCaseCount: Integer;
 function TestCaseName(const AIndex: Integer): string;
 function TestCaseProc(const AIndex: Integer): TAefosTestProc;
+function RunStdioChildIfRequested: Boolean;
 
 implementation
 
@@ -6559,9 +6561,1206 @@ begin
   end;
 end;
 
+type
+  TStdioPipeReader = class
+  private
+    FReadHandle: THandle;
+    FBuffer: TBytes;
+    FLen: Integer;
+    function TryPopLine(out ALine: string): Boolean;
+  public
+    constructor Create(AReadHandle: THandle);
+    function ReadLine(out ALine: string; ATimeoutMs: Cardinal = 3000): Boolean;
+  end;
+
+  TStdioTestHost = class
+  public
+    ToolExecutedCount: Integer;
+    AuthCalledCount: Integer;
+    AuthAllow: Boolean;
+    PermissionAskCount: Integer;
+    ExecutedThreadId: TThreadID;
+    EnteredToolEvent: THandle;
+    SelfStopServer: TAefosMCPServer;
+    procedure OnEchoTool(Sender: TObject; const AParams: TJSONObject;
+      const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+    procedure OnMultilineTool(Sender: TObject; const AParams: TJSONObject;
+      const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+    procedure OnCountedTool(Sender: TObject; const AParams: TJSONObject;
+      const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+    procedure OnDestructiveTool(Sender: TObject; const AParams: TJSONObject;
+      const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+    procedure OnThreadCheckTool(Sender: TObject; const AParams: TJSONObject;
+      const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+    procedure OnMarshalWaitTool(Sender: TObject; const AParams: TJSONObject;
+      const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+    procedure OnSelfStopTool(Sender: TObject; const AParams: TJSONObject;
+      const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+    procedure OnMainThreadNoop;
+    procedure OnAuthenticate(Sender: TObject; const ARequest: TAefosMCPRequestContext;
+      var APrincipal: string; var AAllowed: Boolean);
+    procedure OnRequestPermission(Sender: TObject; const AToolName: string;
+      ARiskLevel: TAefosMCPRiskLevel; const AParams: TJSONObject;
+      const AContext: IAefosMCPToolContext; var ADecision: TAefosMCPPermissionDecision);
+    procedure OnNoisyChildTool(Sender: TObject; const AParams: TJSONObject;
+      const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+  end;
+
+  PStdioHandle = ^THandle;
+
+  TStdioMarshalDriverThread = class(TThread)
+  private
+    FInWritePtr: PStdioHandle;
+    FOutRead: THandle;
+    FResponseLine: string;
+    FGotResponse: Boolean;
+  protected
+    procedure Execute; override;
+  public
+    constructor Create(AInWritePtr: PStdioHandle; AOutRead: THandle);
+    property ResponseLine: string read FResponseLine;
+    property GotResponse: Boolean read FGotResponse;
+  end;
+
+{$IF not Declared(GetTickCount64)}
+function GetTickCount64: UInt64; stdcall; external 'kernel32.dll' name 'GetTickCount64';
+{$IFEND}
+
+function WriteAllPipeBytes(AHandle: THandle; const ABytes: TBytes): Boolean;
+var
+  LOffset: Integer;
+  LRem: Integer;
+  LWritten: DWORD;
+begin
+  Result := True;
+  LOffset := 0;
+  LRem := Length(ABytes);
+  while LRem > 0 do
+  begin
+    LWritten := 0;
+    if not WriteFile(AHandle, ABytes[LOffset], DWORD(LRem), LWritten, nil) then
+      Exit(False);
+    if LWritten = 0 then
+      Exit(False);
+    Inc(LOffset, Integer(LWritten));
+    Dec(LRem, Integer(LWritten));
+  end;
+end;
+
+function WriteUtf8PipeLine(AHandle: THandle; const ALine: string): Boolean;
+var
+  LBytes: TBytes;
+begin
+  LBytes := TEncoding.UTF8.GetBytes(ALine + #10);
+  Result := WriteAllPipeBytes(AHandle, LBytes);
+end;
+
+{ TStdioPipeReader }
+
+constructor TStdioPipeReader.Create(AReadHandle: THandle);
+begin
+  inherited Create;
+  FReadHandle := AReadHandle;
+  SetLength(FBuffer, 0);
+  FLen := 0;
+end;
+
+function TStdioPipeReader.TryPopLine(out ALine: string): Boolean;
+var
+  LIdx: Integer;
+  LEnd: Integer;
+  LRem: Integer;
+begin
+  Result := False;
+  ALine := '';
+  for LIdx := 0 to FLen - 1 do
+  begin
+    if FBuffer[LIdx] = 10 then
+    begin
+      LEnd := LIdx;
+      if (LEnd > 0) and (FBuffer[LEnd - 1] = 13) then
+        Dec(LEnd);
+      if LEnd > 0 then
+        ALine := TEncoding.UTF8.GetString(FBuffer, 0, LEnd)
+      else
+        ALine := '';
+      LRem := FLen - (LIdx + 1);
+      if LRem > 0 then
+        Move(FBuffer[LIdx + 1], FBuffer[0], LRem);
+      FLen := LRem;
+      Exit(True);
+    end;
+  end;
+end;
+
+function TStdioPipeReader.ReadLine(out ALine: string; ATimeoutMs: Cardinal): Boolean;
+var
+  LDeadline: UInt64;
+  LAvail: DWORD;
+  LChunk: array[0..4095] of Byte;
+  LToRead: DWORD;
+  LRead: DWORD;
+begin
+  if TryPopLine(ALine) then
+    Exit(True);
+
+  LDeadline := GetTickCount64 + ATimeoutMs;
+  while GetTickCount64 <= LDeadline do
+  begin
+    LAvail := 0;
+    if not PeekNamedPipe(FReadHandle, nil, 0, nil, @LAvail, nil) then
+      Break;
+    if LAvail > 0 then
+    begin
+      LToRead := LAvail;
+      if LToRead > SizeOf(LChunk) then
+        LToRead := SizeOf(LChunk);
+      LRead := 0;
+      if (not ReadFile(FReadHandle, LChunk[0], LToRead, LRead, nil)) or (LRead = 0) then
+        Break;
+      if FLen + Integer(LRead) > Length(FBuffer) then
+        SetLength(FBuffer, FLen + Integer(LRead) + 1024);
+      Move(LChunk[0], FBuffer[FLen], Integer(LRead));
+      Inc(FLen, Integer(LRead));
+      if TryPopLine(ALine) then
+        Exit(True);
+    end
+    else if TThread.CurrentThread.ThreadID = MainThreadID then
+      CheckSynchronize(5) // the handler may be marshaled to this very thread
+    else
+      Sleep(5);
+  end;
+  Result := False;
+end;
+
+{ TStdioTestHost }
+
+procedure TStdioTestHost.OnEchoTool(Sender: TObject; const AParams: TJSONObject;
+  const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+begin
+  AResult := TAefosMCPToolResult.Text(AContext.AsString('text'));
+end;
+
+procedure TStdioTestHost.OnMultilineTool(Sender: TObject; const AParams: TJSONObject;
+  const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+begin
+  AResult := TAefosMCPToolResult.Text('line1'#13#10'line2'#10'line3');
+end;
+
+procedure TStdioTestHost.OnCountedTool(Sender: TObject; const AParams: TJSONObject;
+  const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+begin
+  Inc(ToolExecutedCount);
+  AResult := TAefosMCPToolResult.Text('principal=' + AContext.GetPrincipal);
+end;
+
+procedure TStdioTestHost.OnDestructiveTool(Sender: TObject; const AParams: TJSONObject;
+  const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+begin
+  AResult := TAefosMCPToolResult.Text('wiped');
+end;
+
+procedure TStdioTestHost.OnThreadCheckTool(Sender: TObject; const AParams: TJSONObject;
+  const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+begin
+  ExecutedThreadId := TThread.CurrentThread.ThreadID;
+  AResult := TAefosMCPToolResult.Text('ok');
+end;
+
+procedure TStdioTestHost.OnMainThreadNoop;
+begin
+  // Deliberately empty; executed via Synchronize on main thread.
+end;
+
+procedure TStdioTestHost.OnMarshalWaitTool(Sender: TObject; const AParams: TJSONObject;
+  const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+begin
+  if EnteredToolEvent <> 0 then
+    SetEvent(EnteredToolEvent);
+  AContext.MarshalToMainThread(OnMainThreadNoop);
+  AResult := TAefosMCPToolResult.Text('marshaled');
+end;
+
+procedure TStdioTestHost.OnSelfStopTool(Sender: TObject; const AParams: TJSONObject;
+  const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+begin
+  if Assigned(SelfStopServer) then
+  begin
+    SelfStopServer.Stop;
+    SelfStopServer.SetCustomTransport(nil);
+  end;
+  AResult := TAefosMCPToolResult.Text('self-stopped');
+end;
+
+procedure TStdioTestHost.OnAuthenticate(Sender: TObject;
+  const ARequest: TAefosMCPRequestContext; var APrincipal: string;
+  var AAllowed: Boolean);
+begin
+  Inc(AuthCalledCount);
+  AAllowed := AuthAllow;
+  if AAllowed then
+    APrincipal := 'custom-user';
+end;
+
+procedure TStdioTestHost.OnRequestPermission(Sender: TObject;
+  const AToolName: string; ARiskLevel: TAefosMCPRiskLevel;
+  const AParams: TJSONObject; const AContext: IAefosMCPToolContext;
+  var ADecision: TAefosMCPPermissionDecision);
+begin
+  Inc(PermissionAskCount);
+  ADecision := mpdAllowSession;
+end;
+
+procedure TStdioTestHost.OnNoisyChildTool(Sender: TObject;
+  const AParams: TJSONObject; const AContext: IAefosMCPToolContext;
+  var AResult: TAefosMCPToolResult);
+begin
+  WriteLn('NOISE');
+  Flush(Output);
+  AResult := TAefosMCPToolResult.Text('quiet');
+end;
+
+{ TStdioMarshalDriverThread }
+
+constructor TStdioMarshalDriverThread.Create(AInWritePtr: PStdioHandle;
+  AOutRead: THandle);
+begin
+  FInWritePtr := AInWritePtr;
+  FOutRead := AOutRead;
+  FResponseLine := '';
+  FGotResponse := False;
+  inherited Create(False);
+end;
+
+procedure TStdioMarshalDriverThread.Execute;
+var
+  LReader: TStdioPipeReader;
+begin
+  LReader := TStdioPipeReader.Create(FOutRead);
+  try
+    if Assigned(FInWritePtr) and (FInWritePtr^ <> 0) then
+    begin
+      WriteUtf8PipeLine(FInWritePtr^,
+        '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"thread_check","arguments":{}}}');
+      FGotResponse := LReader.ReadLine(FResponseLine, 3000);
+    end;
+  finally
+    LReader.Free;
+    if Assigned(FInWritePtr) and (FInWritePtr^ <> 0) then
+    begin
+      CloseHandle(FInWritePtr^);
+      FInWritePtr^ := 0;
+    end;
+  end;
+end;
+
+function RunStdioChildIfRequested: Boolean;
+var
+  LServer: TAefosMCPServer;
+  LToolSet: TAefosMCPToolSet;
+  LHost: TStdioTestHost;
+  LToken: string;
+begin
+  if not SameText(ParamStr(1), '--mcp-stdio-child') then
+    Exit(False);
+
+  Result := True;
+  LHost := TStdioTestHost.Create;
+  LServer := TAefosMCPServer.Create(nil);
+  LToolSet := TAefosMCPToolSet.Create(nil);
+  try
+    LServer.ServerName := 'ChildStdioServer';
+    LServer.TransportKind := mtkStdio;
+    LToken := SysUtils.GetEnvironmentVariable('AEFOS_TEST_STDIO_SERVER_TOKEN');
+    LServer.AuthToken := LToken;
+    LToolSet.Server := LServer;
+    LToolSet.Fluent
+      .Add('noisy', 'Writes stray output to stdout and returns quiet')
+        .Risk(mrlReadOnly)
+        .Execute(LHost.OnNoisyChildTool);
+
+    LServer.Start;
+    LServer.RunUntilClosed;
+    LServer.Stop;
+  finally
+    LToolSet.Free;
+    LServer.Free;
+    LHost.Free;
+  end;
+end;
+
+procedure CreateTestPipes(out AInRead, AInWrite, AOutRead, AOutWrite: THandle);
+begin
+  AInRead := 0;
+  AInWrite := 0;
+  AOutRead := 0;
+  AOutWrite := 0;
+  if not CreatePipe(AInRead, AInWrite, nil, 0) then
+    raise Exception.Create('CreatePipe(in) failed');
+  if not CreatePipe(AOutRead, AOutWrite, nil, 0) then
+  begin
+    CloseHandle(AInRead);
+    CloseHandle(AInWrite);
+    raise Exception.Create('CreatePipe(out) failed');
+  end;
+end;
+
+procedure CloseTestPipes(var AInRead, AInWrite, AOutRead, AOutWrite: THandle);
+begin
+  if AInRead <> 0 then begin CloseHandle(AInRead); AInRead := 0; end;
+  if AInWrite <> 0 then begin CloseHandle(AInWrite); AInWrite := 0; end;
+  if AOutRead <> 0 then begin CloseHandle(AOutRead); AOutRead := 0; end;
+  if AOutWrite <> 0 then begin CloseHandle(AOutWrite); AOutWrite := 0; end;
+end;
+
+procedure Test30_StdioTransport;
+var
+  LInRead, LInWrite, LOutRead, LOutWrite: THandle;
+  LTransport: TAefosMCPStdioTransport;
+  LServer: TAefosMCPServer;
+  LToolSet: TAefosMCPToolSet;
+  LHost: TStdioTestHost;
+  LReader: TStdioPipeReader;
+  LLine: string;
+  LLine2: string;
+  LJson: TJSONValue;
+  LBytes: TBytes;
+  LPrefixBytes: TBytes;
+  LSuffixBytes: TBytes;
+  LPart1: TBytes;
+  LPart2: TBytes;
+  LUtf8Payload: TBytes;
+  LIdx: Integer;
+  LOversized: string;
+  LStartTick: UInt64;
+  LElapsed: UInt64;
+  LDriver: TStdioMarshalDriverThread;
+  LArgs: TStringList;
+  LCfgText: string;
+  LTarg: TAefosMCPClientTarget;
+  LTargVal: TJSONValue;
+  LMergedToml: string;
+  LAcp: TAefosACPStdioTransport;
+  LErr: string;
+  LChildLine: string;
+  LChildArgs: string;
+  LChildLine2: string;
+  LGotNoisyResp: Boolean;
+  LChunkStr: string;
+  LJsonPath: string;
+  LEnvVars: TArray<TAefosAIHeader>;
+begin
+  WriteLn('Test 30: Stdio transport...');
+
+  // a) initialize, ping, notification gives no output
+  LHost := TStdioTestHost.Create;
+  LServer := TAefosMCPServer.Create(nil);
+  LToolSet := TAefosMCPToolSet.Create(nil);
+  CreateTestPipes(LInRead, LInWrite, LOutRead, LOutWrite);
+  LReader := TStdioPipeReader.Create(LOutRead);
+  try
+    LToolSet.Server := LServer;
+    LToolSet.Fluent
+      .Add('echo', 'Echo text')
+        .Param('text', 'Text').AsString.Required
+        .Risk(mrlReadOnly)
+        .Execute(LHost.OnEchoTool)
+      .Add('multiline', 'Returns multiline text')
+        .Risk(mrlReadOnly)
+        .Execute(LHost.OnMultilineTool);
+
+    LTransport := TAefosMCPStdioTransport.Create(LInRead, LOutWrite);
+    LServer.SetCustomTransport(LTransport);
+    LServer.Start;
+    try
+      WriteUtf8PipeLine(LInWrite, '{"jsonrpc":"2.0","id":1,"method":"initialize"}');
+      WriteUtf8PipeLine(LInWrite, '{"jsonrpc":"2.0","method":"notifications/initialized"}');
+      WriteUtf8PipeLine(LInWrite, '{"jsonrpc":"2.0","id":"p-2","method":"ping"}');
+
+      AssertTrue(LReader.ReadLine(LLine, 3000), '30a: initialize response received');
+      LJson := TJSONObject.ParseJSONValue(LLine);
+      try
+        AssertTrue(LJson is TJSONObject, '30a: initialize response is JSON object');
+        AssertEqualsInt(1, LJson.GetInteger('id', -1), '30a: initialize id=1');
+      finally
+        LJson.Free;
+      end;
+
+      AssertTrue(LReader.ReadLine(LLine, 3000), '30a: ping response received');
+      LJson := TJSONObject.ParseJSONValue(LLine);
+      try
+        AssertTrue(LJson is TJSONObject, '30a: ping response is JSON object');
+        AssertEquals('p-2', LJson.GetString('id', ''), '30a: ping id=p-2');
+      finally
+        LJson.Free;
+      end;
+
+      AssertTrue(not LReader.ReadLine(LLine, 100), '30a: notification produced no extra line');
+    finally
+      LServer.Stop;
+      LServer.SetCustomTransport(nil);
+    end;
+  finally
+    LReader.Free;
+    CloseTestPipes(LInRead, LInWrite, LOutRead, LOutWrite);
+    LToolSet.Free;
+    LServer.Free;
+    LHost.Free;
+  end;
+
+  // b) BOM, CRLF, blank lines, trailing line without #10 + EOF -> Active becomes False
+  LServer := TAefosMCPServer.Create(nil);
+  CreateTestPipes(LInRead, LInWrite, LOutRead, LOutWrite);
+  LReader := TStdioPipeReader.Create(LOutRead);
+  try
+    LTransport := TAefosMCPStdioTransport.Create(LInRead, LOutWrite);
+    LServer.SetCustomTransport(LTransport);
+    LServer.Start;
+    try
+      LBytes := TEncoding.UTF8.GetBytes(
+        #13#10 + '   '#13#10 +
+        '{"jsonrpc":"2.0","id":10,"method":"ping"}'#13#10 +
+        #10 +
+        '{"jsonrpc":"2.0","id":11,"method":"ping"}');
+      SetLength(LPart1, 3 + Length(LBytes));
+      LPart1[0] := $EF;
+      LPart1[1] := $BB;
+      LPart1[2] := $BF;
+      Move(LBytes[0], LPart1[3], Length(LBytes));
+      WriteAllPipeBytes(LInWrite, LPart1);
+      CloseHandle(LInWrite);
+      LInWrite := 0;
+
+      AssertTrue(LReader.ReadLine(LLine, 3000), '30b: first ping answered');
+      LJson := TJSONObject.ParseJSONValue(LLine);
+      try
+        AssertEqualsInt(10, LJson.GetInteger('id', -1), '30b: id=10');
+      finally
+        LJson.Free;
+      end;
+
+      AssertTrue(LReader.ReadLine(LLine, 3000), '30b: trailing line without LF answered');
+      LJson := TJSONObject.ParseJSONValue(LLine);
+      try
+        AssertEqualsInt(11, LJson.GetInteger('id', -1), '30b: id=11');
+      finally
+        LJson.Free;
+      end;
+
+      LStartTick := GetTickCount64;
+      while LServer.Active and (GetTickCount64 - LStartTick < 2000) do
+        Sleep(10);
+      AssertTrue(not LServer.Active, '30b: Active becomes False after EOF');
+    finally
+      LServer.Stop;
+      LServer.SetCustomTransport(nil);
+    end;
+  finally
+    LReader.Free;
+    CloseTestPipes(LInRead, LInWrite, LOutRead, LOutWrite);
+    LServer.Free;
+  end;
+
+  // c) Multibyte UTF-8 ("ção € 😀") split across two WriteFile calls with Sleep
+  LHost := TStdioTestHost.Create;
+  LServer := TAefosMCPServer.Create(nil);
+  LToolSet := TAefosMCPToolSet.Create(nil);
+  CreateTestPipes(LInRead, LInWrite, LOutRead, LOutWrite);
+  LReader := TStdioPipeReader.Create(LOutRead);
+  try
+    LToolSet.Server := LServer;
+    LToolSet.Fluent
+      .Add('echo', 'Echo text')
+        .Param('text', 'Text').AsString.Required
+        .Risk(mrlReadOnly)
+        .Execute(LHost.OnEchoTool);
+
+    LTransport := TAefosMCPStdioTransport.Create(LInRead, LOutWrite);
+    LServer.SetCustomTransport(LTransport);
+    LServer.Start;
+    try
+      LPrefixBytes := TEncoding.UTF8.GetBytes(
+        '{"jsonrpc":"2.0","id":20,"method":"tools/call","params":{"name":"echo","arguments":{"text":"');
+      // Explicit UTF-8 bytes for: "ção € 😀"
+      SetLength(LUtf8Payload, 13);
+      LUtf8Payload[0] := $C3; LUtf8Payload[1] := $A7; // ç
+      LUtf8Payload[2] := $C3; LUtf8Payload[3] := $A3; // ã
+      LUtf8Payload[4] := $6F;                         // o
+      LUtf8Payload[5] := $20;                         // ' '
+      LUtf8Payload[6] := $E2; LUtf8Payload[7] := $82; LUtf8Payload[8] := $AC; // €
+      LUtf8Payload[9] := $20;                         // ' '
+      LUtf8Payload[10] := $F0; LUtf8Payload[11] := $9F; LUtf8Payload[12] := $98; // first 3 bytes of 😀
+      SetLength(LSuffixBytes, 0);
+      LSuffixBytes := TEncoding.UTF8.GetBytes('"}}}'#10);
+
+      // Split right after $E2 (1st byte of €) and also test 😀 bytes
+      SetLength(LPart1, Length(LPrefixBytes) + 7);
+      Move(LPrefixBytes[0], LPart1[0], Length(LPrefixBytes));
+      Move(LUtf8Payload[0], LPart1[Length(LPrefixBytes)], 7);
+
+      SetLength(LPart2, 6 + 1 + Length(LSuffixBytes));
+      Move(LUtf8Payload[7], LPart2[0], 6);
+      LPart2[6] := $80; // 4th byte of 😀
+      Move(LSuffixBytes[0], LPart2[7], Length(LSuffixBytes));
+
+      WriteAllPipeBytes(LInWrite, LPart1);
+      Sleep(25);
+      WriteAllPipeBytes(LInWrite, LPart2);
+
+      AssertTrue(LReader.ReadLine(LLine, 3000), '30c: split UTF-8 response received');
+      LJson := TJSONObject.ParseJSONValue(LLine);
+      try
+        AssertTrue(LJson is TJSONObject, '30c: response is JSON');
+        SetLength(LUtf8Payload, 14);
+        LUtf8Payload[13] := $80; // 4th byte of the emoji
+        AssertEquals(TEncoding.UTF8.GetString(LUtf8Payload),
+          LJson.GetString('result.content[0].text', ''), '30c: exact UTF-8 round-trip');
+      finally
+        LJson.Free;
+      end;
+    finally
+      LServer.Stop;
+      LServer.SetCustomTransport(nil);
+    end;
+  finally
+    LReader.Free;
+    CloseTestPipes(LInRead, LInWrite, LOutRead, LOutWrite);
+    LToolSet.Free;
+    LServer.Free;
+    LHost.Free;
+  end;
+
+  // d) Invalid UTF-8 -> -32700; MaxFrameBytes lowered -> single -32700, next request works
+  LServer := TAefosMCPServer.Create(nil);
+  CreateTestPipes(LInRead, LInWrite, LOutRead, LOutWrite);
+  LReader := TStdioPipeReader.Create(LOutRead);
+  try
+    LTransport := TAefosMCPStdioTransport.Create(LInRead, LOutWrite);
+    LTransport.MaxFrameBytes := 64;
+    LServer.SetCustomTransport(LTransport);
+    LServer.Start;
+    try
+      SetLength(LBytes, 3);
+      LBytes[0] := $FF;
+      LBytes[1] := $FE;
+      LBytes[2] := 10;
+      WriteAllPipeBytes(LInWrite, LBytes);
+      WriteUtf8PipeLine(LInWrite, '{"jsonrpc":"2.0","id":30,"method":"ping"}');
+
+      AssertTrue(LReader.ReadLine(LLine, 3000), '30d: invalid UTF-8 error received');
+      LJson := TJSONObject.ParseJSONValue(LLine);
+      try
+        AssertEqualsInt(AEFOS_MCP_ERR_PARSE, LJson.GetInteger('error.code', 0), '30d: invalid UTF-8 -> -32700');
+      finally
+        LJson.Free;
+      end;
+
+      AssertTrue(LReader.ReadLine(LLine, 3000), '30d: ping after invalid UTF-8 received');
+      LJson := TJSONObject.ParseJSONValue(LLine);
+      try
+        AssertEqualsInt(30, LJson.GetInteger('id', -1), '30d: ping id=30');
+      finally
+        LJson.Free;
+      end;
+
+      // The same inside a JSON string: it must be refused, not silently replaced.
+      LBytes := TEncoding.UTF8.GetBytes('{"jsonrpc":"2.0","id":33,"method":"ping","p":"#"}'#10);
+      for LIdx := 0 to Length(LBytes) - 1 do
+        if LBytes[LIdx] = Ord('#') then
+          LBytes[LIdx] := $FF;
+      WriteAllPipeBytes(LInWrite, LBytes);
+      AssertTrue(LReader.ReadLine(LLine, 3000), '30d: invalid byte inside a string answered');
+      LJson := TJSONObject.ParseJSONValue(LLine);
+      try
+        AssertEqualsInt(AEFOS_MCP_ERR_PARSE, LJson.GetInteger('error.code', 0), '30d: invalid byte inside a string -> -32700');
+      finally
+        LJson.Free;
+      end;
+
+      LOversized := '{"jsonrpc":"2.0","id":31,"method":"ping","pad":"';
+      for LIdx := 1 to 120 do
+        LOversized := LOversized + 'a';
+      LOversized := LOversized + '"}';
+      WriteUtf8PipeLine(LInWrite, LOversized);
+      WriteUtf8PipeLine(LInWrite, '{"jsonrpc":"2.0","id":32,"method":"ping"}');
+
+      AssertTrue(LReader.ReadLine(LLine, 3000), '30d: oversized error received');
+      LJson := TJSONObject.ParseJSONValue(LLine);
+      try
+        AssertEqualsInt(AEFOS_MCP_ERR_PARSE, LJson.GetInteger('error.code', 0), '30d: oversized -> -32700');
+      finally
+        LJson.Free;
+      end;
+
+      AssertTrue(LReader.ReadLine(LLine, 3000), '30d: next request after oversized received');
+      LJson := TJSONObject.ParseJSONValue(LLine);
+      try
+        AssertEqualsInt(32, LJson.GetInteger('id', -1), '30d: exactly one -32700, next is id=32');
+      finally
+        LJson.Free;
+      end;
+
+      // Oversized line delivered in 3 writes with Sleep between them
+      LChunkStr := '{"jsonrpc":"2.0","id":33,"pad":"12345678901234567890';
+      WriteAllPipeBytes(LInWrite, TEncoding.UTF8.GetBytes(LChunkStr));
+      Sleep(15);
+      WriteAllPipeBytes(LInWrite, TEncoding.UTF8.GetBytes('123456789012345678901234567890'));
+      Sleep(15);
+      WriteAllPipeBytes(LInWrite, TEncoding.UTF8.GetBytes('12345678901234567890"}'#10));
+      WriteUtf8PipeLine(LInWrite, '{"jsonrpc":"2.0","id":34,"method":"ping"}');
+
+      AssertTrue(LReader.ReadLine(LLine, 3000), '30d: 3-write oversized error received');
+      LJson := TJSONObject.ParseJSONValue(LLine);
+      try
+        AssertEqualsInt(AEFOS_MCP_ERR_PARSE, LJson.GetInteger('error.code', 0), '30d: 3-write oversized -> -32700');
+      finally
+        LJson.Free;
+      end;
+
+      AssertTrue(LReader.ReadLine(LLine, 3000), '30d: ping after 3-write oversized received');
+      LJson := TJSONObject.ParseJSONValue(LLine);
+      try
+        AssertEqualsInt(34, LJson.GetInteger('id', -1), '30d: 3-write oversized emitted only one -32700, next is id=34');
+      finally
+        LJson.Free;
+      end;
+    finally
+      LServer.Stop;
+      LServer.SetCustomTransport(nil);
+    end;
+  finally
+    LReader.Free;
+    CloseTestPipes(LInRead, LInWrite, LOutRead, LOutWrite);
+    LServer.Free;
+  end;
+
+  // e) Tool result with line breaks comes out as a single line
+  LHost := TStdioTestHost.Create;
+  LServer := TAefosMCPServer.Create(nil);
+  LToolSet := TAefosMCPToolSet.Create(nil);
+  CreateTestPipes(LInRead, LInWrite, LOutRead, LOutWrite);
+  LReader := TStdioPipeReader.Create(LOutRead);
+  try
+    LToolSet.Server := LServer;
+    LToolSet.Fluent
+      .Add('multiline', 'Multiline result')
+        .Risk(mrlReadOnly)
+        .Execute(LHost.OnMultilineTool);
+
+    LTransport := TAefosMCPStdioTransport.Create(LInRead, LOutWrite);
+    LServer.SetCustomTransport(LTransport);
+    LServer.Start;
+    try
+      WriteUtf8PipeLine(LInWrite, '{"jsonrpc":"2.0","id":40,"method":"tools/call","params":{"name":"multiline","arguments":{}}}');
+      AssertTrue(LReader.ReadLine(LLine, 3000), '30e: multiline response received');
+      AssertTrue((Pos(#10, LLine) = 0) and (Pos(#13, LLine) = 0), '30e: response is a single line');
+      LJson := TJSONObject.ParseJSONValue(LLine);
+      try
+        AssertEqualsInt(40, LJson.GetInteger('id', -1), '30e: valid JSON id=40');
+      finally
+        LJson.Free;
+      end;
+      AssertTrue(not LReader.ReadLine(LLine2, 100), '30e: no second line emitted');
+    finally
+      LServer.Stop;
+      LServer.SetCustomTransport(nil);
+    end;
+  finally
+    LReader.Free;
+    CloseTestPipes(LInRead, LInWrite, LOutRead, LOutWrite);
+    LToolSet.Free;
+    LServer.Free;
+    LHost.Free;
+  end;
+
+  // f) Auth (OnAuthenticate, AuthToken + AccessToken, Session approval)
+  LHost := TStdioTestHost.Create;
+  LServer := TAefosMCPServer.Create(nil);
+  LToolSet := TAefosMCPToolSet.Create(nil);
+  CreateTestPipes(LInRead, LInWrite, LOutRead, LOutWrite);
+  LReader := TStdioPipeReader.Create(LOutRead);
+  try
+    LToolSet.Server := LServer;
+    LToolSet.Fluent
+      .Add('counted', 'Counted tool')
+        .Risk(mrlReadOnly)
+        .Execute(LHost.OnCountedTool)
+      .Add('wipe', 'Destructive tool')
+        .Risk(mrlDestructive)
+        .Execute(LHost.OnDestructiveTool);
+
+    LHost.AuthAllow := False;
+    LServer.OnAuthenticate := LHost.OnAuthenticate;
+    LTransport := TAefosMCPStdioTransport.Create(LInRead, LOutWrite);
+    LServer.SetCustomTransport(LTransport);
+    LServer.Start;
+    try
+      WriteUtf8PipeLine(LInWrite, '{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"counted","arguments":{}}}');
+      WriteUtf8PipeLine(LInWrite, '{"jsonrpc":"2.0","id":"req-7","method":"tools/call","params":{"name":"counted","arguments":{}}}');
+      AssertTrue(LReader.ReadLine(LLine, 3000), '30f: auth refusal num id');
+      LJson := TJSONObject.ParseJSONValue(LLine);
+      try
+        AssertEqualsInt(AEFOS_MCP_ERR_UNAUTHORIZED, LJson.GetInteger('error.code', 0), '30f: -32001 for num id');
+        AssertEqualsInt(7, LJson.GetInteger('id', -1), '30f: numeric id preserved');
+      finally
+        LJson.Free;
+      end;
+      AssertTrue(LReader.ReadLine(LLine, 3000), '30f: auth refusal str id');
+      LJson := TJSONObject.ParseJSONValue(LLine);
+      try
+        AssertEqualsInt(AEFOS_MCP_ERR_UNAUTHORIZED, LJson.GetInteger('error.code', 0), '30f: -32001 for str id');
+        AssertEquals('req-7', LJson.GetString('id', ''), '30f: string id preserved');
+      finally
+        LJson.Free;
+      end;
+      AssertEqualsInt(0, LHost.ToolExecutedCount, '30f: refused tool not executed');
+    finally
+      LServer.Stop;
+      LServer.SetCustomTransport(nil);
+    end;
+
+    // AuthToken = 'x' with AccessToken = '' (refused), then AccessToken = 'x' (accepted, principal 'bearer')
+    CloseTestPipes(LInRead, LInWrite, LOutRead, LOutWrite);
+    LReader.Free;
+    CreateTestPipes(LInRead, LInWrite, LOutRead, LOutWrite);
+    LReader := TStdioPipeReader.Create(LOutRead);
+    LServer.OnAuthenticate := nil;
+    LServer.AuthToken := 'x';
+    LTransport := TAefosMCPStdioTransport.Create(LInRead, LOutWrite);
+    LTransport.AccessToken := '';
+    LServer.SetCustomTransport(LTransport);
+    LServer.Start;
+    try
+      WriteUtf8PipeLine(LInWrite, '{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"counted","arguments":{}}}');
+      AssertTrue(LReader.ReadLine(LLine, 3000), '30f: empty AccessToken refused');
+      LJson := TJSONObject.ParseJSONValue(LLine);
+      try
+        AssertEqualsInt(AEFOS_MCP_ERR_UNAUTHORIZED, LJson.GetInteger('error.code', 0), '30f: empty AccessToken -> -32001');
+      finally
+        LJson.Free;
+      end;
+    finally
+      LServer.Stop;
+      LServer.SetCustomTransport(nil);
+    end;
+
+    CloseTestPipes(LInRead, LInWrite, LOutRead, LOutWrite);
+    LReader.Free;
+    CreateTestPipes(LInRead, LInWrite, LOutRead, LOutWrite);
+    LReader := TStdioPipeReader.Create(LOutRead);
+    LServer.PermissionPolicy := mppAskOnDestructive;
+    LServer.OnRequestPermission := LHost.OnRequestPermission;
+    LTransport := TAefosMCPStdioTransport.Create(LInRead, LOutWrite);
+    LTransport.AccessToken := 'x';
+    LServer.SetCustomTransport(LTransport);
+    LServer.Start;
+    try
+      WriteUtf8PipeLine(LInWrite, '{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"counted","arguments":{}}}');
+      AssertTrue(LReader.ReadLine(LLine, 3000), '30f: valid AccessToken accepted');
+      LJson := TJSONObject.ParseJSONValue(LLine);
+      try
+        AssertEquals('principal=bearer', LJson.GetString('result.content[0].text', ''), '30f: principal is bearer');
+      finally
+        LJson.Free;
+      end;
+
+      WriteUtf8PipeLine(LInWrite, '{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"wipe","arguments":{}}}');
+      WriteUtf8PipeLine(LInWrite, '{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"wipe","arguments":{}}}');
+      AssertTrue(LReader.ReadLine(LLine, 3000), '30f: destructive 1st call');
+      AssertTrue(LReader.ReadLine(LLine2, 3000), '30f: destructive 2nd call');
+      AssertEqualsInt(1, LHost.PermissionAskCount, '30f: session approval asked only once');
+    finally
+      LServer.Stop;
+      LServer.SetCustomTransport(nil);
+    end;
+  finally
+    LReader.Free;
+    CloseTestPipes(LInRead, LInWrite, LOutRead, LOutWrite);
+    LToolSet.Free;
+    LServer.Free;
+    LHost.Free;
+  end;
+
+  // g) Stop while blocked (< 2s) + restart on new pipes; MarshalToMainThread + RunUntilClosed; Stop while handler waits for main thread
+  LHost := TStdioTestHost.Create;
+  LHost.EnteredToolEvent := CreateEvent(nil, True, False, nil);
+  LServer := TAefosMCPServer.Create(nil);
+  LToolSet := TAefosMCPToolSet.Create(nil);
+  CreateTestPipes(LInRead, LInWrite, LOutRead, LOutWrite);
+  try
+    LToolSet.Server := LServer;
+    LToolSet.Fluent
+      .Add('thread_check', 'Checks current thread')
+        .Risk(mrlReadOnly)
+        .Execute(LHost.OnThreadCheckTool)
+      .Add('marshal_wait', 'Waits for main thread')
+        .Risk(mrlReadOnly)
+        .Execute(LHost.OnMarshalWaitTool);
+
+    LTransport := TAefosMCPStdioTransport.Create(LInRead, LOutWrite);
+    LServer.SetCustomTransport(LTransport);
+    LServer.Start;
+    LStartTick := GetTickCount64;
+    LServer.Stop;
+    LElapsed := GetTickCount64 - LStartTick;
+    AssertTrue(LElapsed < 2000, Format('30g: Stop while blocked in ReadFile took %d ms (< 2000)', [LElapsed]));
+    LServer.SetCustomTransport(nil);
+    CloseTestPipes(LInRead, LInWrite, LOutRead, LOutWrite);
+
+    // Restart on new pipes + MarshalToMainThread = True with RunUntilClosed
+    CreateTestPipes(LInRead, LInWrite, LOutRead, LOutWrite);
+    LServer.MarshalToMainThread := True;
+    LTransport := TAefosMCPStdioTransport.Create(LInRead, LOutWrite);
+    LServer.SetCustomTransport(LTransport);
+    LServer.Start;
+    LDriver := TStdioMarshalDriverThread.Create(@LInWrite, LOutRead);
+    try
+      LServer.RunUntilClosed;
+      LDriver.WaitFor;
+      AssertTrue(LDriver.GotResponse, '30g: MarshalToMainThread response received');
+      AssertTrue(LHost.ExecutedThreadId = MainThreadID, '30g: tool executed on MainThreadID');
+    finally
+      LDriver.Free;
+      LServer.Stop;
+      LServer.SetCustomTransport(nil);
+    end;
+    CloseTestPipes(LInRead, LInWrite, LOutRead, LOutWrite);
+
+    // Stop while handler is waiting for main thread (must not deadlock)
+    CreateTestPipes(LInRead, LInWrite, LOutRead, LOutWrite);
+    ResetEvent(LHost.EnteredToolEvent);
+    LTransport := TAefosMCPStdioTransport.Create(LInRead, LOutWrite);
+    LServer.SetCustomTransport(LTransport);
+    LServer.Start;
+    try
+      WriteUtf8PipeLine(LInWrite, '{"jsonrpc":"2.0","id":50,"method":"tools/call","params":{"name":"marshal_wait","arguments":{}}}');
+      AssertTrue(WaitForSingleObject(LHost.EnteredToolEvent, 300) = WAIT_TIMEOUT,
+        '30g: handler is waiting for the main thread before Stop');
+      LStartTick := GetTickCount64;
+      LServer.Stop;
+      LElapsed := GetTickCount64 - LStartTick;
+      AssertTrue(LElapsed < 2000, '30g: Stop while handler waits on main thread did not deadlock');
+      AssertTrue(WaitForSingleObject(LHost.EnteredToolEvent, 0) = WAIT_OBJECT_0,
+        '30g: Stop let the waiting handler run');
+    finally
+      LServer.SetCustomTransport(nil);
+    end;
+    CloseTestPipes(LInRead, LInWrite, LOutRead, LOutWrite);
+
+    // Self-stop: tool calls Server.Stop itself, MarshalToMainThread = False, only server holds transport
+    CreateTestPipes(LInRead, LInWrite, LOutRead, LOutWrite);
+    LReader := TStdioPipeReader.Create(LOutRead);
+    try
+      LHost.SelfStopServer := LServer;
+      LServer.MarshalToMainThread := False;
+      LToolSet.Fluent
+        .Add('self_stop', 'Stops server from inside tool')
+          .Risk(mrlReadOnly)
+          .Execute(LHost.OnSelfStopTool);
+      LServer.SetCustomTransport(TAefosMCPStdioTransport.Create(LInRead, LOutWrite));
+      LServer.Start;
+      WriteUtf8PipeLine(LInWrite, '{"jsonrpc":"2.0","id":51,"method":"tools/call","params":{"name":"self_stop","arguments":{}}}');
+      AssertTrue(LReader.ReadLine(LLine, 3000), '30g: self-stop tool response arrived');
+      LJson := TJSONObject.ParseJSONValue(LLine);
+      try
+        AssertEquals('self-stopped', LJson.GetString('result.content[0].text', ''),
+          '30g: self-stop response text matches');
+      finally
+        LJson.Free;
+      end;
+      LStartTick := GetTickCount64;
+      while LServer.Active and (GetTickCount64 - LStartTick < 2000) do
+        Sleep(10);
+      AssertTrue(not LServer.Active, '30g: Active becomes False after self-stop');
+    finally
+      LReader.Free;
+      LServer.Stop;
+      LServer.SetCustomTransport(nil);
+    end;
+    CloseTestPipes(LInRead, LInWrite, LOutRead, LOutWrite);
+
+    // Later Start on new pipes works after self-stop
+    CreateTestPipes(LInRead, LInWrite, LOutRead, LOutWrite);
+    LReader := TStdioPipeReader.Create(LOutRead);
+    try
+      LServer.SetCustomTransport(TAefosMCPStdioTransport.Create(LInRead, LOutWrite));
+      LServer.Start;
+      WriteUtf8PipeLine(LInWrite, '{"jsonrpc":"2.0","id":52,"method":"ping"}');
+      AssertTrue(LReader.ReadLine(LLine, 3000), '30g: ping works on later Start after self-stop');
+      LJson := TJSONObject.ParseJSONValue(LLine);
+      try
+        AssertEqualsInt(52, LJson.GetInteger('id', -1), '30g: ping id=52 after self-stop restart');
+      finally
+        LJson.Free;
+      end;
+    finally
+      LReader.Free;
+      LServer.Stop;
+      LServer.SetCustomTransport(nil);
+    end;
+  finally
+    if LHost.EnteredToolEvent <> 0 then
+      CloseHandle(LHost.EnteredToolEvent);
+    CloseTestPipes(LInRead, LInWrite, LOutRead, LOutWrite);
+    LToolSet.Free;
+    LServer.Free;
+    LHost.Free;
+  end;
+
+  // h) Provisioning for stdio (4 targets, with/without token, escaping) + TOML merge
+  LArgs := TStringList.Create;
+  try
+    LArgs.Add('--stdio');
+    LArgs.Add('arg with spaces');
+    LArgs.Add('quote"here');
+    LArgs.Add('C:\path\to\dir');
+
+    for LTarg := Low(TAefosMCPClientTarget) to High(TAefosMCPClientTarget) do
+    begin
+      LCfgText := TAefosMCPProvision.BuildStdioClientConfigText(
+        LTarg, 'my-erp', 'C:\bin\erp.exe', LArgs, '');
+      if LTarg <> mctCodex then
+      begin
+        LTargVal := TJSONObject.ParseJSONValue(LCfgText);
+        try
+          AssertTrue(LTargVal is TJSONObject, '30h: JSON provision parses');
+          AssertEquals('C:\bin\erp.exe',
+            LTargVal.GetString('mcpServers.my-erp.command', ''), '30h: command matches');
+          AssertEquals('arg with spaces',
+            LTargVal.GetString('mcpServers.my-erp.args[1]', ''), '30h: arg[1] round-trips');
+          AssertEquals('quote"here',
+            LTargVal.GetString('mcpServers.my-erp.args[2]', ''), '30h: arg[2] round-trips');
+          AssertEquals('C:\path\to\dir',
+            LTargVal.GetString('mcpServers.my-erp.args[3]', ''), '30h: arg[3] round-trips');
+          AssertTrue(not LTargVal.TryGetNode('mcpServers.my-erp.env', LJson),
+            '30h: no env when token empty');
+          if LTarg = mctAntigravity then
+            AssertEquals('', LTargVal.GetString('mcpServers.my-erp.type', ''),
+              '30h: Antigravity omits type')
+          else
+            AssertEquals('stdio', LTargVal.GetString('mcpServers.my-erp.type', ''),
+              '30h: non-Antigravity sets type=stdio');
+        finally
+          LTargVal.Free;
+        end;
+      end
+      else
+      begin
+        AssertTrue(Pos('command = "C:\\bin\\erp.exe"', LCfgText) > 0, '30h: Codex command escaped');
+        AssertTrue(Pos('env =', LCfgText) = 0, '30h: Codex omits env when token empty');
+      end;
+
+      LCfgText := TAefosMCPProvision.BuildStdioClientConfigText(
+        LTarg, 'my-erp', 'C:\bin\erp.exe', LArgs, 'tok-123');
+      if LTarg <> mctCodex then
+      begin
+        LTargVal := TJSONObject.ParseJSONValue(LCfgText);
+        try
+          AssertEquals('tok-123',
+            LTargVal.GetString('mcpServers.my-erp.env.AEFOS_MCP_TOKEN', ''),
+            '30h: JSON env token matches');
+        finally
+          LTargVal.Free;
+        end;
+      end
+      else
+        AssertTrue(Pos('env = { AEFOS_MCP_TOKEN = "tok-123" }', LCfgText) > 0,
+          '30h: Codex env token matches');
+    end;
+
+    // TOML merge drops old .env and .http_headers, keeps other sub-tables
+    LMergedToml := IncludeTrailingPathDelimiter(SysUtils.GetEnvironmentVariable('TEMP')) +
+      'aefos_test30_codex.toml';
+    if FileExists(LMergedToml) then
+      SysUtils.DeleteFile(LMergedToml);
+    try
+      TAefosMCPProvision.InstallStdioClientConfig(mctCodex, 'my-erp', 'old.exe', nil, '', LMergedToml);
+      // Append legacy sub-tables + another sub-table manually
+      with TStringList.Create do
+      try
+        LoadFromFile(LMergedToml);
+        Add('[mcp_servers.my-erp.env]');
+        Add('OLD = "1"');
+        Add('[mcp_servers.my-erp.http_headers]');
+        Add('X = "2"');
+        Add('[mcp_servers.my-erp.extra]');
+        Add('KEEP = "yes"');
+        SaveToFile(LMergedToml);
+      finally
+        Free;
+      end;
+
+      TAefosMCPProvision.InstallStdioClientConfig(mctCodex, 'my-erp', 'new.exe', LArgs, 'tok', LMergedToml);
+      with TStringList.Create do
+      try
+        LoadFromFile(LMergedToml);
+        LCfgText := Text;
+      finally
+        Free;
+      end;
+      AssertTrue(Pos('[mcp_servers.my-erp.env]', LCfgText) = 0, '30h: old .env dropped');
+      AssertTrue(Pos('[mcp_servers.my-erp.http_headers]', LCfgText) = 0, '30h: old .http_headers dropped');
+      AssertTrue(Pos('[mcp_servers.my-erp.extra]', LCfgText) > 0, '30h: other sub-table kept');
+      AssertTrue(Pos('KEEP = "yes"', LCfgText) > 0, '30h: other sub-table body kept');
+    finally
+      if FileExists(LMergedToml) then
+        SysUtils.DeleteFile(LMergedToml);
+    end;
+
+    // InstallStdioClientConfig for JSON target over existing file with other server and root key
+    LJsonPath := IncludeTrailingPathDelimiter(SysUtils.GetEnvironmentVariable('TEMP')) +
+      'aefos_test30_cursor.json';
+    if FileExists(LJsonPath) then
+      SysUtils.DeleteFile(LJsonPath);
+    try
+      with TStringList.Create do
+      try
+        Text := '{"extraRoot":"keep","mcpServers":{"other-srv":{"command":"other.exe"}}}';
+        SaveToFile(LJsonPath);
+      finally
+        Free;
+      end;
+      TAefosMCPProvision.InstallStdioClientConfig(mctCursor, 'my-erp', 'erp.exe', LArgs, '', LJsonPath);
+      with TStringList.Create do
+      try
+        LoadFromFile(LJsonPath);
+        LCfgText := Text;
+      finally
+        Free;
+      end;
+      LTargVal := TJSONObject.ParseJSONValue(LCfgText);
+      try
+        AssertEquals('keep', LTargVal.GetString('extraRoot', ''), '30h: existing root key survives');
+        AssertEquals('other.exe', LTargVal.GetString('mcpServers.other-srv.command', ''),
+          '30h: existing other server survives');
+        AssertEquals('erp.exe', LTargVal.GetString('mcpServers.my-erp.command', ''),
+          '30h: new stdio server installed');
+      finally
+        LTargVal.Free;
+      end;
+    finally
+      if FileExists(LJsonPath) then
+        SysUtils.DeleteFile(LJsonPath);
+    end;
+
+    // Server level BuildClientConfig for mtkStdio vs mtkHttp
+    LServer := TAefosMCPServer.Create(nil);
+    try
+      LServer.TransportKind := mtkStdio;
+      LServer.StdioArguments.Assign(LArgs);
+      LCfgText := LServer.BuildClientConfig(mctClaudeCode, 'srv');
+      AssertTrue(Pos('"url"', LCfgText) = 0, '30h: server mtkStdio omits url');
+      LTargVal := TJSONObject.ParseJSONValue(LCfgText);
+      try
+        AssertEquals(ParamStr(0), LTargVal.GetString('mcpServers.srv.command', ''),
+          '30h: server mtkStdio uses ParamStr(0)');
+        AssertEquals('--stdio', LTargVal.GetString('mcpServers.srv.args[0]', ''),
+          '30h: server mtkStdio includes StdioArguments');
+      finally
+        LTargVal.Free;
+      end;
+
+      LServer.TransportKind := mtkHttp;
+      LCfgText := LServer.BuildClientConfig(mctClaudeCode, 'srv');
+      AssertTrue(Pos('"url"', LCfgText) > 0, '30h: server mtkHttp still outputs url');
+    finally
+      LServer.Free;
+    end;
+  finally
+    LArgs.Free;
+  end;
+
+  // i) Child process test with real std handles, Flush(Output), two calls, and env token auth
+  // That launcher merges stderr into stdout, so stderr is dropped here: what is
+  // read is the real stdout of the child.
+  LChildArgs := '/s /c ""' + ParamStr(0) + '" --mcp-stdio-child 2>nul"';
+  LAcp := TAefosACPStdioTransport.Create;
+  try
+    AssertTrue(LAcp.Start('cmd.exe', LChildArgs, '', nil, LErr),
+      '30i: child process started (' + LErr + ')');
+    try
+      AssertTrue(LAcp.WriteLine('{"jsonrpc":"2.0","id":100,"method":"tools/call","params":{"name":"noisy","arguments":{}}}'),
+        '30i: wrote noisy request 1');
+      AssertTrue(LAcp.WriteLine('{"jsonrpc":"2.0","id":101,"method":"tools/call","params":{"name":"noisy","arguments":{}}}'),
+        '30i: wrote noisy request 2');
+      LGotNoisyResp := LAcp.ReadLine(LChildLine, 5000);
+      AssertTrue(LGotNoisyResp, '30i: received first line from child');
+      AssertTrue(Pos('NOISE', LChildLine) = 0, '30i: first line has no NOISE');
+      LJson := TJSONObject.ParseJSONValue(LChildLine);
+      try
+        AssertTrue(LJson is TJSONObject, '30i: first line is valid JSON-RPC');
+        AssertEqualsInt(100, LJson.GetInteger('id', -1), '30i: first line id=100');
+        AssertEquals('quiet', LJson.GetString('result.content[0].text', ''),
+          '30i: first line contains quiet');
+      finally
+        LJson.Free;
+      end;
+
+      LGotNoisyResp := LAcp.ReadLine(LChildLine2, 5000);
+      AssertTrue(LGotNoisyResp, '30i: received second line from child');
+      AssertTrue(Pos('NOISE', LChildLine2) = 0, '30i: second line has no NOISE');
+      LJson := TJSONObject.ParseJSONValue(LChildLine2);
+      try
+        AssertTrue(LJson is TJSONObject, '30i: second line is valid JSON-RPC');
+        AssertEqualsInt(101, LJson.GetInteger('id', -1), '30i: second line id=101');
+        AssertEquals('quiet', LJson.GetString('result.content[0].text', ''),
+          '30i: second line contains quiet');
+      finally
+        LJson.Free;
+      end;
+    finally
+      LAcp.Stop;
+    end;
+
+    // Child with server token set and no AEFOS_MCP_TOKEN -> -32001
+    SetLength(LEnvVars, 1);
+    LEnvVars[0] := TAefosAIHeader.Create('AEFOS_TEST_STDIO_SERVER_TOKEN', 'secret-42');
+    AssertTrue(LAcp.Start('cmd.exe', LChildArgs, '', LEnvVars, LErr),
+      '30i: child with server token started (' + LErr + ')');
+    try
+      AssertTrue(LAcp.WriteLine('{"jsonrpc":"2.0","id":200,"method":"tools/call","params":{"name":"noisy","arguments":{}}}'),
+        '30i: wrote unauth request to child');
+      AssertTrue(LAcp.ReadLine(LChildLine, 5000), '30i: received unauth response from child');
+      LJson := TJSONObject.ParseJSONValue(LChildLine);
+      try
+        AssertEqualsInt(AEFOS_MCP_ERR_UNAUTHORIZED, LJson.GetInteger('error.code', 0),
+          '30i: missing AEFOS_MCP_TOKEN -> -32001');
+      finally
+        LJson.Free;
+      end;
+    finally
+      LAcp.Stop;
+    end;
+
+    // Child with server token set AND matching AEFOS_MCP_TOKEN -> accepted
+    SetLength(LEnvVars, 2);
+    LEnvVars[0] := TAefosAIHeader.Create('AEFOS_TEST_STDIO_SERVER_TOKEN', 'secret-42');
+    LEnvVars[1] := TAefosAIHeader.Create(AEFOS_MCP_STDIO_TOKEN_ENV, 'secret-42');
+    AssertTrue(LAcp.Start('cmd.exe', LChildArgs, '', LEnvVars, LErr),
+      '30i: child with matching token started (' + LErr + ')');
+    try
+      AssertTrue(LAcp.WriteLine('{"jsonrpc":"2.0","id":201,"method":"tools/call","params":{"name":"noisy","arguments":{}}}'),
+        '30i: wrote auth request to child');
+      AssertTrue(LAcp.ReadLine(LChildLine, 5000), '30i: received auth response from child');
+      AssertTrue(Pos('NOISE', LChildLine) = 0, '30i: auth response has no NOISE');
+      LJson := TJSONObject.ParseJSONValue(LChildLine);
+      try
+        AssertEquals('quiet', LJson.GetString('result.content[0].text', ''),
+          '30i: matching AEFOS_MCP_TOKEN accepted');
+      finally
+        LJson.Free;
+      end;
+    finally
+      LAcp.Stop;
+    end;
+  finally
+    LAcp.Free;
+  end;
+end;
+
 function TestCaseCount: Integer;
 begin
-  Result := 27;
+  Result := 28;
 end;
 
 function TestCaseName(const AIndex: Integer): string;
@@ -6594,6 +7793,7 @@ begin
     24: Result := 'Test 27: Conversation layer (Ask fluent builder, attachments, multimodality, FromDataSet)...';
     25: Result := 'Test 28: Origin allowlist, per-session permissions, and Principal propagation...';
     26: Result := 'Test 29: JSON string vs number, caller-scoped RequirePriorTool, and network binding guard...';
+    27: Result := 'Test 30: Stdio transport (framing, UTF-8, auth, lifecycle, marshal, provision, child process)...';
   else
     Result := '';
   end;
@@ -6629,6 +7829,7 @@ begin
     24: Result := Test27_ConversationLayerAndAttachments;
     25: Result := Test28_OriginSessionPrincipal;
     26: Result := Test29_CallerScopeAndExposure;
+    27: Result := Test30_StdioTransport;
   else
     Result := nil;
   end;

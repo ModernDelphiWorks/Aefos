@@ -215,6 +215,11 @@ type
 
   TAefosMCPFrameHandler = function(const AFrame: string; const ARequest: TAefosMCPRequestContext): string of object;
 
+  TAefosMCPTransportKind = (
+    mtkHttp,
+    mtkStdio
+  );
+
   IAefosMCPTransport = interface
     ['{7F43E321-3C1A-4A5E-9B9D-1A7D2A3F4007}']
     procedure Start;

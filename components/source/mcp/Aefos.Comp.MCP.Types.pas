@@ -69,16 +69,56 @@ type
     mptDate
   );
 
+  TAefosMCPContentKind = (
+    mckText,
+    mckImage,
+    mckAudio,
+    mckResourceLink,
+    mckEmbeddedText,
+    mckEmbeddedBlob
+  );
+
+  TAefosMCPContentItem = record
+    Kind: TAefosMCPContentKind;
+    Text: string;
+    Data: string;
+    MimeType: string;
+    Uri: string;
+    Name: string;
+    Title: string;
+    Description: string;
+  end;
+
+  TAefosMCPContentItems = array of TAefosMCPContentItem;
+
   TAefosMCPToolResult = record
+  private
+    class function EmptyResult: TAefosMCPToolResult; static;
+    procedure AppendItem(const AItem: TAefosMCPContentItem);
+  public
     Content: string;
     IsError: Boolean;
     ImageBase64: string;
     ImageMimeType: string;
+    Items: TAefosMCPContentItems;
+    StructuredJson: string;
     class function Text(const AText: string): TAefosMCPToolResult; static;
     class function Json(const AJson: string): TAefosMCPToolResult; overload; static;
     class function Json(const AValue: TJSONValue; AOwnsValue: Boolean = False): TAefosMCPToolResult; overload; static;
+    class function Structured(const AJson: string): TAefosMCPToolResult; overload; static;
+    class function Structured(const AValue: TJSONObject; AOwnsValue: Boolean = False): TAefosMCPToolResult; overload; static;
     class function Error(const AMessage: string): TAefosMCPToolResult; static;
     class function Image(const ABase64Data: string; const AMimeType: string = 'image/png'): TAefosMCPToolResult; static;
+    class function Audio(const ABase64Data: string; const AMimeType: string = 'audio/wav'): TAefosMCPToolResult; static;
+    procedure AddText(const AText: string);
+    procedure AddImage(const ABase64Data: string; const AMimeType: string = 'image/png'); overload;
+    procedure AddImage(const ABytes: TBytes; const AMimeType: string = 'image/png'); overload;
+    procedure AddAudio(const ABase64Data: string; const AMimeType: string = 'audio/wav'); overload;
+    procedure AddAudio(const ABytes: TBytes; const AMimeType: string = 'audio/wav'); overload;
+    procedure AddResourceLink(const AUri, AName: string; const ADescription: string = ''; const AMimeType: string = '');
+    procedure AddEmbeddedText(const AUri, AText: string; const AMimeType: string = 'text/plain');
+    procedure AddEmbeddedBlob(const AUri, ABase64Data: string; const AMimeType: string = 'application/octet-stream'); overload;
+    procedure AddEmbeddedBlob(const AUri: string; const ABytes: TBytes; const AMimeType: string = 'application/octet-stream'); overload;
   end;
 
   TAefosMCPAuditEntry = record
@@ -264,6 +304,15 @@ type
     function IsEnabled: Boolean;
   end;
 
+  IAefosMCPToolMetadata = interface
+    ['{7F43E321-3C1A-4A5E-9B9D-1A7D2A3F400B}']
+    function GetTitle: string;
+    function BuildOutputSchema: TJSONObject;
+    function RiskDeclared: Boolean;
+    function IsIdempotent: Boolean;
+    function IsOpenWorld: Boolean;
+  end;
+
   EAefosMCPError = class(Exception)
   private
     FCode: Integer;
@@ -326,6 +375,7 @@ type
 
   EAefosMCPInsecureBinding = class(Exception);
 
+function AefosMCPBytesToBase64(const ABytes: TBytes): string;
 function AefosMCPIsJsonString(const AValue: TJSONValue): Boolean;
 function AefosMCPCallerKey(const AContext: IAefosMCPToolContext): string;
 function MCPParamTypeToJsonType(AType: TAefosMCPParamType): string;
@@ -337,10 +387,38 @@ implementation
 
 {$IFNDEF FPC}
 uses
-  System.DateUtils;
+  System.DateUtils,
+  System.NetEncoding;
 {$ELSE}
 uses
-  DateUtils;
+  DateUtils,
+  base64;
+{$ENDIF}
+
+function AefosMCPBytesToBase64(const ABytes: TBytes): string;
+{$IFNDEF FPC}
+var
+  LEnc: TBase64Encoding;
+begin
+  if Length(ABytes) = 0 then
+    Exit('');
+  LEnc := TBase64Encoding.Create(0);
+  try
+    Result := LEnc.EncodeBytesToString(ABytes);
+  finally
+    LEnc.Free;
+  end;
+end;
+{$ELSE}
+var
+  LRaw: RawByteString;
+begin
+  if Length(ABytes) = 0 then
+    Exit('');
+  SetLength(LRaw, Length(ABytes));
+  Move(ABytes[0], LRaw[1], Length(ABytes));
+  Result := UnicodeString(EncodeStringBase64(LRaw));
+end;
 {$ENDIF}
 
 function AefosMCPIsJsonString(const AValue: TJSONValue): Boolean;
@@ -416,20 +494,48 @@ end;
 
 { TAefosMCPToolResult }
 
-class function TAefosMCPToolResult.Text(const AText: string): TAefosMCPToolResult;
+function MakeContentItem(AKind: TAefosMCPContentKind; const AText, AData,
+  AMimeType, AUri, AName, ATitle, ADescription: string): TAefosMCPContentItem;
 begin
-  Result.Content := AText;
+  Result.Kind := AKind;
+  Result.Text := AText;
+  Result.Data := AData;
+  Result.MimeType := AMimeType;
+  Result.Uri := AUri;
+  Result.Name := AName;
+  Result.Title := ATitle;
+  Result.Description := ADescription;
+end;
+
+class function TAefosMCPToolResult.EmptyResult: TAefosMCPToolResult;
+begin
+  Result.Content := '';
   Result.IsError := False;
   Result.ImageBase64 := '';
   Result.ImageMimeType := '';
+  SetLength(Result.Items, 0);
+  Result.StructuredJson := '';
+end;
+
+procedure TAefosMCPToolResult.AppendItem(const AItem: TAefosMCPContentItem);
+var
+  LLen: Integer;
+begin
+  LLen := Length(Items);
+  SetLength(Items, LLen + 1);
+  Items[LLen] := AItem;
+end;
+
+class function TAefosMCPToolResult.Text(const AText: string): TAefosMCPToolResult;
+begin
+  Result := EmptyResult;
+  Result.Content := AText;
 end;
 
 class function TAefosMCPToolResult.Json(const AJson: string): TAefosMCPToolResult;
 begin
+  Result := EmptyResult;
   Result.Content := AJson;
-  Result.IsError := False;
-  Result.ImageBase64 := '';
-  Result.ImageMimeType := '';
 end;
 
 class function TAefosMCPToolResult.Json(const AValue: TJSONValue;
@@ -446,24 +552,144 @@ begin
   end;
 end;
 
+class function TAefosMCPToolResult.Structured(const AJson: string): TAefosMCPToolResult;
+var
+  LVal: TJSONValue;
+begin
+  LVal := TJSONObject.ParseJSONValue(AJson);
+  try
+    if (not Assigned(LVal)) or (not (LVal is TJSONObject)) then
+      raise EAefosMCPInvalidParams.Create('Structured result must be a JSON object');
+  finally
+    LVal.Free;
+  end;
+  Result := EmptyResult;
+  Result.Content := AJson;
+  Result.StructuredJson := AJson;
+end;
+
+class function TAefosMCPToolResult.Structured(const AValue: TJSONObject;
+  AOwnsValue: Boolean): TAefosMCPToolResult;
+var
+  LJson: string;
+begin
+  try
+    if not Assigned(AValue) then
+      raise EAefosMCPInvalidParams.Create('Structured result cannot be nil');
+    LJson := AValue.ToJSON;
+    Result := EmptyResult;
+    Result.Content := LJson;
+    Result.StructuredJson := LJson;
+  finally
+    if AOwnsValue and Assigned(AValue) then
+      AValue.Free;
+  end;
+end;
+
 class function TAefosMCPToolResult.Error(const AMessage: string): TAefosMCPToolResult;
 begin
+  Result := EmptyResult;
   Result.Content := AMessage;
   Result.IsError := True;
-  Result.ImageBase64 := '';
-  Result.ImageMimeType := '';
 end;
 
 class function TAefosMCPToolResult.Image(const ABase64Data: string;
   const AMimeType: string): TAefosMCPToolResult;
 begin
-  Result.Content := '';
-  Result.IsError := False;
+  Result := EmptyResult;
   Result.ImageBase64 := ABase64Data;
   if AMimeType <> '' then
     Result.ImageMimeType := AMimeType
   else
     Result.ImageMimeType := 'image/png';
+end;
+
+class function TAefosMCPToolResult.Audio(const ABase64Data: string;
+  const AMimeType: string): TAefosMCPToolResult;
+begin
+  Result := EmptyResult;
+  Result.AddAudio(ABase64Data, AMimeType);
+end;
+
+procedure TAefosMCPToolResult.AddText(const AText: string);
+begin
+  AppendItem(MakeContentItem(mckText, AText, '', '', '', '', '', ''));
+end;
+
+procedure TAefosMCPToolResult.AddImage(const ABase64Data: string;
+  const AMimeType: string);
+var
+  LMime: string;
+begin
+  LMime := AMimeType;
+  if LMime = '' then
+    LMime := 'image/png';
+  AppendItem(MakeContentItem(mckImage, '', ABase64Data, LMime, '', '', '', ''));
+end;
+
+procedure TAefosMCPToolResult.AddImage(const ABytes: TBytes;
+  const AMimeType: string);
+begin
+  AddImage(AefosMCPBytesToBase64(ABytes), AMimeType);
+end;
+
+procedure TAefosMCPToolResult.AddAudio(const ABase64Data: string;
+  const AMimeType: string);
+var
+  LMime: string;
+begin
+  LMime := AMimeType;
+  if LMime = '' then
+    LMime := 'audio/wav';
+  AppendItem(MakeContentItem(mckAudio, '', ABase64Data, LMime, '', '', '', ''));
+end;
+
+procedure TAefosMCPToolResult.AddAudio(const ABytes: TBytes;
+  const AMimeType: string);
+begin
+  AddAudio(AefosMCPBytesToBase64(ABytes), AMimeType);
+end;
+
+procedure TAefosMCPToolResult.AddResourceLink(const AUri, AName: string;
+  const ADescription: string; const AMimeType: string);
+begin
+  if Trim(AUri) = '' then
+    raise EAefosMCPInvalidParams.Create('Resource link URI cannot be empty');
+  if Trim(AName) = '' then
+    raise EAefosMCPInvalidParams.Create('Resource link Name cannot be empty');
+  AppendItem(MakeContentItem(mckResourceLink, '', '', AMimeType, AUri, AName, '', ADescription));
+end;
+
+procedure TAefosMCPToolResult.AddEmbeddedText(const AUri, AText: string;
+  const AMimeType: string);
+var
+  LMime: string;
+begin
+  if Trim(AUri) = '' then
+    raise EAefosMCPInvalidParams.Create('Embedded resource URI cannot be empty');
+  LMime := AMimeType;
+  if LMime = '' then
+    LMime := 'text/plain';
+  AppendItem(MakeContentItem(mckEmbeddedText, AText, '', LMime, AUri, '', '', ''));
+end;
+
+procedure TAefosMCPToolResult.AddEmbeddedBlob(const AUri, ABase64Data: string;
+  const AMimeType: string);
+var
+  LMime: string;
+begin
+  if Trim(AUri) = '' then
+    raise EAefosMCPInvalidParams.Create('Embedded resource URI cannot be empty');
+  LMime := AMimeType;
+  if LMime = '' then
+    LMime := 'application/octet-stream';
+  AppendItem(MakeContentItem(mckEmbeddedBlob, '', ABase64Data, LMime, AUri, '', '', ''));
+end;
+
+procedure TAefosMCPToolResult.AddEmbeddedBlob(const AUri: string;
+  const ABytes: TBytes; const AMimeType: string);
+begin
+  AddEmbeddedBlob(AUri, AefosMCPBytesToBase64(ABytes), AMimeType);
 end;
 
 { EAefosMCPError }

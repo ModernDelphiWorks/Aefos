@@ -33,6 +33,10 @@ type
     function Validate: IAefosMCPToolBuilder;
     function ToolItem: TCollectionItem;
     function ToolSet: TComponent;
+    function Title(const ATitle: string): IAefosMCPToolBuilder;
+    function Idempotent(AIdempotent: Boolean = True): IAefosMCPToolBuilder;
+    function OpenWorld(AOpenWorld: Boolean = True): IAefosMCPToolBuilder;
+    function Output(const AName: string; const ADescription: string = ''): IAefosMCPParamBuilder;
   end;
 
   IAefosMCPParamBuilder = interface
@@ -67,6 +71,10 @@ type
     function Add(const AName: string; const ADescription: string = ''): IAefosMCPToolBuilder;
     function Tool: IAefosMCPToolBuilder;
     function ParamItem: TCollectionItem;
+    function Title(const ATitle: string): IAefosMCPToolBuilder;
+    function Idempotent(AIdempotent: Boolean = True): IAefosMCPToolBuilder;
+    function OpenWorld(AOpenWorld: Boolean = True): IAefosMCPToolBuilder;
+    function Output(const AName: string; const ADescription: string = ''): IAefosMCPParamBuilder;
   end;
 
 function CreateMCPFluent(AToolSet: TComponent): IAefosMCPToolBuilder;
@@ -119,6 +127,10 @@ type
     function Validate: IAefosMCPToolBuilder;
     function ToolItem: TCollectionItem;
     function ToolSet: TComponent;
+    function Title(const ATitle: string): IAefosMCPToolBuilder;
+    function Idempotent(AIdempotent: Boolean = True): IAefosMCPToolBuilder;
+    function OpenWorld(AOpenWorld: Boolean = True): IAefosMCPToolBuilder;
+    function Output(const AName: string; const ADescription: string = ''): IAefosMCPParamBuilder;
   end;
 
   TAefosMCPParamBuilder = class(TInterfacedObject, IAefosMCPParamBuilder)
@@ -157,6 +169,10 @@ type
     function Add(const AName: string; const ADescription: string = ''): IAefosMCPToolBuilder;
     function Tool: IAefosMCPToolBuilder;
     function ParamItem: TCollectionItem;
+    function Title(const ATitle: string): IAefosMCPToolBuilder;
+    function Idempotent(AIdempotent: Boolean = True): IAefosMCPToolBuilder;
+    function OpenWorld(AOpenWorld: Boolean = True): IAefosMCPToolBuilder;
+    function Output(const AName: string; const ADescription: string = ''): IAefosMCPParamBuilder;
   end;
 
 { TAefosMCPToolBuilder }
@@ -189,7 +205,6 @@ begin
     FCurrentTool := FToolSet.Tools.Add;
     FCurrentTool.Name := AName;
     FCurrentTool.Description := ADescription;
-    FCurrentTool.RiskLevel := mrlReadOnly;
     FCurrentTool.Enabled := True;
     FCurrentTool.Fluent := True;
   finally
@@ -277,6 +292,44 @@ end;
 function TAefosMCPToolBuilder.ToolSet: TComponent;
 begin
   Result := FToolSet;
+end;
+
+function TAefosMCPToolBuilder.Title(const ATitle: string): IAefosMCPToolBuilder;
+begin
+  if not Assigned(FCurrentTool) then
+    raise EAefosMCPFluentError.Create('Cannot set Title: no tool has been added yet. Call Add first.');
+  FCurrentTool.Title := ATitle;
+  Result := Self;
+end;
+
+function TAefosMCPToolBuilder.Idempotent(AIdempotent: Boolean): IAefosMCPToolBuilder;
+begin
+  if not Assigned(FCurrentTool) then
+    raise EAefosMCPFluentError.Create('Cannot set Idempotent: no tool has been added yet. Call Add first.');
+  FCurrentTool.Idempotent := AIdempotent;
+  Result := Self;
+end;
+
+function TAefosMCPToolBuilder.OpenWorld(AOpenWorld: Boolean): IAefosMCPToolBuilder;
+begin
+  if not Assigned(FCurrentTool) then
+    raise EAefosMCPFluentError.Create('Cannot set OpenWorld: no tool has been added yet. Call Add first.');
+  FCurrentTool.OpenWorld := AOpenWorld;
+  Result := Self;
+end;
+
+function TAefosMCPToolBuilder.Output(const AName, ADescription: string): IAefosMCPParamBuilder;
+var
+  LParam: TAefosMCPParamItem;
+begin
+  if not Assigned(FCurrentTool) then
+    raise EAefosMCPFluentError.Create('Cannot add output field: no tool has been added yet. Call Add first.');
+  LParam := FCurrentTool.OutputParams.Add;
+  LParam.Name := AName;
+  LParam.Description := ADescription;
+  LParam.ParamType := mptString;
+  LParam.Required := True;
+  Result := TAefosMCPParamBuilder.Create(Self, LParam);
 end;
 
 { TAefosMCPParamBuilder }
@@ -430,6 +483,26 @@ end;
 function TAefosMCPParamBuilder.ParamItem: TCollectionItem;
 begin
   Result := FParamItem;
+end;
+
+function TAefosMCPParamBuilder.Title(const ATitle: string): IAefosMCPToolBuilder;
+begin
+  Result := FToolBuilder.Title(ATitle);
+end;
+
+function TAefosMCPParamBuilder.Idempotent(AIdempotent: Boolean): IAefosMCPToolBuilder;
+begin
+  Result := FToolBuilder.Idempotent(AIdempotent);
+end;
+
+function TAefosMCPParamBuilder.OpenWorld(AOpenWorld: Boolean): IAefosMCPToolBuilder;
+begin
+  Result := FToolBuilder.OpenWorld(AOpenWorld);
+end;
+
+function TAefosMCPParamBuilder.Output(const AName, ADescription: string): IAefosMCPParamBuilder;
+begin
+  Result := FToolBuilder.Output(AName, ADescription);
 end;
 
 function CreateMCPFluent(AToolSet: TComponent): IAefosMCPToolBuilder;

@@ -44,6 +44,7 @@ type
     procedure Case28_OriginSessionPrincipal;
     procedure Case29_CallerScopeAndExposure;
     procedure Case30_StdioTransport;
+    procedure Case31_ToolResults;
   end;
 
 procedure TAefosComponentsTestCase.RunCase(const AIndex: Integer);
@@ -200,6 +201,11 @@ end;
 procedure TAefosComponentsTestCase.Case30_StdioTransport;
 begin
   RunCase(27);
+end;
+
+procedure TAefosComponentsTestCase.Case31_ToolResults;
+begin
+  RunCase(28);
 end;
 
 var

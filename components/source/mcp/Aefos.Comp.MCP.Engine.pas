@@ -67,7 +67,13 @@ type
     procedure RecordAudit(const ASink: IAefosMCPAuditSink; const AToolName: string;
       const AContext: IAefosMCPToolContext; const AArgsJson: string;
       ASuccess: Boolean; const AErrorMessage: string; AStartTick: UInt64);
+    function TryGetDeclaredRiskLevel(const AToolName: string; out ARiskLevel: TAefosMCPRiskLevel): Boolean;
+    function BuildContentItemJson(const AItem: TAefosMCPContentItem): TJSONObject;
+    function BuildContentArray(const AResult: TAefosMCPToolResult): TJSONArray;
+    function ExtractErrorAuditMessage(const AResult: TAefosMCPToolResult): string;
     function JsonTypeMatches(const AExpectedType: string; const AValue: TJSONValue): Boolean;
+    function ValidateObjectAgainstSchema(const AObj, ASchema: TJSONObject;
+      const AFieldLabel: string; out AErrorMsg: string): Boolean;
     function ValidateArguments(const AArgs: TJSONObject; const ASchema: TJSONObject;
       out AErrorMsg: string): Boolean;
     function HandleInitialize(const AIdValue: TJSONValue; const AParams: TJSONObject): string;
@@ -629,6 +635,142 @@ begin
   end;
 end;
 
+function TAefosMCPEngine.TryGetDeclaredRiskLevel(const AToolName: string;
+  out ARiskLevel: TAefosMCPRiskLevel): Boolean;
+var
+  LKey: string;
+begin
+  LKey := LowerCase(Trim(AToolName));
+  ARiskLevel := mrlReadOnly;
+  if LKey = '' then
+    Exit(False);
+  FLock.Enter;
+  try
+    Result := FToolRiskLevels.TryGetValue(LKey, ARiskLevel);
+  finally
+    FLock.Leave;
+  end;
+end;
+
+function TAefosMCPEngine.BuildContentItemJson(const AItem: TAefosMCPContentItem): TJSONObject;
+var
+  LMime: string;
+  LResObj: TJSONObject;
+begin
+  Result := TJSONObject.Create;
+  case AItem.Kind of
+    mckText:
+      begin
+        Result.AddPair('type', 'text');
+        Result.AddPair('text', AItem.Text);
+      end;
+    mckImage:
+      begin
+        LMime := AItem.MimeType;
+        if LMime = '' then
+          LMime := 'image/png';
+        Result.AddPair('type', 'image');
+        Result.AddPair('data', AItem.Data);
+        Result.AddPair('mimeType', LMime);
+      end;
+    mckAudio:
+      begin
+        LMime := AItem.MimeType;
+        if LMime = '' then
+          LMime := 'audio/wav';
+        Result.AddPair('type', 'audio');
+        Result.AddPair('data', AItem.Data);
+        Result.AddPair('mimeType', LMime);
+      end;
+    mckResourceLink:
+      begin
+        Result.AddPair('type', 'resource_link');
+        Result.AddPair('uri', AItem.Uri);
+        Result.AddPair('name', AItem.Name);
+        if AItem.Title <> '' then
+          Result.AddPair('title', AItem.Title);
+        if AItem.Description <> '' then
+          Result.AddPair('description', AItem.Description);
+        if AItem.MimeType <> '' then
+          Result.AddPair('mimeType', AItem.MimeType);
+      end;
+    mckEmbeddedText:
+      begin
+        LMime := AItem.MimeType;
+        if LMime = '' then
+          LMime := 'text/plain';
+        Result.AddPair('type', 'resource');
+        LResObj := TJSONObject.Create;
+        LResObj.AddPair('uri', AItem.Uri);
+        LResObj.AddPair('mimeType', LMime);
+        LResObj.AddPair('text', AItem.Text);
+        Result.AddPair('resource', LResObj);
+      end;
+    mckEmbeddedBlob:
+      begin
+        LMime := AItem.MimeType;
+        if LMime = '' then
+          LMime := 'application/octet-stream';
+        Result.AddPair('type', 'resource');
+        LResObj := TJSONObject.Create;
+        LResObj.AddPair('uri', AItem.Uri);
+        LResObj.AddPair('mimeType', LMime);
+        LResObj.AddPair('blob', AItem.Data);
+        Result.AddPair('resource', LResObj);
+      end;
+  end;
+end;
+
+function TAefosMCPEngine.BuildContentArray(const AResult: TAefosMCPToolResult): TJSONArray;
+var
+  LIdx: Integer;
+  LContentItem: TJSONObject;
+  LMime: string;
+begin
+  Result := TJSONArray.Create;
+  if AResult.ImageBase64 <> '' then
+  begin
+    LMime := AResult.ImageMimeType;
+    if LMime = '' then
+      LMime := 'image/png';
+    LContentItem := TJSONObject.Create;
+    LContentItem.AddPair('type', 'image');
+    LContentItem.AddPair('data', AResult.ImageBase64);
+    LContentItem.AddPair('mimeType', LMime);
+    Result.AddElement(LContentItem);
+  end;
+  if AResult.Content <> '' then
+  begin
+    LContentItem := TJSONObject.Create;
+    LContentItem.AddPair('type', 'text');
+    LContentItem.AddPair('text', AResult.Content);
+    Result.AddElement(LContentItem);
+  end;
+  for LIdx := 0 to Length(AResult.Items) - 1 do
+    Result.AddElement(BuildContentItemJson(AResult.Items[LIdx]));
+  if Result.Count = 0 then
+  begin
+    LContentItem := TJSONObject.Create;
+    LContentItem.AddPair('type', 'text');
+    LContentItem.AddPair('text', '');
+    Result.AddElement(LContentItem);
+  end;
+end;
+
+function TAefosMCPEngine.ExtractErrorAuditMessage(const AResult: TAefosMCPToolResult): string;
+var
+  LIdx: Integer;
+begin
+  if AResult.Content <> '' then
+    Exit(AResult.Content);
+  for LIdx := 0 to Length(AResult.Items) - 1 do
+  begin
+    if AResult.Items[LIdx].Kind = mckText then
+      Exit(AResult.Items[LIdx].Text);
+  end;
+  Result := '';
+end;
+
 function TAefosMCPEngine.BuildErrorResponse(const AIdValue: TJSONValue;
   ACode: Integer; const AMessage: string; const AData: TJSONObject): string;
 var
@@ -734,8 +876,8 @@ begin
     Result := True;
 end;
 
-function TAefosMCPEngine.ValidateArguments(const AArgs: TJSONObject;
-  const ASchema: TJSONObject; out AErrorMsg: string): Boolean;
+function TAefosMCPEngine.ValidateObjectAgainstSchema(const AObj, ASchema: TJSONObject;
+  const AFieldLabel: string; out AErrorMsg: string): Boolean;
 var
   LRequiredVal: TJSONValue;
   LRequiredArr: TJSONArray;
@@ -763,24 +905,24 @@ begin
         Continue;
       LFieldName := TJSONString(LRequiredArr.Items[LIdx]).Value;
       LArgVal := nil;
-      if Assigned(AArgs) then
-        LArgVal := AArgs.GetValue(LFieldName);
+      if Assigned(AObj) then
+        LArgVal := AObj.GetValue(LFieldName);
       if (not Assigned(LArgVal)) or (LArgVal is TJSONNull) then
       begin
-        AErrorMsg := Format('Missing required parameter: %s', [LFieldName]);
+        AErrorMsg := Format('Missing required %s: %s', [AFieldLabel, LFieldName]);
         Exit(False);
       end;
     end;
   end;
 
-  if not Assigned(AArgs) then
+  if not Assigned(AObj) then
     Exit;
 
   LPropsVal := ASchema.GetValue('properties');
   if LPropsVal is TJSONObject then
   begin
     LPropsObj := TJSONObject(LPropsVal);
-    for LPair in AArgs do
+    for LPair in AObj do
     begin
       LFieldName := LPair.JsonString.Value;
       LPropDef := nil;
@@ -790,13 +932,19 @@ begin
       begin
         if not JsonTypeMatches(LExpectedType, LPair.JsonValue) then
         begin
-          AErrorMsg := Format('Invalid type for parameter "%s": expected %s',
-            [LFieldName, LExpectedType]);
+          AErrorMsg := Format('Invalid type for %s "%s": expected %s',
+            [AFieldLabel, LFieldName, LExpectedType]);
           Exit(False);
         end;
       end;
     end;
   end;
+end;
+
+function TAefosMCPEngine.ValidateArguments(const AArgs: TJSONObject;
+  const ASchema: TJSONObject; out AErrorMsg: string): Boolean;
+begin
+  Result := ValidateObjectAgainstSchema(AArgs, ASchema, 'parameter', AErrorMsg);
 end;
 
 function TAefosMCPEngine.HandleInitialize(const AIdValue: TJSONValue;
@@ -853,13 +1001,19 @@ var
   LIdx: Integer;
   LGIdx: Integer;
   LName: string;
+  LToolName: string;
   LTool: IAefosMCPTool;
+  LMeta: IAefosMCPToolMetadata;
   LGuard: IAefosMCPToolGuard;
+  LTitle: string;
   LDesc: string;
   LInstr: string;
   LToolsArr: TJSONArray;
   LToolObj: TJSONObject;
   LSchema: TJSONObject;
+  LOutputSchema: TJSONObject;
+  LAnnotations: TJSONObject;
+  LRisk: TAefosMCPRiskLevel;
   LResult: TJSONObject;
 begin
   LSnapshot := TList<IAefosMCPTool>.Create;
@@ -885,11 +1039,12 @@ begin
     for LIdx := 0 to LSnapshot.Count - 1 do
     begin
       LTool := LSnapshot[LIdx];
+      LToolName := LTool.GetName;
       LDesc := LTool.GetDescription;
       for LGIdx := 0 to LGuardsSnapshot.Count - 1 do
       begin
         LGuard := LGuardsSnapshot[LGIdx];
-        if GuardMatchesTool(LGuard, LTool.GetName) then
+        if GuardMatchesTool(LGuard, LToolName) then
         begin
           LInstr := Trim(LGuard.GetInstruction);
           if LInstr <> '' then
@@ -903,7 +1058,7 @@ begin
       end;
 
       LToolObj := TJSONObject.Create;
-      LToolObj.AddPair('name', LTool.GetName);
+      LToolObj.AddPair('name', LToolName);
       LToolObj.AddPair('description', LDesc);
       LSchema := LTool.BuildInputSchema;
       if not Assigned(LSchema) then
@@ -913,6 +1068,45 @@ begin
         LSchema.AddPair('properties', TJSONObject.Create);
       end;
       LToolObj.AddPair('inputSchema', LSchema);
+
+      LAnnotations := TJSONObject.Create;
+      try
+        if Supports(LTool, IAefosMCPToolMetadata, LMeta) then
+        begin
+          LTitle := LMeta.GetTitle;
+          if LTitle <> '' then
+            LToolObj.AddPair('title', LTitle);
+
+          LOutputSchema := LMeta.BuildOutputSchema;
+          if Assigned(LOutputSchema) then
+            LToolObj.AddPair('outputSchema', LOutputSchema);
+
+          if LMeta.RiskDeclared then
+          begin
+            LRisk := GetToolRiskLevel(LToolName);
+            LAnnotations.AddPair('readOnlyHint', TJSONBool.Create(LRisk = mrlReadOnly));
+            LAnnotations.AddPair('destructiveHint', TJSONBool.Create(LRisk in [mrlDestructive, mrlAdmin]));
+          end;
+          if LMeta.IsIdempotent then
+            LAnnotations.AddPair('idempotentHint', TJSONBool.Create(True));
+          if not LMeta.IsOpenWorld then
+            LAnnotations.AddPair('openWorldHint', TJSONBool.Create(False));
+        end
+        else if TryGetDeclaredRiskLevel(LToolName, LRisk) then
+        begin
+          LAnnotations.AddPair('readOnlyHint', TJSONBool.Create(LRisk = mrlReadOnly));
+          LAnnotations.AddPair('destructiveHint', TJSONBool.Create(LRisk in [mrlDestructive, mrlAdmin]));
+        end;
+
+        if LAnnotations.Count > 0 then
+        begin
+          LToolObj.AddPair('annotations', LAnnotations);
+          LAnnotations := nil;
+        end;
+      finally
+        LAnnotations.Free;
+      end;
+
       LToolsArr.AddElement(LToolObj);
     end;
 
@@ -949,8 +1143,10 @@ var
   LNowTick: UInt64;
   LCallerKey: string;
   LToolResult: TAefosMCPToolResult;
-  LContentArr: TJSONArray;
-  LContentItem: TJSONObject;
+  LMeta: IAefosMCPToolMetadata;
+  LOutputSchema: TJSONObject;
+  LStructuredVal: TJSONValue;
+  LStructuredObj: TJSONObject;
   LResultObj: TJSONObject;
 begin
   if not Assigned(AParams) then
@@ -1071,42 +1267,84 @@ begin
       end;
     end;
 
-    if LToolResult.IsError then
-      RecordAudit(LAuditSink, LToolName, LContext, LArgsJson, False, LToolResult.Content, LStartTick)
-    else
-      RecordAudit(LAuditSink, LToolName, LContext, LArgsJson, True, '', LStartTick);
-
-    LContentArr := TJSONArray.Create;
-    if LToolResult.ImageBase64 <> '' then
-    begin
-      LContentItem := TJSONObject.Create;
-      LContentItem.AddPair('type', 'image');
-      LContentItem.AddPair('data', LToolResult.ImageBase64);
-      if LToolResult.ImageMimeType <> '' then
-        LContentItem.AddPair('mimeType', LToolResult.ImageMimeType)
-      else
-        LContentItem.AddPair('mimeType', 'image/png');
-      LContentArr.AddElement(LContentItem);
-      if LToolResult.Content <> '' then
+    LOutputSchema := nil;
+    LStructuredObj := nil;
+    try
+      if LToolResult.StructuredJson <> '' then
       begin
-        LContentItem := TJSONObject.Create;
-        LContentItem.AddPair('type', 'text');
-        LContentItem.AddPair('text', LToolResult.Content);
-        LContentArr.AddElement(LContentItem);
+        LStructuredVal := TJSONObject.ParseJSONValue(LToolResult.StructuredJson);
+        if (not Assigned(LStructuredVal)) or (not (LStructuredVal is TJSONObject)) then
+        begin
+          LStructuredVal.Free;
+          LValidationMsg := Format(
+            'Tool "%s" was executed, but its answer does not match its output schema: structured content must be a JSON object',
+            [LToolName]);
+          RecordAudit(LAuditSink, LToolName, LContext, LArgsJson, False, LValidationMsg, LStartTick);
+          Exit(BuildErrorResponse(AIdValue, AEFOS_MCP_ERR_INTERNAL, LValidationMsg));
+        end;
+        LStructuredObj := TJSONObject(LStructuredVal);
       end;
-    end
-    else
-    begin
-      LContentItem := TJSONObject.Create;
-      LContentItem.AddPair('type', 'text');
-      LContentItem.AddPair('text', LToolResult.Content);
-      LContentArr.AddElement(LContentItem);
-    end;
 
-    LResultObj := TJSONObject.Create;
-    LResultObj.AddPair('content', LContentArr);
-    LResultObj.AddPair('isError', TJSONBool.Create(LToolResult.IsError));
-    Result := BuildResultResponse(AIdValue, LResultObj);
+      if not LToolResult.IsError then
+      begin
+        if Supports(LTool, IAefosMCPToolMetadata, LMeta) then
+          LOutputSchema := LMeta.BuildOutputSchema;
+
+        if Assigned(LOutputSchema) then
+        begin
+          if (not Assigned(LStructuredObj)) and (Trim(LToolResult.Content) <> '') then
+          begin
+            LStructuredVal := TJSONObject.ParseJSONValue(LToolResult.Content);
+            if Assigned(LStructuredVal) and (LStructuredVal is TJSONObject) then
+              LStructuredObj := TJSONObject(LStructuredVal)
+            else
+              LStructuredVal.Free;
+          end;
+
+          if not Assigned(LStructuredObj) then
+          begin
+            LValidationMsg := Format(
+              'Tool "%s" was executed, but its answer does not match its output schema: structured content must be a JSON object',
+              [LToolName]);
+            RecordAudit(LAuditSink, LToolName, LContext, LArgsJson, False, LValidationMsg, LStartTick);
+            Exit(BuildErrorResponse(AIdValue, AEFOS_MCP_ERR_INTERNAL, LValidationMsg));
+          end;
+
+          if not ValidateObjectAgainstSchema(LStructuredObj, LOutputSchema, 'output field', LValidationMsg) then
+          begin
+            LValidationMsg := Format(
+              'Tool "%s" was executed, but its answer does not match its output schema: %s',
+              [LToolName, LValidationMsg]);
+            RecordAudit(LAuditSink, LToolName, LContext, LArgsJson, False, LValidationMsg, LStartTick);
+            Exit(BuildErrorResponse(AIdValue, AEFOS_MCP_ERR_INTERNAL, LValidationMsg));
+          end;
+        end;
+      end;
+
+      if LToolResult.IsError then
+        RecordAudit(LAuditSink, LToolName, LContext, LArgsJson, False,
+          ExtractErrorAuditMessage(LToolResult), LStartTick)
+      else
+        RecordAudit(LAuditSink, LToolName, LContext, LArgsJson, True, '', LStartTick);
+
+      LResultObj := TJSONObject.Create;
+      try
+        LResultObj.AddPair('content', BuildContentArray(LToolResult));
+        if Assigned(LStructuredObj) then
+        begin
+          LResultObj.AddPair('structuredContent', LStructuredObj);
+          LStructuredObj := nil;
+        end;
+        LResultObj.AddPair('isError', TJSONBool.Create(LToolResult.IsError));
+      except
+        LResultObj.Free;
+        raise;
+      end;
+      Result := BuildResultResponse(AIdValue, LResultObj);
+    finally
+      LStructuredObj.Free;
+      LOutputSchema.Free;
+    end;
   finally
     LGuardsSnapshot.Free;
     if LOwnsArgs then

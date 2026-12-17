@@ -37,6 +37,16 @@ that relied on that must set a token, or set `AllowUnauthenticatedNetwork`.**
 
 ### Added
 
+- Components Suite: **rich tool results and tool metadata** (MCP 2025-06-18).
+  `TAefosMCPToolResult` now supports multiple content items (`AddText`,
+  `AddImage`, `AddAudio`, `AddResourceLink`, `AddEmbeddedText`,
+  `AddEmbeddedBlob`, `Audio`, `AefosMCPBytesToBase64`) and structured output
+  (`Structured`, `TAefosMCPJson.Build...DoneStructured`, `structuredContent`).
+  `IAefosMCPToolMetadata`, `TAefosMCPToolItem`, and `Aefos.Comp.MCP.Fluent`
+  add `Title`, `OutputParams`/`.Output(...)`, `Idempotent`, `OpenWorld`, and
+  explicit `RiskDeclared` tracking; `tools/list` emits `title`, `outputSchema`,
+  and `annotations`, and `tools/call` validates non-error structured output
+  against `outputSchema`.
 - Components Suite: **stdio transport**. With `TransportKind = mtkStdio` the AI
   client launches the program and talks through stdin/stdout: no port, no
   firewall. Stray `WriteLn` output goes to stderr instead of breaking the

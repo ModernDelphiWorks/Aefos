@@ -244,7 +244,8 @@ type
     var AResult: TAefosMCPGuardResult) of object;
 
   TAefosMCPToolHistoryCheck = function(const AToolName: string;
-    AMaxAgeSeconds: Integer): Boolean of object;
+    AMaxAgeSeconds: Integer;
+    const AContext: IAefosMCPToolContext): Boolean of object;
 
   TAefosMCPRiskLevelLookup = function(const AToolName: string): TAefosMCPRiskLevel of object;
 
@@ -318,6 +319,10 @@ type
     property ToolName: string read FToolName;
   end;
 
+  EAefosMCPInsecureBinding = class(Exception);
+
+function AefosMCPIsJsonString(const AValue: TJSONValue): Boolean;
+function AefosMCPCallerKey(const AContext: IAefosMCPToolContext): string;
 function MCPParamTypeToJsonType(AType: TAefosMCPParamType): string;
 function MCPParamTypeToJsonFormat(AType: TAefosMCPParamType): string;
 function TryParseIsoDateTime(const AText: string; out ADateTime: TDateTime): Boolean;
@@ -332,6 +337,30 @@ uses
 uses
   DateUtils;
 {$ENDIF}
+
+function AefosMCPIsJsonString(const AValue: TJSONValue): Boolean;
+begin
+  Result := (AValue is TJSONString) and (not (AValue is TJSONNumber));
+end;
+
+function AefosMCPCallerKey(const AContext: IAefosMCPToolContext): string;
+var
+  LPrincipal: string;
+  LSessionId: string;
+begin
+  if Assigned(AContext) then
+  begin
+    LPrincipal := AContext.GetPrincipal;
+    LSessionId := AContext.GetSessionId;
+  end
+  else
+  begin
+    LPrincipal := '';
+    LSessionId := '';
+  end;
+  Result := IntToStr(Length(LPrincipal)) + ':' + LPrincipal + '|' +
+    IntToStr(Length(LSessionId)) + ':' + LSessionId;
+end;
 
 function MCPParamTypeToJsonType(AType: TAefosMCPParamType): string;
 begin
@@ -732,7 +761,7 @@ begin
   LVal := FindParam(AName);
   if (not Assigned(LVal)) or (LVal is TJSONNull) then
     raise EAefosMCPInvalidParams.CreateFmt('Parameter "%s" is required', [AName]);
-  if LVal is TJSONString then
+  if AefosMCPIsJsonString(LVal) then
     Result := TJSONString(LVal).Value
   else
     raise EAefosMCPInvalidParams.CreateFmt('Parameter "%s" must be string', [AName]);
@@ -806,7 +835,7 @@ begin
   LVal := FindParam(AName);
   if (not Assigned(LVal)) or (LVal is TJSONNull) then
     raise EAefosMCPInvalidParams.CreateFmt('Parameter "%s" is required', [AName]);
-  if not (LVal is TJSONString) then
+  if not AefosMCPIsJsonString(LVal) then
     raise EAefosMCPInvalidParams.CreateFmt('Parameter "%s" must be an ISO 8601 date', [AName]);
   LStr := TJSONString(LVal).Value;
   if not TryParseIsoDateTime(LStr, Result) then
@@ -822,7 +851,7 @@ begin
   LVal := FindParam(AName);
   if (not Assigned(LVal)) or (LVal is TJSONNull) then
     raise EAefosMCPInvalidParams.CreateFmt('Parameter "%s" is required', [AName]);
-  if not (LVal is TJSONString) then
+  if not AefosMCPIsJsonString(LVal) then
     raise EAefosMCPInvalidParams.CreateFmt('Parameter "%s" must be an ISO 8601 date', [AName]);
   LStr := TJSONString(LVal).Value;
   if not TryParseIsoDateTime(LStr, LDT) then

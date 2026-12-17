@@ -29,13 +29,16 @@ type
     FRecoveryHint: string;
     FHistoryCheck: TAefosMCPToolHistoryCheck;
     FLocalHistory: TDictionary<string, UInt64>;
+  private const
+    CMaxLocalHistory = 4096;
   public
     constructor Create(const AName, ATargetTool, ARequiredPriorTool: string;
       const AHistoryCheck: TAefosMCPToolHistoryCheck = nil;
       AMaxAgeSeconds: Integer = 0; const AInstruction: string = '';
       const ARecoveryHint: string = '');
     destructor Destroy; override;
-    procedure NotifyToolExecuted(const AToolName: string);
+    procedure NotifyToolExecuted(const AToolName: string;
+      const AContext: IAefosMCPToolContext = nil);
     function GetName: string;
     function GetTargetTool: string;
     function GetInstruction: string;
@@ -297,15 +300,40 @@ begin
   inherited Destroy;
 end;
 
-procedure TAefosMCPRequirePriorToolGuard.NotifyToolExecuted(const AToolName: string);
+procedure TAefosMCPRequirePriorToolGuard.NotifyToolExecuted(const AToolName: string;
+  const AContext: IAefosMCPToolContext);
 var
+  LTool: string;
   LKey: string;
+  LPair: TPair<string, UInt64>;
+  LOldestKey: string;
+  LOldestTick: UInt64;
+  LHasOldest: Boolean;
 begin
-  LKey := LowerCase(Trim(AToolName));
-  if LKey = '' then
+  LTool := LowerCase(Trim(AToolName));
+  if LTool = '' then
     Exit;
+  LKey := IntToStr(Length(LTool)) + ':' + LTool + '|' + AefosMCPCallerKey(AContext);
   FLock.Enter;
   try
+    if (not FLocalHistory.ContainsKey(LKey)) and
+       (FLocalHistory.Count >= CMaxLocalHistory) then
+    begin
+      LHasOldest := False;
+      LOldestKey := '';
+      LOldestTick := 0;
+      for LPair in FLocalHistory do
+      begin
+        if (not LHasOldest) or (LPair.Value < LOldestTick) then
+        begin
+          LHasOldest := True;
+          LOldestKey := LPair.Key;
+          LOldestTick := LPair.Value;
+        end;
+      end;
+      if LHasOldest then
+        FLocalHistory.Remove(LOldestKey);
+    end;
     FLocalHistory.AddOrSetValue(LKey, GetTickCount64);
   finally
     FLock.Leave;
@@ -336,6 +364,7 @@ function TAefosMCPRequirePriorToolGuard.Check(const AToolName: string;
   const AContext: IAefosMCPToolContext): TAefosMCPGuardResult;
 var
   LExecuted: Boolean;
+  LTool: string;
   LKey: string;
   LLastTick: UInt64;
   LNowTick: UInt64;
@@ -345,10 +374,11 @@ begin
     Exit(TAefosMCPGuardResult.Allow);
 
   if Assigned(FHistoryCheck) then
-    LExecuted := FHistoryCheck(FRequiredPriorTool, FMaxAgeSeconds)
+    LExecuted := FHistoryCheck(FRequiredPriorTool, FMaxAgeSeconds, AContext)
   else
   begin
-    LKey := LowerCase(Trim(FRequiredPriorTool));
+    LTool := LowerCase(Trim(FRequiredPriorTool));
+    LKey := IntToStr(Length(LTool)) + ':' + LTool + '|' + AefosMCPCallerKey(AContext);
     LExecuted := False;
     FLock.Enter;
     try
@@ -532,6 +562,7 @@ var
   LIdx: Integer;
   LHint: string;
 begin
+  // Rate limit is intentionally server-wide: a per-session limit can be bypassed by omitting the session header.
   LKey := LowerCase(Trim(AToolName));
   LNow := GetTickCount64;
   LWindowMs := UInt64(FWindowSeconds) * 1000;
@@ -575,23 +606,9 @@ function BuildApprovalKey(const AToolName: string;
   const AContext: IAefosMCPToolContext): string;
 var
   LTool: string;
-  LPrincipal: string;
-  LSessionId: string;
 begin
   LTool := LowerCase(Trim(AToolName));
-  if Assigned(AContext) then
-  begin
-    LPrincipal := AContext.GetPrincipal;
-    LSessionId := AContext.GetSessionId;
-  end
-  else
-  begin
-    LPrincipal := '';
-    LSessionId := '';
-  end;
-  Result := IntToStr(Length(LTool)) + ':' + LTool + '|' +
-    IntToStr(Length(LPrincipal)) + ':' + LPrincipal + '|' +
-    IntToStr(Length(LSessionId)) + ':' + LSessionId;
+  Result := IntToStr(Length(LTool)) + ':' + LTool + '|' + AefosMCPCallerKey(AContext);
 end;
 
 { TAefosMCPPermissionGuard }
@@ -1119,7 +1136,7 @@ begin
           LName,
           LItem.TargetTool,
           LItem.RequiredPriorTool,
-          FServer.Engine.HasToolBeenExecuted,
+          FServer.Engine.HasToolBeenExecutedByCaller,
           LItem.MaxAgeSeconds,
           LItem.Instruction,
           LItem.RecoveryHint);

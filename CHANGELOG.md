@@ -23,6 +23,18 @@ The answer was stored per tool, and the server gave the same session id to
 everybody. It is now stored per tool, authenticated principal and session, and
 each client that arrives without a session id gets its own random one.
 
+**Components Suite: one client could satisfy another client's prerequisite.** A
+`mgkRequirePriorTool` guard only asked whether the tool had ever run on the server.
+It now asks whether this caller ran it. `TAefosMCPToolHistoryCheck` gained an
+`AContext` parameter for that, so code that passes its own function must add it.
+The rate limit stays server-wide on purpose: a per-session limit is escaped by
+dropping the session.
+
+**Components Suite: the server no longer opens to the network without
+authentication.** With a `Host` outside loopback and neither `AuthToken` nor
+`OnAuthenticate`, `Start` raises `EAefosMCPInsecureBinding`. **An installation
+that relied on that must set a token, or set `AllowUnauthenticatedNetwork`.**
+
 ### Added
 
 - Components Suite: `IAefosMCPToolContext.GetPrincipal` and `GetSessionId`, and
@@ -34,6 +46,8 @@ each client that arrives without a session id gets its own random one.
 
 - Components Suite: the README quick start used a unit that no longer exists and
   did not compile. It now shows the fluent registration.
+- Components Suite: on Delphi 12 a number was accepted where a tool requires a
+  string, because its `TJSONNumber` descends from `TJSONString`.
 
 ## [1.6.2] - 2026-12-16
 

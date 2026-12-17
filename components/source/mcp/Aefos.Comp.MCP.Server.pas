@@ -38,6 +38,7 @@ type
     FEndpointPath: string;
     FAllowedOrigins: string;
     FAuthToken: string;
+    FAllowUnauthenticatedNetwork: Boolean;
     FActive: Boolean;
     FStreamedActive: Boolean;
     FMarshalToMainThread: Boolean;
@@ -99,6 +100,7 @@ type
     property EndpointPath: string read FEndpointPath write SetEndpointPath;
     property AllowedOrigins: string read FAllowedOrigins write FAllowedOrigins;
     property AuthToken: string read FAuthToken write FAuthToken;
+    property AllowUnauthenticatedNetwork: Boolean read FAllowUnauthenticatedNetwork write FAllowUnauthenticatedNetwork default False;
     property Active: Boolean read GetActive write SetActive default False;
     property MarshalToMainThread: Boolean read FMarshalToMainThread write FMarshalToMainThread default True;
     property PermissionPolicy: TAefosMCPPermissionPolicy read FPermissionPolicy write SetPermissionPolicy default mppAllowAll;
@@ -125,6 +127,15 @@ type
     function AuthorizeTool(const AToolName: string; const AContext: IAefosMCPToolContext; out AReason: string): Boolean;
     procedure RecordCall(const AEntry: TAefosMCPAuditEntry);
   end;
+
+function IsLoopbackHost(const AHost: string): Boolean;
+var
+  LTrimmed: string;
+begin
+  LTrimmed := Trim(AHost);
+  Result := (LTrimmed = '') or SameText(LTrimmed, 'localhost') or
+    (Copy(LTrimmed, 1, 4) = '127.');
+end;
 
 function ConstantTimeEquals(const A, B: string): Boolean;
 var
@@ -216,6 +227,7 @@ begin
   FEndpointPath := '/mcp';
   FAllowedOrigins := '';
   FAuthToken := '';
+  FAllowUnauthenticatedNetwork := False;
   FActive := False;
   FStreamedActive := False;
   FMarshalToMainThread := True;
@@ -375,6 +387,16 @@ begin
     Exit;
 
   ValidateRegisteredTools;
+
+  if (not Assigned(FCustomTransport)) and (not IsLoopbackHost(FHost)) and
+    (FAuthToken = '') and (not Assigned(FOnAuthenticate)) and
+    (not FAllowUnauthenticatedNetwork) then
+  begin
+    raise EAefosMCPInsecureBinding.CreateFmt(
+      'Refusing to bind unauthenticated MCP server to non-loopback host "%s". ' +
+      'Set AuthToken, assign OnAuthenticate, or set AllowUnauthenticatedNetwork to True.',
+      [FHost]);
+  end;
 
   if Assigned(FCustomTransport) then
     LTransport := FCustomTransport

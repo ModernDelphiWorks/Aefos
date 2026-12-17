@@ -6140,9 +6140,428 @@ begin
   end;
 end;
 
+procedure Test29_CallerScopeAndExposure;
+var
+  LServer: TAefosMCPServer;
+  LNetServer: TAefosMCPServer;
+  LBoundServer: TAefosMCPServer;
+  LToolSet: TAefosMCPToolSet;
+  LBoundToolSet: TAefosMCPToolSet;
+  LGuardSet: TAefosMCPGuardSet;
+  LTool: TAefosMCPToolItem;
+  LParam: TAefosMCPParamItem;
+  LGuardItem: TAefosMCPGuardItem;
+  LHarness: TGuardTestHarness;
+  LBoundHarness: TGuardTestHarness;
+  LSpy: TSecurityTestSpy;
+  LStandalone: TAefosMCPRequirePriorToolGuard;
+  LBoundGuard: TAefosMCPRequirePriorToolGuard;
+  LCtx: IAefosMCPToolContext;
+  LCtxX: IAefosMCPToolContext;
+  LCtxY: IAefosMCPToolContext;
+  LCtxOld: IAefosMCPToolContext;
+  LCtxLoop: IAefosMCPToolContext;
+  LCtxLast: IAefosMCPToolContext;
+  LReqCtx: TAefosMCPRequestContext;
+  LParamsObj: TJSONObject;
+  LRespStr: string;
+  LResp: TTestHttpResponse;
+  LJson: TJSONValue;
+  LErrCode: Integer;
+  LIdx: Integer;
+  LIsErr: Boolean;
+  LRaised: Boolean;
+  LUrl: string;
+  LHeaders: TArray<TAefosAIHeader>;
+  LPriorBody: string;
+  LGuardedBody: string;
+  LRateBody: string;
+begin
+  WriteLn('Test 29: JSON string vs number, caller-scoped RequirePriorTool, and network binding guard...');
+  LPriorBody := '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_stock","arguments":{}}}';
+  LGuardedBody := '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"create_order","arguments":{}}}';
+  LRateBody := '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"rate_op","arguments":{}}}';
+
+  LServer := TAefosMCPServer.Create(nil);
+  LToolSet := TAefosMCPToolSet.Create(nil);
+  LGuardSet := TAefosMCPGuardSet.Create(nil);
+  LHarness := TGuardTestHarness.Create;
+  LSpy := TSecurityTestSpy.Create;
+  try
+    LToolSet.Server := LServer;
+    LGuardSet.Server := LServer;
+
+    LTool := LToolSet.Tools.Add;
+    LTool.Name := 'str_tool';
+    LTool.OnExecute := LHarness.OnReadTool;
+    LParam := LTool.Params.Add;
+    LParam.Name := 'message';
+    LParam.ParamType := mptString;
+    LParam.Required := True;
+
+    LTool := LToolSet.Tools.Add;
+    LTool.Name := 'get_stock';
+    LTool.OnExecute := LHarness.OnGetStock;
+
+    LTool := LToolSet.Tools.Add;
+    LTool.Name := 'create_order';
+    LTool.OnExecute := LHarness.OnCreateOrder;
+
+    LTool := LToolSet.Tools.Add;
+    LTool.Name := 'rate_op';
+    LTool.OnExecute := LHarness.OnWriteTool;
+
+    LGuardItem := LGuardSet.Guards.Add;
+    LGuardItem.Name := 'require_stock';
+    LGuardItem.TargetTool := 'create_order';
+    LGuardItem.GuardKind := mgkRequirePriorTool;
+    LGuardItem.RequiredPriorTool := 'get_stock';
+
+    LGuardItem := LGuardSet.Guards.Add;
+    LGuardItem.Name := 'limit_rate_op';
+    LGuardItem.TargetTool := 'rate_op';
+    LGuardItem.GuardKind := mgkRateLimit;
+    LGuardItem.MaxCalls := 1;
+    LGuardItem.WindowSeconds := 60;
+
+    // a) JSON number rejected where string is required; string "123" accepted
+    LRespStr := LServer.ProcessFrame(
+      '{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"str_tool","arguments":{"message":123}}}');
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      AssertTrue((LJson is TJSONObject) and TJSONObject(LJson).TryGetInteger('error.code', LErrCode),
+        'Number for string param returns JSON-RPC error');
+      AssertEqualsInt(AEFOS_MCP_ERR_INVALID_PARAMS, LErrCode, 'Number for string param returns -32602');
+      AssertEqualsInt(0, LHarness.ReadCalls, 'Tool NOT executed when number passed for string param');
+    finally
+      LJson.Free;
+    end;
+
+    LRespStr := LServer.ProcessFrame(
+      '{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"str_tool","arguments":{"message":"123"}}}');
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      AssertTrue((LJson is TJSONObject) and TJSONObject(LJson).TryGetBoolean('result.isError', LIsErr) and (not LIsErr),
+        'String "123" for string param succeeds');
+      AssertEqualsInt(1, LHarness.ReadCalls, 'Tool executed when string "123" passed');
+    finally
+      LJson.Free;
+    end;
+
+    LParamsObj := TJSONObject(TJSONObject.ParseJSONValue('{"n":123,"s":"123"}'));
+    try
+      LCtx := TAefosMCPToolContext.Create(LParamsObj);
+      LRaised := False;
+      try
+        LCtx.AsString('n');
+      except
+        on E: EAefosMCPInvalidParams do
+        begin
+          LRaised := True;
+          AssertEqualsInt(AEFOS_MCP_ERR_INVALID_PARAMS, E.Code, 'AsString on number raises -32602');
+        end;
+      end;
+      AssertTrue(LRaised, 'AsString rejects JSON number');
+      AssertEquals('123', LCtx.AsString('s'), 'AsString accepts JSON string "123"');
+      LCtx := nil;
+    finally
+      LParamsObj.Free;
+    end;
+
+    // b), c), f) Over HTTP: caller-scoped RequirePriorTool + HasToolBeenExecuted + RateLimit
+    LServer.Host := '127.0.0.1';
+    LServer.Port := TAefosMCPHttpTransport.FindFreePort('127.0.0.1');
+    LServer.EndpointPath := '/mcp';
+    LServer.MarshalToMainThread := False;
+    LServer.OnAuthenticate := LSpy.OnAuthenticate;
+    LSpy.AuthAllowed := True;
+    LSpy.AuthPrincipal := 'alice';
+
+    LServer.Start;
+    try
+      LUrl := LServer.GetEndpointUrl;
+      SetLength(LHeaders, 2);
+      LHeaders[0] := TAefosAIHeader.Create('Content-Type', 'application/json');
+      LHeaders[1] := TAefosAIHeader.Create('Mcp-Session-Id', 'a');
+
+      LResp := TTestHttpClient.Post(LUrl, LPriorBody, LHeaders);
+      AssertEqualsInt(200, LResp.StatusCode, 'Session a prior tool HTTP 200');
+      AssertEqualsInt(1, LHarness.StockCalls, 'Session a prior tool executed');
+
+      LResp := TTestHttpClient.Post(LUrl, LGuardedBody, LHeaders);
+      AssertEqualsInt(200, LResp.StatusCode, 'Session a guarded tool HTTP 200');
+      LJson := TJSONObject.ParseJSONValue(LResp.Body);
+      try
+        AssertTrue((LJson is TJSONObject) and TJSONObject(LJson).TryGetBoolean('result.isError', LIsErr) and (not LIsErr),
+          'Session a guarded tool allowed after prior');
+      finally
+        LJson.Free;
+      end;
+      AssertEqualsInt(1, LHarness.OrderCalls, 'Session a guarded tool executed');
+
+      // Session b has NOT called prior tool
+      LHeaders[1] := TAefosAIHeader.Create('Mcp-Session-Id', 'b');
+      LResp := TTestHttpClient.Post(LUrl, LGuardedBody, LHeaders);
+      LJson := TJSONObject.ParseJSONValue(LResp.Body);
+      try
+        AssertTrue((LJson is TJSONObject) and TJSONObject(LJson).TryGetInteger('error.code', LErrCode),
+          'Session b guarded tool blocked');
+        AssertEqualsInt(AEFOS_MCP_ERR_GUARD_BLOCKED, LErrCode, 'Session b blocked with -32004');
+      finally
+        LJson.Free;
+      end;
+      AssertEqualsInt(1, LHarness.OrderCalls, 'Session b guarded tool NOT executed');
+
+      // Session b calls prior tool, then guarded tool -> allowed
+      LResp := TTestHttpClient.Post(LUrl, LPriorBody, LHeaders);
+      AssertEqualsInt(200, LResp.StatusCode, 'Session b prior tool HTTP 200');
+      AssertEqualsInt(2, LHarness.StockCalls, 'Session b prior tool executed');
+
+      LResp := TTestHttpClient.Post(LUrl, LGuardedBody, LHeaders);
+      LJson := TJSONObject.ParseJSONValue(LResp.Body);
+      try
+        AssertTrue((LJson is TJSONObject) and TJSONObject(LJson).TryGetBoolean('result.isError', LIsErr) and (not LIsErr),
+          'Session b guarded tool allowed after own prior');
+      finally
+        LJson.Free;
+      end;
+      AssertEqualsInt(2, LHarness.OrderCalls, 'Session b guarded tool executed');
+
+      // Session a with different principal -> blocked
+      LSpy.AuthPrincipal := 'bob';
+      LHeaders[1] := TAefosAIHeader.Create('Mcp-Session-Id', 'a');
+      LResp := TTestHttpClient.Post(LUrl, LGuardedBody, LHeaders);
+      LJson := TJSONObject.ParseJSONValue(LResp.Body);
+      try
+        AssertTrue((LJson is TJSONObject) and TJSONObject(LJson).TryGetInteger('error.code', LErrCode),
+          'Session a with different principal blocked');
+        AssertEqualsInt(AEFOS_MCP_ERR_GUARD_BLOCKED, LErrCode, 'Different principal blocked with -32004');
+      finally
+        LJson.Free;
+      end;
+      AssertEqualsInt(2, LHarness.OrderCalls, 'Guarded tool NOT executed for different principal');
+
+      // c) Engine.HasToolBeenExecuted + ResetExecutionHistory
+      AssertTrue(LServer.Engine.HasToolBeenExecuted('get_stock'),
+        'Engine.HasToolBeenExecuted(get_stock) is True');
+      LServer.Engine.ResetExecutionHistory;
+      AssertTrue(not LServer.Engine.HasToolBeenExecuted('get_stock'),
+        'Engine.HasToolBeenExecuted(get_stock) is False after ResetExecutionHistory');
+
+      LSpy.AuthPrincipal := 'alice';
+      LHeaders[1] := TAefosAIHeader.Create('Mcp-Session-Id', 'a');
+      LResp := TTestHttpClient.Post(LUrl, LGuardedBody, LHeaders);
+      LJson := TJSONObject.ParseJSONValue(LResp.Body);
+      try
+        AssertTrue((LJson is TJSONObject) and TJSONObject(LJson).TryGetInteger('error.code', LErrCode),
+          'Session a refused after ResetExecutionHistory');
+        AssertEqualsInt(AEFOS_MCP_ERR_GUARD_BLOCKED, LErrCode, 'Session a refused with -32004 after reset');
+      finally
+        LJson.Free;
+      end;
+      AssertEqualsInt(2, LHarness.OrderCalls, 'Guarded tool NOT executed after reset');
+
+      // f) Rate limit stays server-wide across sessions
+      LHeaders[1] := TAefosAIHeader.Create('Mcp-Session-Id', 'a');
+      LResp := TTestHttpClient.Post(LUrl, LRateBody, LHeaders);
+      AssertEqualsInt(200, LResp.StatusCode, 'RateLimit session a HTTP 200');
+      AssertEqualsInt(1, LHarness.WriteCalls, 'RateLimit session a executed');
+
+      LHeaders[1] := TAefosAIHeader.Create('Mcp-Session-Id', 'b');
+      LResp := TTestHttpClient.Post(LUrl, LRateBody, LHeaders);
+      LJson := TJSONObject.ParseJSONValue(LResp.Body);
+      try
+        AssertTrue((LJson is TJSONObject) and TJSONObject(LJson).TryGetInteger('error.code', LErrCode),
+          'RateLimit session b blocked');
+        AssertEqualsInt(AEFOS_MCP_ERR_GUARD_BLOCKED, LErrCode, 'RateLimit session b returns -32004');
+      finally
+        LJson.Free;
+      end;
+      AssertEqualsInt(1, LHarness.WriteCalls, 'RateLimit session b NOT executed');
+    finally
+      LServer.Stop;
+    end;
+
+    // d) Standalone guard (no history callback) is caller-scoped
+    LStandalone := TAefosMCPRequirePriorToolGuard.Create(
+      'standalone_prior', 'create_order', 'get_stock', nil, 60);
+    try
+      LCtxX := TAefosMCPToolContext.Create(nil, '', '', '', 'alice', 'sess-x');
+      LCtxY := TAefosMCPToolContext.Create(nil, '', '', '', 'alice', 'sess-y');
+      LStandalone.NotifyToolExecuted('get_stock', LCtxX);
+      AssertTrue(not LStandalone.Check('create_order', nil, LCtxY).Allowed,
+        'Standalone guard denies context Y after notify for context X');
+      AssertTrue(LStandalone.Check('create_order', nil, LCtxX).Allowed,
+        'Standalone guard allows context X after notify for context X');
+      LCtxX := nil;
+      LCtxY := nil;
+    finally
+      LStandalone.Free;
+    end;
+
+    // h) 4096-entry caller history bound (standalone guard and engine)
+    LBoundGuard := TAefosMCPRequirePriorToolGuard.Create(
+      'bound_prior', 'create_order', 'get_stock', nil, 60);
+    try
+      LCtxOld := TAefosMCPToolContext.Create(nil, '', '', '', '', 'old');
+      LCtxLast := TAefosMCPToolContext.Create(nil, '', '', '', '', 's4096');
+      LBoundGuard.NotifyToolExecuted('get_stock', LCtxOld);
+      Sleep(50);
+      for LIdx := 1 to 4095 do
+      begin
+        LCtxLoop := TAefosMCPToolContext.Create(nil, '', '', '', '', 's' + IntToStr(LIdx));
+        LBoundGuard.NotifyToolExecuted('get_stock', LCtxLoop);
+        LCtxLoop := nil;
+      end;
+      AssertTrue(LBoundGuard.Check('create_order', nil, LCtxOld).Allowed,
+        'Standalone guard keeps old entry at 4096 entries');
+      LBoundGuard.NotifyToolExecuted('get_stock', LCtxLast);
+      AssertTrue(not LBoundGuard.Check('create_order', nil, LCtxOld).Allowed,
+        'Standalone guard evicts oldest entry on 4097th key');
+      AssertTrue(LBoundGuard.Check('create_order', nil, LCtxLast).Allowed,
+        'Standalone guard keeps 4097th entry s4096');
+      LCtxOld := nil;
+      LCtxLast := nil;
+    finally
+      LBoundGuard.Free;
+    end;
+
+    LBoundServer := TAefosMCPServer.Create(nil);
+    LBoundToolSet := TAefosMCPToolSet.Create(nil);
+    LBoundHarness := TGuardTestHarness.Create;
+    try
+      LBoundToolSet.Server := LBoundServer;
+      LTool := LBoundToolSet.Tools.Add;
+      LTool.Name := 'get_stock';
+      LTool.OnExecute := LBoundHarness.OnGetStock;
+
+      LReqCtx.BearerToken := '';
+      LReqCtx.ApiKey := '';
+      LReqCtx.RemoteAddress := '';
+      LReqCtx.Path := '/mcp';
+      LReqCtx.Origin := '';
+      LReqCtx.Principal := '';
+      LReqCtx.SessionId := 'old';
+
+      LCtxOld := TAefosMCPToolContext.Create(nil, '', '', '', '', 'old');
+      LCtxLast := TAefosMCPToolContext.Create(nil, '', '', '', '', 's4096');
+
+      LBoundServer.Engine.ProcessFrame(LPriorBody, LReqCtx);
+      Sleep(50);
+      for LIdx := 1 to 4095 do
+      begin
+        LReqCtx.SessionId := 's' + IntToStr(LIdx);
+        LBoundServer.Engine.ProcessFrame(LPriorBody, LReqCtx);
+      end;
+      AssertTrue(LBoundServer.Engine.HasToolBeenExecutedByCaller('get_stock', 0, LCtxOld),
+        'Engine caller history keeps old entry at 4096 entries');
+
+      LReqCtx.SessionId := 's4096';
+      LBoundServer.Engine.ProcessFrame(LPriorBody, LReqCtx);
+      AssertTrue(not LBoundServer.Engine.HasToolBeenExecutedByCaller('get_stock', 0, LCtxOld),
+        'Engine caller history evicts oldest entry on 4097th key');
+      AssertTrue(LBoundServer.Engine.HasToolBeenExecutedByCaller('get_stock', 0, LCtxLast),
+        'Engine caller history keeps 4097th entry s4096');
+
+      LCtxOld := nil;
+      LCtxLast := nil;
+    finally
+      LBoundHarness.Free;
+      LBoundToolSet.Free;
+      LBoundServer.Free;
+    end;
+
+    // e) In-process ProcessFrame: single caller
+    LRespStr := LServer.ProcessFrame(LPriorBody);
+    AssertEqualsInt(3, LHarness.StockCalls, 'In-process prior tool executed');
+    LRespStr := LServer.ProcessFrame(LGuardedBody);
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      AssertTrue((LJson is TJSONObject) and TJSONObject(LJson).TryGetBoolean('result.isError', LIsErr) and (not LIsErr),
+        'In-process guarded tool allowed after prior');
+    finally
+      LJson.Free;
+    end;
+    AssertEqualsInt(3, LHarness.OrderCalls, 'In-process guarded tool executed');
+
+    // g) Network exposure guard
+    LNetServer := TAefosMCPServer.Create(nil);
+    try
+      LNetServer.MarshalToMainThread := False;
+      LNetServer.Host := '0.0.0.0';
+      LNetServer.Port := TAefosMCPHttpTransport.FindFreePort('127.0.0.1');
+      LRaised := False;
+      try
+        LNetServer.Start;
+      except
+        on E: EAefosMCPInsecureBinding do
+          LRaised := True;
+      end;
+      AssertTrue(LRaised, '0.0.0.0 without auth raises EAefosMCPInsecureBinding');
+      AssertTrue(not LNetServer.Active, 'Active is False after EAefosMCPInsecureBinding');
+
+      LNetServer.AuthToken := 'net-secret';
+      LNetServer.Port := TAefosMCPHttpTransport.FindFreePort('127.0.0.1');
+      LNetServer.Start;
+      try
+        AssertTrue(LNetServer.Active, '0.0.0.0 with AuthToken starts');
+      finally
+        LNetServer.Stop;
+      end;
+      LNetServer.AuthToken := '';
+
+      LNetServer.OnAuthenticate := LSpy.OnAuthenticate;
+      LNetServer.Port := TAefosMCPHttpTransport.FindFreePort('127.0.0.1');
+      LNetServer.Start;
+      try
+        AssertTrue(LNetServer.Active, '0.0.0.0 with OnAuthenticate starts');
+      finally
+        LNetServer.Stop;
+      end;
+      LNetServer.OnAuthenticate := nil;
+
+      LNetServer.AllowUnauthenticatedNetwork := True;
+      LNetServer.Port := TAefosMCPHttpTransport.FindFreePort('127.0.0.1');
+      LNetServer.Start;
+      try
+        AssertTrue(LNetServer.Active, '0.0.0.0 with AllowUnauthenticatedNetwork starts');
+      finally
+        LNetServer.Stop;
+      end;
+      LNetServer.AllowUnauthenticatedNetwork := False;
+
+      LNetServer.Host := '127.0.0.1';
+      LNetServer.Port := TAefosMCPHttpTransport.FindFreePort('127.0.0.1');
+      LNetServer.Start;
+      try
+        AssertTrue(LNetServer.Active, '127.0.0.1 without auth starts');
+      finally
+        LNetServer.Stop;
+      end;
+
+      LNetServer.Host := 'LocalHost';
+      LNetServer.Port := TAefosMCPHttpTransport.FindFreePort('127.0.0.1');
+      LNetServer.Start;
+      try
+        AssertTrue(LNetServer.Active, 'LocalHost without auth starts');
+      finally
+        LNetServer.Stop;
+      end;
+    finally
+      LNetServer.Free;
+    end;
+  finally
+    LSpy.Free;
+    LHarness.Free;
+    LGuardSet.Free;
+    LToolSet.Free;
+    LServer.Free;
+  end;
+end;
+
 function TestCaseCount: Integer;
 begin
-  Result := 26;
+  Result := 27;
 end;
 
 function TestCaseName(const AIndex: Integer): string;
@@ -6174,6 +6593,7 @@ begin
     23: Result := 'Test 26: Fluent JSON builder for tool result + DataSet adapter...';
     24: Result := 'Test 27: Conversation layer (Ask fluent builder, attachments, multimodality, FromDataSet)...';
     25: Result := 'Test 28: Origin allowlist, per-session permissions, and Principal propagation...';
+    26: Result := 'Test 29: JSON string vs number, caller-scoped RequirePriorTool, and network binding guard...';
   else
     Result := '';
   end;
@@ -6208,6 +6628,7 @@ begin
     23: Result := Test26_FluentJsonBuilder;
     24: Result := Test27_ConversationLayerAndAttachments;
     25: Result := Test28_OriginSessionPrincipal;
+    26: Result := Test29_CallerScopeAndExposure;
   else
     Result := nil;
   end;

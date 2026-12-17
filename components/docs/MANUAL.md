@@ -34,7 +34,7 @@
 7. [Demos e Testes Unitários](#7-demos-e-testes-unitários)
    - [ErpMcpDemo (Console)](#erpmcpdemo-console)
    - [ErpMcpVisualDemo (VCL)](#erpmcpvisualdemo-vcl)
-   - [AefosComponentsTests (Suite com 25 Cenários)](#aefoscomponentstests-suite-com-25-cenários)
+   - [AefosComponentsTests (Suite com 27 Cenários)](#aefoscomponentstests-suite-com-27-cenários)
    - [Comandos de Compilação e Execução via Linha de Comando](#comandos-de-compilação-e-execução-via-linha-de-comando)
 8. [Licença — Incorporação em Produtos Comerciais e Fechados](#8-licença--incorporação-em-produtos-comerciais-e-fechados)
    - [O que a exceção cobre (o "Components Runtime")](#81-o-que-a-exceção-cobre-o-components-runtime)
@@ -274,6 +274,7 @@ Componente central do servidor. Gerencia o transporte HTTP, autenticação, desp
 | `EndpointPath` | `string` | `'/mcp'` | Caminho base da URL para negociação MCP |
 | `AuthToken` | `string` | `''` | Token Bearer opcional exigido nas requisições HTTP |
 | `AllowedOrigins` | `string` | `''` | Sites que podem chamar o servidor pelo navegador, separados por vírgula ou ponto e vírgula. Vazio = nenhum |
+| `AllowUnauthenticatedNetwork` | `Boolean` | `False` | Permite escutar fora de `127.0.0.1` sem nenhuma autenticação. Ligue só se a rede já for protegida de outra forma |
 | `Active` | `Boolean` | `False` | Ativa (`Start`) ou encerra (`Stop`) o listener HTTP |
 | `MarshalToMainThread` | `Boolean` | `True` | Se `True`, executa `OnExecute`, `OnRead` e os handlers das tools na Main Thread |
 | `PermissionPolicy` | `TAefosMCPPermissionPolicy` | `mppAllowAll` | Política de permissão interativa do servidor |
@@ -297,6 +298,10 @@ Componente central do servidor. Gerencia o transporte HTTP, autenticação, desp
   - `Principal: string` (quem o `OnAuthenticate` identificou)
 - **`OnRequestPermission(Sender: TObject; const AToolName: string; ARiskLevel: TAefosMCPRiskLevel; const AParams: TJSONObject; const AContext: IAefosMCPToolContext; var ADecision: TAefosMCPPermissionDecision)`**:  
   Disparado quando a ferramenta requer confirmação humana segundo a `PermissionPolicy`. Retorna `mpdAllowOnce`, `mpdAllowSession` ou `mpdDeny`.
+
+#### Servidor Aberto para a Rede
+
+Com `Host` fora de `127.0.0.1` / `localhost`, o servidor só inicia se houver autenticação: `AuthToken` preenchido ou `OnAuthenticate` atribuído. Sem nenhum dos dois, `Start` levanta `EAefosMCPInsecureBinding`. Para assumir o risco de propósito, ligue `AllowUnauthenticatedNetwork`.
 
 #### Transporte HTTP Streamable (2025-06-18)
 
@@ -728,8 +733,11 @@ type
 
 1. **`mgkRequirePriorTool` (`TAefosMCPRequirePriorToolGuard`)**:
    - Exige que uma ferramenta prévia tenha sido invocada antes da ferramenta alvo dentro de uma janela de tempo (ex: exige `consultar_estoque` antes de `baixar_estoque`).
+   - Vale por cliente: a consulta feita por um não libera o outro. O cliente é reconhecido pelo usuário autenticado e pelo `Mcp-Session-Id`, que ele precisa devolver em cada chamada, como manda a especificação.
+   - Na criação manual do guardião, a função de histórico recebe também o `AContext`; use `Engine.HasToolBeenExecutedByCaller`.
 2. **`mgkRateLimit` (`TAefosMCPRateLimitGuard`)**:
    - Impede que uma ferramenta seja executada mais de `MaxCalls` vezes dentro de um intervalo de `WindowSeconds` segundos (proteção contra loops infinitos de agentes).
+   - O limite é do servidor inteiro, de propósito: se fosse por sessão, bastaria trocar de sessão para escapar dele.
 3. **`mgkCustom` (`TAefosMCPStateGuard`)**:
    - Permite plugar um evento Delphi (`OnCheck`) para inspecionar o estado da aplicação antes da chamada.
 4. **`TAefosMCPPermissionGuard`**:
@@ -1232,11 +1240,11 @@ Demonstração interativa e visual rica para Delphi VCL:
   - Sem provedor de IA instalado o demo **continua abrindo e servindo MCP**: o chat
     avisa o que falta em uma linha, sem diálogo modal e sem exceção na tela.
 
-### AefosComponentsTests (Suite com 25 Cenários)
+### AefosComponentsTests (Suite com 27 Cenários)
 
 Suite completa de testes automatizados com cobertura rigorosa de regressão:
 - Localização: `components\tests\AefosComponentsTests.dpr`
-- 25 Cenários de teste integrados:
+- 27 Cenários de teste integrados:
   1. `Test 1`: Handshake, ping, unknown method, parse error...
   2. `Test 2`: TAefosMCPToolSet + validation + exceptions...
   3. `Test 3`: Component lifecycle safety (both destruction orders)...
@@ -1262,13 +1270,13 @@ Suite completa de testes automatizados com cobertura rigorosa de regressão:
   23. `Test 25`: MCP Fluent tool registration API...
   24. `Test 26`: Fluent JSON builder for tool result + DataSet adapter...
   25. `Test 27`: Conversation layer (Ask fluent builder, attachments, multimodality, FromDataSet)...
+  26. `Test 28`: Origin allowlist, per-session permissions, and Principal propagation...
+  27. `Test 29`: JSON string vs number, caller-scoped RequirePriorTool, and network binding guard...
 
 #### Totais Provados e Medidos em Teste
 
-- **Delphi Win32**: **716/716** asserções aprovadas.
-- **FPC i386**: **685/685** asserções aprovadas.
-- **FPC x86_64**: **685/685** asserções aprovadas.
-- **Transparência de Cobertura**: 31 asserções da suíte Delphi ainda não rodam no FPC (716 vs 685) devido a testes específicos de cliente HTTP baseados em `System.Net.HttpClient` e peculiaridades de plataforma da RTL Delphi.
+- **Delphi 13 e Delphi 12 (Win32)**: **822/822** asserções aprovadas.
+- **FPC 3.2.2 i386 e x86_64**: **822/822** asserções aprovadas.
 
 ---
 

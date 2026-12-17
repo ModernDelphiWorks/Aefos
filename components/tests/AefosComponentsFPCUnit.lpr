@@ -42,6 +42,7 @@ type
     procedure Case26_FluentJsonBuilder;
     procedure Case27_ConversationLayerAndAttachments;
     procedure Case28_OriginSessionPrincipal;
+    procedure Case29_CallerScopeAndExposure;
   end;
 
 procedure TAefosComponentsTestCase.RunCase(const AIndex: Integer);
@@ -188,6 +189,11 @@ end;
 procedure TAefosComponentsTestCase.Case28_OriginSessionPrincipal;
 begin
   RunCase(25);
+end;
+
+procedure TAefosComponentsTestCase.Case29_CallerScopeAndExposure;
+begin
+  RunCase(26);
 end;
 
 var

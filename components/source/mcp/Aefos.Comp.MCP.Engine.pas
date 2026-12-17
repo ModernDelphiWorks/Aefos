@@ -35,7 +35,11 @@ type
     FGuards: TList<IAefosMCPToolGuard>;
     FPermissionGuard: IAefosMCPToolGuard;
     FExecutedTools: TDictionary<string, UInt64>;
+    FExecutedToolsByCaller: TDictionary<string, UInt64>;
     FToolRiskLevels: TDictionary<string, TAefosMCPRiskLevel>;
+  private const
+    CMaxCallerHistory = 4096;
+  private
     function GetServerName: string;
     procedure SetServerName(const AValue: string);
     function GetServerVersion: string;
@@ -49,6 +53,10 @@ type
     function GetPermissionGuard: IAefosMCPToolGuard;
     procedure SetPermissionGuard(const AValue: IAefosMCPToolGuard);
     function GuardMatchesTool(const AGuard: IAefosMCPToolGuard; const AToolName: string): Boolean;
+    function BuildToolCallerKey(const AToolName: string; const AContext: IAefosMCPToolContext): string;
+    function HasExecutedEntry(ADict: TDictionary<string, UInt64>; const AKey: string;
+      AMaxAgeSeconds: Integer): Boolean;
+    procedure AddBoundedCallerHistory(const AKey: string; ANowTick: UInt64);
     function UtcNow: TDateTime;
     function CloneJsonId(const AIdValue: TJSONValue): TJSONValue;
     function BuildResultResponse(const AIdValue: TJSONValue; const AResult: TJSONObject): string;
@@ -86,6 +94,8 @@ type
     procedure ClearGuards;
     function GuardCount: Integer;
     function HasToolBeenExecuted(const AToolName: string; AMaxAgeSeconds: Integer = 0): Boolean;
+    function HasToolBeenExecutedByCaller(const AToolName: string; AMaxAgeSeconds: Integer;
+      const AContext: IAefosMCPToolContext): Boolean;
     procedure ResetExecutionHistory;
     procedure SetToolRiskLevel(const AToolName: string; ARiskLevel: TAefosMCPRiskLevel);
     function GetToolRiskLevel(const AToolName: string): TAefosMCPRiskLevel;
@@ -120,6 +130,7 @@ begin
   FResourceOrder := TList<string>.Create;
   FGuards := TList<IAefosMCPToolGuard>.Create;
   FExecutedTools := TDictionary<string, UInt64>.Create;
+  FExecutedToolsByCaller := TDictionary<string, UInt64>.Create;
   FToolRiskLevels := TDictionary<string, TAefosMCPRiskLevel>.Create;
   FServerName := AServerName;
   FServerVersion := AServerVersion;
@@ -135,6 +146,7 @@ begin
     FResourceOrder.Clear;
     FGuards.Clear;
     FExecutedTools.Clear;
+    FExecutedToolsByCaller.Clear;
     FToolRiskLevels.Clear;
     FPermissionGuard := nil;
     FAuthorizer := nil;
@@ -144,6 +156,7 @@ begin
     FLock.Leave;
   end;
   FreeAndNil(FToolRiskLevels);
+  FreeAndNil(FExecutedToolsByCaller);
   FreeAndNil(FExecutedTools);
   FreeAndNil(FGuards);
   FreeAndNil(FToolOrder);
@@ -493,20 +506,29 @@ begin
   end;
 end;
 
-function TAefosMCPEngine.HasToolBeenExecuted(const AToolName: string;
-  AMaxAgeSeconds: Integer): Boolean;
+function TAefosMCPEngine.BuildToolCallerKey(const AToolName: string;
+  const AContext: IAefosMCPToolContext): string;
 var
-  LKey: string;
+  LTool: string;
+begin
+  LTool := LowerCase(Trim(AToolName));
+  if LTool = '' then
+    Exit('');
+  Result := IntToStr(Length(LTool)) + ':' + LTool + '|' + AefosMCPCallerKey(AContext);
+end;
+
+function TAefosMCPEngine.HasExecutedEntry(ADict: TDictionary<string, UInt64>;
+  const AKey: string; AMaxAgeSeconds: Integer): Boolean;
+var
   LLastTick: UInt64;
   LNowTick: UInt64;
 begin
-  LKey := LowerCase(Trim(AToolName));
-  if LKey = '' then
+  if AKey = '' then
     Exit(False);
 
   FLock.Enter;
   try
-    if not FExecutedTools.TryGetValue(LKey, LLastTick) then
+    if not ADict.TryGetValue(AKey, LLastTick) then
       Exit(False);
   finally
     FLock.Leave;
@@ -522,11 +544,53 @@ begin
     Result := True;
 end;
 
+procedure TAefosMCPEngine.AddBoundedCallerHistory(const AKey: string; ANowTick: UInt64);
+var
+  LPair: TPair<string, UInt64>;
+  LOldestKey: string;
+  LOldestTick: UInt64;
+  LHasOldest: Boolean;
+begin
+  if (not FExecutedToolsByCaller.ContainsKey(AKey)) and
+     (FExecutedToolsByCaller.Count >= CMaxCallerHistory) then
+  begin
+    LHasOldest := False;
+    LOldestKey := '';
+    LOldestTick := 0;
+    for LPair in FExecutedToolsByCaller do
+    begin
+      if (not LHasOldest) or (LPair.Value < LOldestTick) then
+      begin
+        LHasOldest := True;
+        LOldestKey := LPair.Key;
+        LOldestTick := LPair.Value;
+      end;
+    end;
+    if LHasOldest then
+      FExecutedToolsByCaller.Remove(LOldestKey);
+  end;
+  FExecutedToolsByCaller.AddOrSetValue(AKey, ANowTick);
+end;
+
+function TAefosMCPEngine.HasToolBeenExecuted(const AToolName: string;
+  AMaxAgeSeconds: Integer): Boolean;
+begin
+  Result := HasExecutedEntry(FExecutedTools, LowerCase(Trim(AToolName)), AMaxAgeSeconds);
+end;
+
+function TAefosMCPEngine.HasToolBeenExecutedByCaller(const AToolName: string;
+  AMaxAgeSeconds: Integer; const AContext: IAefosMCPToolContext): Boolean;
+begin
+  Result := HasExecutedEntry(FExecutedToolsByCaller,
+    BuildToolCallerKey(AToolName, AContext), AMaxAgeSeconds);
+end;
+
 procedure TAefosMCPEngine.ResetExecutionHistory;
 begin
   FLock.Enter;
   try
     FExecutedTools.Clear;
+    FExecutedToolsByCaller.Clear;
   finally
     FLock.Leave;
   end;
@@ -655,7 +719,7 @@ function TAefosMCPEngine.JsonTypeMatches(const AExpectedType: string;
   const AValue: TJSONValue): Boolean;
 begin
   if AExpectedType = 'string' then
-    Result := AValue is TJSONString
+    Result := AefosMCPIsJsonString(AValue)
   else if AExpectedType = 'integer' then
     Result := (AValue is TJSONNumber) and (Frac(TJSONNumber(AValue).AsDouble) = 0)
   else if AExpectedType = 'number' then
@@ -695,7 +759,7 @@ begin
     LRequiredArr := TJSONArray(LRequiredVal);
     for LIdx := 0 to LRequiredArr.Count - 1 do
     begin
-      if not (LRequiredArr.Items[LIdx] is TJSONString) then
+      if not AefosMCPIsJsonString(LRequiredArr.Items[LIdx]) then
         Continue;
       LFieldName := TJSONString(LRequiredArr.Items[LIdx]).Value;
       LArgVal := nil;
@@ -882,6 +946,8 @@ var
   LValidationMsg: string;
   LDenyReason: string;
   LStartTick: UInt64;
+  LNowTick: UInt64;
+  LCallerKey: string;
   LToolResult: TAefosMCPToolResult;
   LContentArr: TJSONArray;
   LContentItem: TJSONObject;
@@ -993,9 +1059,13 @@ begin
 
     if not LToolResult.IsError then
     begin
+      LNowTick := GetTickCount64;
+      LCallerKey := BuildToolCallerKey(LToolName, LContext);
       FLock.Enter;
       try
-        FExecutedTools.AddOrSetValue(LowerCase(Trim(LToolName)), GetTickCount64);
+        FExecutedTools.AddOrSetValue(LowerCase(Trim(LToolName)), LNowTick);
+        if LCallerKey <> '' then
+          AddBoundedCallerHistory(LCallerKey, LNowTick);
       finally
         FLock.Leave;
       end;

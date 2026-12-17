@@ -8419,9 +8419,676 @@ begin
   end;
 end;
 
+type
+  TTest32Host = class
+  public
+    OutputMode: string;
+    LastCallCount: Integer;
+    procedure OnValidExec(Sender: TObject; const AParams: TJSONObject;
+      const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+    procedure OnOutputExec(Sender: TObject; const AParams: TJSONObject;
+      const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+  end;
+
+  TTest32HandSchemaTool = class(TInterfacedObject, IAefosMCPTool)
+  private
+    FName: string;
+    FDepth: Integer;
+  public
+    constructor Create(const AName: string; ADepth: Integer = 0);
+    function GetName: string;
+    function GetDescription: string;
+    function BuildInputSchema: TJSONObject;
+    function Execute(const AParams: TJSONObject;
+      const AContext: IAefosMCPToolContext): TAefosMCPToolResult;
+  end;
+
+procedure TTest32Host.OnValidExec(Sender: TObject; const AParams: TJSONObject;
+  const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+begin
+  Inc(LastCallCount);
+  AResult := TAefosMCPToolResult.Text('ok');
+end;
+
+procedure TTest32Host.OnOutputExec(Sender: TObject; const AParams: TJSONObject;
+  const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+begin
+  if OutputMode = 'bad_elem' then
+    AResult := TAefosMCPToolResult.Json('{"rows":[{"sku":"A","qty":1},{"sku":"B","qty":"bad"}]}')
+  else
+    AResult := TAefosMCPToolResult.Json('{"rows":[{"sku":"A","qty":1}]}');
+end;
+
+constructor TTest32HandSchemaTool.Create(const AName: string; ADepth: Integer);
+begin
+  inherited Create;
+  FName := AName;
+  FDepth := ADepth;
+end;
+
+function TTest32HandSchemaTool.GetName: string;
+begin
+  Result := FName;
+end;
+
+function TTest32HandSchemaTool.GetDescription: string;
+begin
+  Result := 'Hand-written schema tool';
+end;
+
+function TTest32HandSchemaTool.BuildInputSchema: TJSONObject;
+var
+  LProps: TJSONObject;
+  LStatus: TJSONObject;
+  LEnum: TJSONArray;
+  LTags: TJSONObject;
+  LItems: TJSONObject;
+  LItemEnum: TJSONArray;
+  LReq: TJSONArray;
+  LCur: TJSONObject;
+  LChild: TJSONObject;
+  LChildProps: TJSONObject;
+  LIdx: Integer;
+begin
+  if FDepth > 0 then
+  begin
+    Result := TJSONObject.Create;
+    Result.AddPair('type', 'object');
+    LCur := Result;
+    for LIdx := 1 to FDepth do
+    begin
+      LChild := TJSONObject.Create;
+      LChild.AddPair('type', 'object');
+      LChildProps := TJSONObject.Create;
+      LChildProps.AddPair('n', LChild);
+      LCur.AddPair('properties', LChildProps);
+      LCur := LChild;
+    end;
+    Exit;
+  end;
+
+  Result := TJSONObject.Create;
+  Result.AddPair('type', 'object');
+  LProps := TJSONObject.Create;
+
+  LStatus := TJSONObject.Create;
+  LStatus.AddPair('type', 'string');
+  LEnum := TJSONArray.Create;
+  LEnum.Add('draft');
+  LEnum.Add('final');
+  LStatus.AddPair('enum', LEnum);
+  LProps.AddPair('status', LStatus);
+
+  LTags := TJSONObject.Create;
+  LTags.AddPair('type', 'array');
+  LItems := TJSONObject.Create;
+  LItems.AddPair('type', 'string');
+  LItemEnum := TJSONArray.Create;
+  LItemEnum.Add('a');
+  LItemEnum.Add('b');
+  LItems.AddPair('enum', LItemEnum);
+  LTags.AddPair('items', LItems);
+  LProps.AddPair('tags', LTags);
+
+  LReq := TJSONArray.Create;
+  LReq.Add('status');
+  Result.AddPair('properties', LProps);
+  Result.AddPair('required', LReq);
+end;
+
+function TTest32HandSchemaTool.Execute(const AParams: TJSONObject;
+  const AContext: IAefosMCPToolContext): TAefosMCPToolResult;
+begin
+  Result := TAefosMCPToolResult.Text('hand_ok');
+end;
+
+procedure Test32_RichSchemas;
+var
+  LServer: TAefosMCPServer;
+  LToolSet: TAefosMCPToolSet;
+  LHost: TTest32Host;
+  LToolItem: TAefosMCPToolItem;
+  LParamItem: TAefosMCPParamItem;
+  LChildParam: TAefosMCPParamItem;
+  LSchema: TJSONObject;
+  LProps: TJSONObject;
+  LProp: TJSONObject;
+  LVal: TJSONValue;
+  LArr: TJSONArray;
+  LOldDecSep: Char;
+  LRaised: Boolean;
+  LRespStr: string;
+  LResp: TJSONValue;
+  LErrMsg: string;
+  LDeepArgs: TJSONObject;
+  LDeepCur: TJSONObject;
+  LDeepNext: TJSONObject;
+  LCallObj: TJSONObject;
+  LCallParams: TJSONObject;
+  LIdx: Integer;
+  LStream: TMemoryStream;
+  LOutSet: TAefosMCPToolSet;
+  LInSet: TAefosMCPToolSet;
+  LDstTool: TAefosMCPToolItem;
+
+  function CallToolJson(const AToolName, AArgsJson: string): TJSONValue;
+  var
+    LFrame: string;
+    LOut: string;
+  begin
+    LFrame := Format('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"%s","arguments":%s}}',
+      [AToolName, AArgsJson]);
+    LOut := LServer.ProcessFrame(LFrame);
+    Result := TJSONObject.ParseJSONValue(LOut);
+  end;
+
+begin
+  WriteLn('Running Test 32: Rich schemas (enum, array items, nested objects, typed defaults)...');
+
+  LServer := TAefosMCPServer.Create(nil);
+  LToolSet := TAefosMCPToolSet.Create(nil);
+  LHost := TTest32Host.Create;
+  try
+    LToolSet.Server := LServer;
+
+    // 32a: Tool without new properties keeps unchanged inputSchema
+    LToolSet.Fluent
+      .Add('t_legacy_schema', 'Legacy schema')
+        .Param('s', 'String param').AsString.Required.DefaultValue('x')
+        .Param('n', 'Int param').AsInteger.Required
+        .Execute(LHost.OnValidExec);
+
+    LToolItem := LToolSet.Tools.FindByName('t_legacy_schema');
+    LSchema := LToolItem.BuildInputSchema;
+    try
+      AssertEquals('object', LSchema.GetString('type', ''), '32a: root type object');
+      LProps := LSchema.GetObject('properties');
+      AssertTrue(Assigned(LProps), '32a: properties present');
+      LProp := LProps.GetObject('s');
+      AssertEquals('string', LProp.GetString('type', ''), '32a: s type string');
+      AssertEquals('x', LProp.GetString('default', ''), '32a: s default x');
+      AssertTrue(not Assigned(LProp.GetValue('enum')), '32a: s has no enum');
+      AssertTrue(not Assigned(LProp.GetValue('items')), '32a: s has no items');
+      AssertEquals('integer', LProps.GetObject('n').GetString('type', ''), '32a: n type integer');
+      LArr := LSchema.GetArray('required');
+      AssertEqualsInt(2, LArr.Count, '32a: required count 2');
+    finally
+      LSchema.Free;
+    end;
+
+    // 32b: Typed defaults + comma decimal separator + invalid defaults
+    LOldDecSep := FormatSettings.DecimalSeparator;
+    try
+      FormatSettings.DecimalSeparator := ',';
+      LToolSet.Fluent
+        .Add('t_defaults', 'Typed defaults')
+          .Param('i').AsInteger.DefaultValue('5')
+          .Param('f').AsNumber.DefaultValue('2.5')
+          .Param('b').AsBoolean.DefaultValue('TRUE')
+          .Param('a').AsArray.DefaultValue('[1,2]')
+          .Param('o').AsObject.DefaultValue('{"a":1}')
+          .Execute(LHost.OnValidExec);
+
+      LSchema := LToolSet.Tools.FindByName('t_defaults').BuildInputSchema;
+      try
+        LProps := LSchema.GetObject('properties');
+        LVal := LProps.GetObject('i').GetValue('default');
+        AssertTrue(LVal is TJSONNumber, '32b: integer default is JSON number');
+        AssertEqualsInt(5, TJSONNumber(LVal).AsInt, '32b: integer default = 5');
+
+        LVal := LProps.GetObject('f').GetValue('default');
+        AssertTrue(LVal is TJSONNumber, '32b: number default is JSON number');
+        AssertTrue(Abs(TJSONNumber(LVal).AsDouble - 2.5) < 1e-9, '32b: number default = 2.5 under comma locale');
+
+        LVal := LProps.GetObject('b').GetValue('default');
+        AssertTrue(LVal is TJSONBool, '32b: boolean default is JSON bool');
+        AssertTrue(TJSONBool(LVal).AsBoolean, '32b: boolean default = true');
+
+        LVal := LProps.GetObject('a').GetValue('default');
+        AssertTrue(LVal is TJSONArray, '32b: array default is JSON array');
+        AssertEqualsInt(2, TJSONArray(LVal).Count, '32b: array default count = 2');
+
+        LVal := LProps.GetObject('o').GetValue('default');
+        AssertTrue(LVal is TJSONObject, '32b: object default is JSON object');
+        AssertEqualsInt(1, TJSONObject(LVal).GetInteger('a', 0), '32b: object default a = 1');
+      finally
+        LSchema.Free;
+      end;
+    finally
+      FormatSettings.DecimalSeparator := LOldDecSep;
+    end;
+
+    // Invalid defaults at Fluent DefaultValue
+    LRaised := False;
+    try
+      LToolSet.Fluent.Add('t_bad_def1').Param('p').AsInteger.DefaultValue('abc');
+    except
+      on E: EAefosMCPFluentError do LRaised := True;
+    end;
+    AssertTrue(LRaised, '32b: fluent integer default abc raises');
+
+    LRaised := False;
+    try
+      LToolSet.Fluent.Add('t_bad_def2').Param('p').AsArray.DefaultValue('[1');
+    except
+      on E: EAefosMCPFluentError do LRaised := True;
+    end;
+    AssertTrue(LRaised, '32b: fluent array default [1 raises');
+
+    LRaised := False;
+    try
+      LToolSet.Fluent.Add('t_bad_def3').Param('p').AsArray.DefaultValue('{}');
+    except
+      on E: EAefosMCPFluentError do LRaised := True;
+    end;
+    AssertTrue(LRaised, '32b: fluent array default {} raises');
+
+    LRaised := False;
+    try
+      LToolSet.Fluent.Add('t_bad_def4').Param('p').AsBoolean.DefaultValue('maybe');
+    except
+      on E: EAefosMCPFluentError do LRaised := True;
+    end;
+    AssertTrue(LRaised, '32b: fluent boolean default maybe raises');
+
+    // Invalid default set directly on property -> raises at BuildSchema
+    LParamItem := TAefosMCPParamItem.Create(nil);
+    try
+      LParamItem.Name := 'p';
+      LParamItem.ParamType := mptInteger;
+      LParamItem.DefaultValue := 'abc';
+      LRaised := False;
+      try
+        LSchema := LParamItem.BuildSchema;
+        LSchema.Free;
+      except
+        on E: EAefosMCPFluentError do LRaised := True;
+      end;
+      AssertTrue(LRaised, '32b: property integer default abc raises at BuildSchema');
+    finally
+      LParamItem.Free;
+    end;
+
+    // 32c: Enum on string, integer, number, array items + invalid cases
+    LToolSet.Fluent
+      .Add('t_enums', 'Enums')
+        .Param('s').AsString.Enum(['open', 'closed']).DefaultValue('open')
+        .Param('i').AsInteger.Enum(['1', '2', '3'])
+        .Param('n').AsNumber.Enum(['0.5', '1.5'])
+        .Param('tags').ArrayOf(mptString).Enum(['red', 'green'])
+        .Execute(LHost.OnValidExec);
+
+    LSchema := LToolSet.Tools.FindByName('t_enums').BuildInputSchema;
+    try
+      LProps := LSchema.GetObject('properties');
+      AssertEqualsInt(2, LProps.GetObject('s').GetArray('enum').Count, '32c: string enum count');
+      AssertEquals('open', LProps.GetObject('s').GetString('default', ''), '32c: string enum default');
+      LArr := LProps.GetObject('i').GetArray('enum');
+      AssertEqualsInt(3, LArr.Count, '32c: int enum count');
+      AssertTrue(LArr.Items[0] is TJSONNumber, '32c: int enum element is number');
+      AssertEqualsInt(2, TJSONNumber(LArr.Items[1]).AsInt, '32c: int enum element = 2');
+      LArr := LProps.GetObject('n').GetArray('enum');
+      AssertEqualsInt(2, LArr.Count, '32c: number enum count');
+      AssertTrue(Abs(TJSONNumber(LArr.Items[1]).AsDouble - 1.5) < 1e-9, '32c: number enum element = 1.5');
+      LProp := LProps.GetObject('tags').GetObject('items');
+      AssertEquals('string', LProp.GetString('type', ''), '32c: array items type string');
+      AssertEqualsInt(2, LProp.GetArray('enum').Count, '32c: array items enum count');
+    finally
+      LSchema.Free;
+    end;
+
+    LRaised := False;
+    try
+      LToolSet.Fluent.Add('t_bad_enum1').Param('p').AsInteger.Enum(['1', 'bad']);
+    except
+      on E: EAefosMCPFluentError do LRaised := True;
+    end;
+    AssertTrue(LRaised, '32c: invalid int enum raises');
+
+    LRaised := False;
+    try
+      LToolSet.Fluent.Add('t_bad_enum2').Param('p').AsBoolean.Enum(['true', 'false']);
+    except
+      on E: EAefosMCPFluentError do LRaised := True;
+    end;
+    AssertTrue(LRaised, '32c: enum on boolean raises');
+
+    LRaised := False;
+    try
+      LToolSet.Fluent.Add('t_bad_enum3').Param('p').AsString.Enum(['a', 'b']).DefaultValue('c');
+    except
+      on E: EAefosMCPFluentError do LRaised := True;
+    end;
+    AssertTrue(LRaised, '32c: default outside enum raises');
+
+    // 32d: Nested objects and array of objects + builder errors
+    LToolSet.Fluent
+      .Add('t_nested', 'Nested')
+        .Param('customer').AsObject
+          .Field('name')
+          .Field('address').AsObject
+            .Field('street')
+            .Field('zip').Optional
+          .EndObject
+        .EndObject
+        .Param('items').ArrayOf(mptObject)
+          .Field('sku').AsString
+          .Field('qty').AsInteger
+        .EndObject
+        .Param('status').AsString.Enum(['open', 'closed'])
+        .Execute(LHost.OnValidExec);
+
+    LSchema := LToolSet.Tools.FindByName('t_nested').BuildInputSchema;
+    try
+      LProps := LSchema.GetObject('properties');
+      LProp := LProps.GetObject('customer');
+      AssertEquals('object', LProp.GetString('type', ''), '32d: customer object');
+      AssertEqualsInt(2, LProp.GetArray('required').Count, '32d: customer required count');
+      AssertEquals('string', LProp.GetObject('properties').GetObject('name').GetString('type', ''), '32d: customer.name string');
+      LProp := LProp.GetObject('properties').GetObject('address');
+      AssertEquals('object', LProp.GetString('type', ''), '32d: address object');
+      AssertEqualsInt(1, LProp.GetArray('required').Count, '32d: address required count (street only)');
+      AssertEquals('street', TJSONString(LProp.GetArray('required').Items[0]).Value, '32d: address required street');
+      AssertEquals('string', LProp.GetObject('properties').GetObject('zip').GetString('type', ''), '32d: address.zip string');
+
+      LProp := LProps.GetObject('items').GetObject('items');
+      AssertEquals('object', LProp.GetString('type', ''), '32d: items.items object');
+      AssertEquals('string', LProp.GetObject('properties').GetObject('sku').GetString('type', ''), '32d: items sku string');
+      AssertEquals('integer', LProp.GetObject('properties').GetObject('qty').GetString('type', ''), '32d: items qty integer');
+      AssertEqualsInt(2, LProp.GetArray('required').Count, '32d: items required count');
+    finally
+      LSchema.Free;
+    end;
+
+    LRaised := False;
+    try
+      LToolSet.Fluent.Add('t_bad_endobj').Param('p').AsString.EndObject;
+    except
+      on E: EAefosMCPFluentError do LRaised := True;
+    end;
+    AssertTrue(LRaised, '32d: EndObject on top-level raises');
+
+    LRaised := False;
+    try
+      LToolSet.Fluent.Add('t_bad_field1').Param('p').AsString.Field('x');
+    except
+      on E: EAefosMCPFluentError do LRaised := True;
+    end;
+    AssertTrue(LRaised, '32d: Field on string raises');
+
+    LRaised := False;
+    try
+      LToolSet.Fluent.Add('t_bad_field2').Param('p').AsObject.Field('x').Field('x');
+    except
+      on E: EAefosMCPFluentError do LRaised := True;
+    end;
+    AssertTrue(LRaised, '32d: duplicate Field raises');
+
+    LRaised := False;
+    try
+      LToolSet.Fluent.Add('t_bad_untyped_array').Param('lst').AsArray.Field('x');
+    except
+      on E: EAefosMCPFluentError do LRaised := True;
+    end;
+    AssertTrue(LRaised, '32d: Field on an array without ArrayOf(mptObject) raises');
+
+    // 40 nested object levels built by hand: the schema builder stops at depth 32
+    LParamItem := TAefosMCPParamItem.Create(nil);
+    try
+      LParamItem.Name := 'deep';
+      LParamItem.ParamType := mptObject;
+      LChildParam := LParamItem;
+      for LIdx := 1 to 40 do
+      begin
+        LChildParam := LChildParam.Properties.Add;
+        LChildParam.Name := 'n' + IntToStr(LIdx);
+        LChildParam.ParamType := mptObject;
+      end;
+      LRaised := False;
+      LSchema := nil;
+      try
+        LSchema := LParamItem.BuildSchema;
+      except
+        on E: EAefosMCPFluentError do LRaised := True;
+      end;
+      LSchema.Free;
+      AssertTrue(LRaised, '32d: schema deeper than 32 levels raises');
+    finally
+      LParamItem.Free;
+    end;
+
+    // 32e: tools/call validation
+    LResp := CallToolJson('t_nested', '{"customer":{"name":"ACME","address":{}},"items":[{"sku":"A","qty":1}],"status":"open"}');
+    try
+      AssertEqualsInt(-32602, LResp.GetInteger('error.code', 0), '32e: missing nested required -> -32602');
+      LErrMsg := LResp.GetString('error.message', '');
+      AssertTrue(Pos('address.street', LErrMsg) > 0, '32e: missing nested path address.street: ' + LErrMsg);
+    finally
+      LResp.Free;
+    end;
+
+    LResp := CallToolJson('t_nested', '{"customer":{"name":"ACME","address":{"street":"Main"}},"items":[{"sku":"A","qty":1},{"sku":"B","qty":2},{"sku":"C","qty":"bad"}],"status":"open"}');
+    try
+      AssertEqualsInt(-32602, LResp.GetInteger('error.code', 0), '32e: wrong type in array -> -32602');
+      LErrMsg := LResp.GetString('error.message', '');
+      AssertTrue((Pos('items[2].qty', LErrMsg) > 0) and (Pos('integer', LErrMsg) > 0), '32e: array element path items[2].qty: ' + LErrMsg);
+    finally
+      LResp.Free;
+    end;
+
+    LResp := CallToolJson('t_nested', '{"customer":{"name":"ACME","address":{"street":"Main"}},"items":[{"sku":"A","qty":1}],"status":"pending"}');
+    try
+      AssertEqualsInt(-32602, LResp.GetInteger('error.code', 0), '32e: top-level enum violation -> -32602');
+      LErrMsg := LResp.GetString('error.message', '');
+      AssertTrue((Pos('status', LErrMsg) > 0) and (Pos('open, closed', LErrMsg) > 0), '32e: top-level enum msg: ' + LErrMsg);
+    finally
+      LResp.Free;
+    end;
+
+    LResp := CallToolJson('t_enums', '{"s":"open","i":1,"n":0.5,"tags":["red","blue"]}');
+    try
+      AssertEqualsInt(-32602, LResp.GetInteger('error.code', 0), '32e: array item enum violation -> -32602');
+      LErrMsg := LResp.GetString('error.message', '');
+      AssertTrue(Pos('tags[1]', LErrMsg) > 0, '32e: array item enum path tags[1]: ' + LErrMsg);
+    finally
+      LResp.Free;
+    end;
+
+    // Plain AsArray has no items in schema and accepts mixed-type elements
+    LToolSet.Fluent
+      .Add('t_plain_arr', 'Untyped array')
+        .Param('arr').AsArray
+        .Param('sarr').ArrayOf(mptString).Optional
+        .Execute(LHost.OnValidExec);
+    LSchema := LToolSet.Tools.FindByName('t_plain_arr').BuildInputSchema;
+    try
+      AssertTrue(not Assigned(LSchema.GetObject('properties').GetObject('arr').GetValue('items')),
+        '32e: AsArray alone emits no items');
+    finally
+      LSchema.Free;
+    end;
+    LHost.LastCallCount := 0;
+    LResp := CallToolJson('t_plain_arr', '{"arr":[1,"a",true]}');
+    try
+      AssertTrue(not Assigned(TJSONObject(LResp).GetValue('error')), '32e: AsArray accepts [1,"a",true]');
+      AssertEqualsInt(1, LHost.LastCallCount, '32e: AsArray call executed');
+    finally
+      LResp.Free;
+    end;
+    LResp := CallToolJson('t_plain_arr', '{"arr":[],"sarr":[1]}');
+    try
+      AssertEqualsInt(-32602, LResp.GetInteger('error.code', 0), '32e: ArrayOf(mptString) rejects [1]');
+      AssertTrue(Pos('sarr[0]', LResp.GetString('error.message', '')) > 0, '32e: ArrayOf(mptString) error path sarr[0]');
+    finally
+      LResp.Free;
+    end;
+
+    LHost.LastCallCount := 0;
+    LResp := CallToolJson('t_nested', '{"customer":{"name":"ACME","address":{"street":"Main"}},"items":[{"sku":"A","qty":2}],"status":"closed"}');
+    try
+      AssertTrue(not Assigned(TJSONObject(LResp).GetValue('error')), '32e: valid nested call succeeds');
+      AssertEqualsInt(1, LHost.LastCallCount, '32e: valid nested call executed');
+    finally
+      LResp.Free;
+    end;
+
+    // Hand-written IAefosMCPTool with enum and items
+    LServer.RegisterTool(TTest32HandSchemaTool.Create('t_hand_rich'));
+    LResp := CallToolJson('t_hand_rich', '{"status":"bad","tags":["a"]}');
+    try
+      AssertEqualsInt(-32602, LResp.GetInteger('error.code', 0), '32e: hand schema enum enforced');
+    finally
+      LResp.Free;
+    end;
+    LResp := CallToolJson('t_hand_rich', '{"status":"final","tags":["a","z"]}');
+    try
+      AssertEqualsInt(-32602, LResp.GetInteger('error.code', 0), '32e: hand schema items enum enforced');
+      AssertTrue(Pos('tags[1]', LResp.GetString('error.message', '')) > 0, '32e: hand schema items path');
+    finally
+      LResp.Free;
+    end;
+
+    // 40 nested levels -> depth error, no crash
+    LServer.RegisterTool(TTest32HandSchemaTool.Create('t_hand_deep', 40));
+    LDeepArgs := TJSONObject.Create;
+    LDeepCur := LDeepArgs;
+    for LIdx := 1 to 40 do
+    begin
+      LDeepNext := TJSONObject.Create;
+      LDeepCur.AddPair('n', LDeepNext);
+      LDeepCur := LDeepNext;
+    end;
+    LCallParams := TJSONObject.Create;
+    LCallParams.AddPair('name', 't_hand_deep');
+    LCallParams.AddPair('arguments', LDeepArgs);
+    LCallObj := TJSONObject.Create;
+    LCallObj.AddPair('jsonrpc', '2.0');
+    LCallObj.AddPair('id', TJSONNumber.Create(1));
+    LCallObj.AddPair('method', 'tools/call');
+    LCallObj.AddPair('params', LCallParams);
+    try
+      LRespStr := LServer.ProcessFrame(LCallObj.ToJSON);
+    finally
+      LCallObj.Free;
+    end;
+    LResp := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      AssertEqualsInt(-32602, LResp.GetInteger('error.code', 0), '32e: 40-level depth -> -32602');
+      AssertEquals('Value nested too deeply', LResp.GetString('error.message', ''), '32e: depth error message');
+    finally
+      LResp.Free;
+    end;
+
+    // 32f: Output schema with array of objects
+    LToolSet.Fluent
+      .Add('t_out_arr', 'Output array of objects')
+        .Output('rows').ArrayOf(mptObject)
+          .Field('sku').AsString
+          .Field('qty').AsInteger
+        .EndObject
+        .Execute(LHost.OnOutputExec);
+
+    LHost.OutputMode := 'bad_elem';
+    LResp := CallToolJson('t_out_arr', '{}');
+    try
+      AssertEqualsInt(-32603, LResp.GetInteger('error.code', 0), '32f: bad output element -> -32603');
+      LErrMsg := LResp.GetString('error.message', '');
+      AssertTrue((Pos('was executed', LErrMsg) > 0) and (Pos('rows[1].qty', LErrMsg) > 0),
+        '32f: output error has was executed and rows[1].qty: ' + LErrMsg);
+    finally
+      LResp.Free;
+    end;
+
+    // 32g: Streaming round trip & Assign
+    RegisterClasses([TAefosMCPToolSet, TAefosMCPToolItem, TAefosMCPParamItem]);
+    LStream := TMemoryStream.Create;
+    LOutSet := TAefosMCPToolSet.Create(nil);
+    LInSet := TAefosMCPToolSet.Create(nil);
+    LDstTool := TAefosMCPToolItem.Create(nil);
+    try
+      LToolItem := LOutSet.Tools.Add;
+      LToolItem.Name := 'stream_rich';
+      LParamItem := LToolItem.Params.Add;
+      LParamItem.Name := 'items';
+      LParamItem.ParamType := mptArray;
+      LParamItem.ItemType := mptObject;
+      LChildParam := LParamItem.Properties.Add;
+      LChildParam.Name := 'meta';
+      LChildParam.ParamType := mptObject;
+      LChildParam := LChildParam.Properties.Add;
+      LChildParam.Name := 'kind';
+      LChildParam.ParamType := mptString;
+      LChildParam.EnumValues.Add('a');
+      LChildParam.EnumValues.Add('b');
+
+      LParamItem := LToolItem.Params.Add;
+      LParamItem.Name := 'plain_arr';
+      LParamItem.ParamType := mptArray;
+
+      LParamItem := LToolItem.Params.Add;
+      LParamItem.Name := 'str_arr';
+      LParamItem.ParamType := mptArray;
+      LParamItem.ItemType := mptString;
+
+      LStream.WriteComponent(LOutSet);
+      LStream.Position := 0;
+      LStream.ReadComponent(LInSet);
+
+      AssertEqualsInt(1, LInSet.Tools.Count, '32g: streamed 1 tool');
+      LParamItem := LInSet.Tools[0].Params[0];
+      AssertTrue(LParamItem.ParamType = mptArray, '32g: streamed ParamType mptArray');
+      AssertTrue(LParamItem.ItemTypeDeclared, '32g: streamed ItemTypeDeclared');
+      AssertTrue(LParamItem.ItemType = mptObject, '32g: streamed ItemType mptObject');
+      AssertEqualsInt(1, LParamItem.Properties.Count, '32g: streamed level 1 properties');
+      LChildParam := LParamItem.Properties[0];
+      AssertEquals('meta', LChildParam.Name, '32g: streamed level 1 name');
+      AssertTrue(LChildParam.ParamType = mptObject, '32g: streamed level 1 mptObject');
+      AssertEqualsInt(1, LChildParam.Properties.Count, '32g: streamed level 2 properties');
+      LChildParam := LChildParam.Properties[0];
+      AssertEquals('kind', LChildParam.Name, '32g: streamed level 2 name');
+      AssertEqualsInt(2, LChildParam.EnumValues.Count, '32g: streamed EnumValues count');
+      AssertEquals('b', LChildParam.EnumValues[1], '32g: streamed EnumValues[1]');
+
+      AssertTrue(not LInSet.Tools[0].Params[1].ItemTypeDeclared, '32g: streamed undeclared ItemType stays undeclared');
+      LSchema := LInSet.Tools[0].Params[1].BuildSchema;
+      try
+        AssertTrue(not Assigned(LSchema.GetValue('items')), '32g: undeclared ItemType emits no items');
+      finally
+        LSchema.Free;
+      end;
+
+      AssertTrue(LInSet.Tools[0].Params[2].ItemTypeDeclared, '32g: streamed ArrayOf(mptString) stays declared');
+      AssertTrue(LInSet.Tools[0].Params[2].ItemType = mptString, '32g: streamed ArrayOf(mptString) ItemType');
+      LSchema := LInSet.Tools[0].Params[2].BuildSchema;
+      try
+        AssertTrue(Assigned(LSchema.GetValue('items')), '32g: declared ItemType emits items');
+      finally
+        LSchema.Free;
+      end;
+
+      LDstTool.Assign(LOutSet.Tools[0]);
+      AssertEqualsInt(1, LDstTool.Params[0].Properties[0].Properties.Count, '32g: Assign keeps 2-level Properties');
+      AssertEqualsInt(2, LDstTool.Params[0].Properties[0].Properties[0].EnumValues.Count, '32g: Assign keeps EnumValues');
+      AssertTrue(LDstTool.Params[0].ItemTypeDeclared, '32g: Assign keeps ItemTypeDeclared True');
+      AssertTrue(LDstTool.Params[0].ItemType = mptObject, '32g: Assign keeps ItemType');
+      AssertTrue(not LDstTool.Params[1].ItemTypeDeclared, '32g: Assign keeps ItemTypeDeclared False');
+      AssertTrue(LDstTool.Params[2].ItemTypeDeclared, '32g: Assign keeps ItemTypeDeclared True for mptString');
+    finally
+      LDstTool.Free;
+      LInSet.Free;
+      LOutSet.Free;
+      LStream.Free;
+    end;
+  finally
+    LHost.Free;
+    LToolSet.Free;
+    LServer.Free;
+  end;
+end;
+
 function TestCaseCount: Integer;
 begin
-  Result := 29;
+  Result := 30;
 end;
 
 function TestCaseName(const AIndex: Integer): string;
@@ -8456,6 +9123,7 @@ begin
     26: Result := 'Test 29: JSON string vs number, caller-scoped RequirePriorTool, and network binding guard...';
     27: Result := 'Test 30: Stdio transport (framing, UTF-8, auth, lifecycle, marshal, provision, child process)...';
     28: Result := 'Test 31: Tool results (multiple contents, audio, links, structured content, output schema, annotations)...';
+    29: Result := 'Test 32: Rich schemas (enum, array items, nested objects, typed defaults)...';
   else
     Result := '';
   end;
@@ -8493,6 +9161,7 @@ begin
     26: Result := Test29_CallerScopeAndExposure;
     27: Result := Test30_StdioTransport;
     28: Result := Test31_ToolResults;
+    29: Result := Test32_RichSchemas;
   else
     Result := nil;
   end;

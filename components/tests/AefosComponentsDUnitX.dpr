@@ -46,6 +46,7 @@ type
     [Test] procedure Case29_CallerScopeAndExposure;
     [Test] procedure Case30_StdioTransport;
     [Test] procedure Case31_ToolResults;
+    [Test] procedure Case32_RichSchemas;
   end;
 
 procedure TAefosComponentsFixture.RunCase(const AIndex: Integer);
@@ -207,6 +208,11 @@ end;
 procedure TAefosComponentsFixture.Case31_ToolResults;
 begin
   RunCase(28);
+end;
+
+procedure TAefosComponentsFixture.Case32_RichSchemas;
+begin
+  RunCase(29);
 end;
 
 var

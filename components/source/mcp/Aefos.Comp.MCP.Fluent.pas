@@ -75,6 +75,10 @@ type
     function Idempotent(AIdempotent: Boolean = True): IAefosMCPToolBuilder;
     function OpenWorld(AOpenWorld: Boolean = True): IAefosMCPToolBuilder;
     function Output(const AName: string; const ADescription: string = ''): IAefosMCPParamBuilder;
+    function Enum(const AValues: array of string): IAefosMCPParamBuilder;
+    function ArrayOf(AItemType: TAefosMCPParamType): IAefosMCPParamBuilder;
+    function Field(const AName: string; const ADescription: string = ''): IAefosMCPParamBuilder;
+    function EndObject: IAefosMCPParamBuilder;
   end;
 
 function CreateMCPFluent(AToolSet: TComponent): IAefosMCPToolBuilder;
@@ -136,9 +140,12 @@ type
   TAefosMCPParamBuilder = class(TInterfacedObject, IAefosMCPParamBuilder)
   private
     FToolBuilder: IAefosMCPToolBuilder;
+    FParentBuilder: IAefosMCPParamBuilder;
     FParamItem: TAefosMCPParamItem;
   public
-    constructor Create(const AToolBuilder: IAefosMCPToolBuilder; AParamItem: TAefosMCPParamItem);
+    constructor Create(const AToolBuilder: IAefosMCPToolBuilder;
+      AParamItem: TAefosMCPParamItem;
+      const AParentBuilder: IAefosMCPParamBuilder = nil);
     function AsString: IAefosMCPParamBuilder;
     function AsInteger: IAefosMCPParamBuilder;
     function AsInt64: IAefosMCPParamBuilder;
@@ -173,6 +180,10 @@ type
     function Idempotent(AIdempotent: Boolean = True): IAefosMCPToolBuilder;
     function OpenWorld(AOpenWorld: Boolean = True): IAefosMCPToolBuilder;
     function Output(const AName: string; const ADescription: string = ''): IAefosMCPParamBuilder;
+    function Enum(const AValues: array of string): IAefosMCPParamBuilder;
+    function ArrayOf(AItemType: TAefosMCPParamType): IAefosMCPParamBuilder;
+    function Field(const AName: string; const ADescription: string = ''): IAefosMCPParamBuilder;
+    function EndObject: IAefosMCPParamBuilder;
   end;
 
 { TAefosMCPToolBuilder }
@@ -335,10 +346,11 @@ end;
 { TAefosMCPParamBuilder }
 
 constructor TAefosMCPParamBuilder.Create(const AToolBuilder: IAefosMCPToolBuilder;
-  AParamItem: TAefosMCPParamItem);
+  AParamItem: TAefosMCPParamItem; const AParentBuilder: IAefosMCPParamBuilder);
 begin
   inherited Create;
   FToolBuilder := AToolBuilder;
+  FParentBuilder := AParentBuilder;
   FParamItem := AParamItem;
 end;
 
@@ -433,7 +445,15 @@ begin
 end;
 
 function TAefosMCPParamBuilder.DefaultValue(const AValue: string): IAefosMCPParamBuilder;
+var
+  LDefaultVal: TJSONValue;
 begin
+  if AValue <> '' then
+  begin
+    LDefaultVal := AefosMCPParseDefaultJson(FParamItem.Name, FParamItem.ParamType,
+      FParamItem.ItemType, AValue, FParamItem.EnumValues);
+    LDefaultVal.Free;
+  end;
   FParamItem.DefaultValue := AValue;
   Result := Self;
 end;
@@ -503,6 +523,88 @@ end;
 function TAefosMCPParamBuilder.Output(const AName, ADescription: string): IAefosMCPParamBuilder;
 begin
   Result := FToolBuilder.Output(AName, ADescription);
+end;
+
+function TAefosMCPParamBuilder.Enum(const AValues: array of string): IAefosMCPParamBuilder;
+var
+  LList: TStringList;
+  LIdx: Integer;
+  LEffectiveType: TAefosMCPParamType;
+  LEnumArr: TJSONArray;
+  LDefaultVal: TJSONValue;
+begin
+  LList := TStringList.Create;
+  try
+    for LIdx := Low(AValues) to High(AValues) do
+      LList.Add(AValues[LIdx]);
+
+    if FParamItem.ParamType = mptArray then
+      LEffectiveType := FParamItem.ItemType
+    else
+      LEffectiveType := FParamItem.ParamType;
+
+    LEnumArr := AefosMCPBuildEnumArray(FParamItem.Name, LEffectiveType, LList);
+    LEnumArr.Free;
+
+    if FParamItem.DefaultValue <> '' then
+    begin
+      LDefaultVal := AefosMCPParseDefaultJson(FParamItem.Name, FParamItem.ParamType,
+        FParamItem.ItemType, FParamItem.DefaultValue, LList);
+      LDefaultVal.Free;
+    end;
+
+    FParamItem.EnumValues := LList;
+  finally
+    LList.Free;
+  end;
+  Result := Self;
+end;
+
+function TAefosMCPParamBuilder.ArrayOf(AItemType: TAefosMCPParamType): IAefosMCPParamBuilder;
+begin
+  FParamItem.ParamType := mptArray;
+  FParamItem.ItemType := AItemType;
+  Result := Self;
+end;
+
+function TAefosMCPParamBuilder.Field(const AName, ADescription: string): IAefosMCPParamBuilder;
+var
+  LIdx: Integer;
+  LChild: TAefosMCPParamItem;
+begin
+  if Trim(AName) = '' then
+    raise EAefosMCPFluentError.CreateFmt(
+      'Field name cannot be empty in parameter "%s"', [FParamItem.Name]);
+  // On a field that holds no fields itself, Field adds a sibling, as Param does at the top level.
+  if Assigned(FParentBuilder) and (not ((FParamItem.ParamType = mptObject) or
+    ((FParamItem.ParamType = mptArray) and FParamItem.ItemTypeDeclared and (FParamItem.ItemType = mptObject)))) then
+    Exit(FParentBuilder.Field(AName, ADescription));
+  if not ((FParamItem.ParamType = mptObject) or
+    ((FParamItem.ParamType = mptArray) and FParamItem.ItemTypeDeclared and (FParamItem.ItemType = mptObject))) then
+    raise EAefosMCPFluentError.CreateFmt(
+      'Cannot add field "%s" to parameter "%s": parameter must be object or array of object',
+      [AName, FParamItem.Name]);
+  for LIdx := 0 to FParamItem.Properties.Count - 1 do
+  begin
+    if SameText(FParamItem.Properties[LIdx].Name, AName) then
+      raise EAefosMCPFluentError.CreateFmt(
+        'Duplicate field "%s" in parameter "%s"', [AName, FParamItem.Name]);
+  end;
+
+  LChild := FParamItem.Properties.Add;
+  LChild.Name := AName;
+  LChild.Description := ADescription;
+  LChild.ParamType := mptString;
+  LChild.Required := True;
+  Result := TAefosMCPParamBuilder.Create(FToolBuilder, LChild, Self);
+end;
+
+function TAefosMCPParamBuilder.EndObject: IAefosMCPParamBuilder;
+begin
+  if not Assigned(FParentBuilder) then
+    raise EAefosMCPFluentError.CreateFmt(
+      'Cannot call EndObject on top-level parameter "%s"', [FParamItem.Name]);
+  Result := FParentBuilder;
 end;
 
 function CreateMCPFluent(AToolSet: TComponent): IAefosMCPToolBuilder;

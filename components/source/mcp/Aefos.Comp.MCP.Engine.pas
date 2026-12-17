@@ -72,6 +72,12 @@ type
     function BuildContentArray(const AResult: TAefosMCPToolResult): TJSONArray;
     function ExtractErrorAuditMessage(const AResult: TAefosMCPToolResult): string;
     function JsonTypeMatches(const AExpectedType: string; const AValue: TJSONValue): Boolean;
+    function ValidateEnumMatch(const AValue: TJSONValue; const AEnumArr: TJSONArray;
+      const AFieldLabel, APath: string; out AErrorMsg: string): Boolean;
+    function ValidateValueAgainstSchema(const AValue: TJSONValue; const ASchema: TJSONObject;
+      const AFieldLabel, APath: string; ADepth: Integer; out AErrorMsg: string): Boolean;
+    function ValidateObjectAtPath(const AObj, ASchema: TJSONObject;
+      const AFieldLabel, ABasePath: string; ADepth: Integer; out AErrorMsg: string): Boolean;
     function ValidateObjectAgainstSchema(const AObj, ASchema: TJSONObject;
       const AFieldLabel: string; out AErrorMsg: string): Boolean;
     function ValidateArguments(const AArgs: TJSONObject; const ASchema: TJSONObject;
@@ -876,8 +882,115 @@ begin
     Result := True;
 end;
 
-function TAefosMCPEngine.ValidateObjectAgainstSchema(const AObj, ASchema: TJSONObject;
-  const AFieldLabel: string; out AErrorMsg: string): Boolean;
+function TAefosMCPEngine.ValidateEnumMatch(const AValue: TJSONValue;
+  const AEnumArr: TJSONArray; const AFieldLabel, APath: string;
+  out AErrorMsg: string): Boolean;
+var
+  LIdx: Integer;
+  LElem: TJSONValue;
+  LAllowed: string;
+  LItemText: string;
+begin
+  Result := False;
+  AErrorMsg := '';
+  LAllowed := '';
+  for LIdx := 0 to AEnumArr.Count - 1 do
+  begin
+    LElem := AEnumArr.Items[LIdx];
+    if AefosMCPIsJsonString(AValue) and AefosMCPIsJsonString(LElem) then
+    begin
+      if TJSONString(AValue).Value = TJSONString(LElem).Value then
+        Exit(True);
+    end
+    else if (AValue is TJSONNumber) and (LElem is TJSONNumber) then
+    begin
+      if TJSONNumber(AValue).AsDouble = TJSONNumber(LElem).AsDouble then
+        Exit(True);
+    end
+    else if (AValue is TJSONBool) and (LElem is TJSONBool) then
+    begin
+      if TJSONBool(AValue).AsBoolean = TJSONBool(LElem).AsBoolean then
+        Exit(True);
+    end
+    else if (AValue is TJSONNull) and (LElem is TJSONNull) then
+      Exit(True);
+
+    if AefosMCPIsJsonString(LElem) then
+      LItemText := TJSONString(LElem).Value
+    else
+      LItemText := LElem.ToJSON;
+    if LAllowed <> '' then
+      LAllowed := LAllowed + ', ';
+    LAllowed := LAllowed + LItemText;
+  end;
+
+  AErrorMsg := Format('Invalid value for %s "%s": expected one of %s',
+    [AFieldLabel, APath, LAllowed]);
+end;
+
+function TAefosMCPEngine.ValidateValueAgainstSchema(const AValue: TJSONValue;
+  const ASchema: TJSONObject; const AFieldLabel, APath: string;
+  ADepth: Integer; out AErrorMsg: string): Boolean;
+var
+  LExpectedType: string;
+  LEnumVal: TJSONValue;
+  LItemsVal: TJSONValue;
+  LArr: TJSONArray;
+  LIdx: Integer;
+  LElemPath: string;
+begin
+  Result := True;
+  AErrorMsg := '';
+  if ADepth > 32 then
+  begin
+    AErrorMsg := 'Value nested too deeply';
+    Exit(False);
+  end;
+  if not Assigned(ASchema) then
+    Exit;
+
+  if ASchema.TryGetString('type', LExpectedType) then
+  begin
+    if not JsonTypeMatches(LExpectedType, AValue) then
+    begin
+      AErrorMsg := Format('Invalid type for %s "%s": expected %s',
+        [AFieldLabel, APath, LExpectedType]);
+      Exit(False);
+    end;
+  end;
+
+  LEnumVal := ASchema.GetValue('enum');
+  if LEnumVal is TJSONArray then
+  begin
+    if not ValidateEnumMatch(AValue, TJSONArray(LEnumVal), AFieldLabel, APath, AErrorMsg) then
+      Exit(False);
+  end;
+
+  if AValue is TJSONObject then
+  begin
+    if not ValidateObjectAtPath(TJSONObject(AValue), ASchema, AFieldLabel,
+      APath, ADepth, AErrorMsg) then
+      Exit(False);
+  end
+  else if AValue is TJSONArray then
+  begin
+    LItemsVal := ASchema.GetValue('items');
+    if LItemsVal is TJSONObject then
+    begin
+      LArr := TJSONArray(AValue);
+      for LIdx := 0 to LArr.Count - 1 do
+      begin
+        LElemPath := Format('%s[%d]', [APath, LIdx]);
+        if not ValidateValueAgainstSchema(LArr.Items[LIdx], TJSONObject(LItemsVal),
+          AFieldLabel, LElemPath, ADepth + 1, AErrorMsg) then
+          Exit(False);
+      end;
+    end;
+  end;
+end;
+
+function TAefosMCPEngine.ValidateObjectAtPath(const AObj, ASchema: TJSONObject;
+  const AFieldLabel, ABasePath: string; ADepth: Integer; out AErrorMsg: string): Boolean;
 var
   LRequiredVal: TJSONValue;
   LRequiredArr: TJSONArray;
@@ -885,13 +998,18 @@ var
   LPropsObj: TJSONObject;
   LIdx: Integer;
   LFieldName: string;
+  LChildPath: string;
   LArgVal: TJSONValue;
   LPair: TJSONPair;
-  LPropDef: TJSONObject;
-  LExpectedType: string;
+  LPropVal: TJSONValue;
 begin
   Result := True;
   AErrorMsg := '';
+  if ADepth > 32 then
+  begin
+    AErrorMsg := 'Value nested too deeply';
+    Exit(False);
+  end;
   if not Assigned(ASchema) then
     Exit;
 
@@ -909,7 +1027,11 @@ begin
         LArgVal := AObj.GetValue(LFieldName);
       if (not Assigned(LArgVal)) or (LArgVal is TJSONNull) then
       begin
-        AErrorMsg := Format('Missing required %s: %s', [AFieldLabel, LFieldName]);
+        if ABasePath <> '' then
+          LChildPath := ABasePath + '.' + LFieldName
+        else
+          LChildPath := LFieldName;
+        AErrorMsg := Format('Missing required %s: %s', [AFieldLabel, LChildPath]);
         Exit(False);
       end;
     end;
@@ -925,20 +1047,25 @@ begin
     for LPair in AObj do
     begin
       LFieldName := LPair.JsonString.Value;
-      LPropDef := nil;
-      if LPropsObj.GetValue(LFieldName) is TJSONObject then
-        LPropDef := TJSONObject(LPropsObj.GetValue(LFieldName));
-      if Assigned(LPropDef) and LPropDef.TryGetString('type', LExpectedType) then
+      LPropVal := LPropsObj.GetValue(LFieldName);
+      if LPropVal is TJSONObject then
       begin
-        if not JsonTypeMatches(LExpectedType, LPair.JsonValue) then
-        begin
-          AErrorMsg := Format('Invalid type for %s "%s": expected %s',
-            [AFieldLabel, LFieldName, LExpectedType]);
+        if ABasePath <> '' then
+          LChildPath := ABasePath + '.' + LFieldName
+        else
+          LChildPath := LFieldName;
+        if not ValidateValueAgainstSchema(LPair.JsonValue, TJSONObject(LPropVal),
+          AFieldLabel, LChildPath, ADepth + 1, AErrorMsg) then
           Exit(False);
-        end;
       end;
     end;
   end;
+end;
+
+function TAefosMCPEngine.ValidateObjectAgainstSchema(const AObj, ASchema: TJSONObject;
+  const AFieldLabel: string; out AErrorMsg: string): Boolean;
+begin
+  Result := ValidateObjectAtPath(AObj, ASchema, AFieldLabel, '', 0, AErrorMsg);
 end;
 
 function TAefosMCPEngine.ValidateArguments(const AArgs: TJSONObject;

@@ -47,6 +47,7 @@ type
     procedure Case31_ToolResults;
     procedure Case32_RichSchemas;
     procedure Case33_Prompts;
+    procedure Case34_ResourceTemplatesAndFiles;
   end;
 
 procedure TAefosComponentsTestCase.RunCase(const AIndex: Integer);
@@ -218,6 +219,11 @@ end;
 procedure TAefosComponentsTestCase.Case33_Prompts;
 begin
   RunCase(30);
+end;
+
+procedure TAefosComponentsTestCase.Case34_ResourceTemplatesAndFiles;
+begin
+  RunCase(31);
 end;
 
 var

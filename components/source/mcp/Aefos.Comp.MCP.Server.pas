@@ -83,6 +83,8 @@ type
     procedure UnregisterTool(const AName: string);
     procedure RegisterResource(const AResource: IAefosMCPResource);
     procedure UnregisterResource(const AUri: string);
+    procedure RegisterResourceTemplate(const ATemplate: IAefosMCPResourceTemplate);
+    procedure UnregisterResourceTemplate(const AUriTemplate: string);
     procedure RegisterPrompt(const APrompt: IAefosMCPPrompt);
     procedure UnregisterPrompt(const AName: string);
     procedure AddGuard(const AGuard: IAefosMCPToolGuard);
@@ -550,6 +552,16 @@ end;
 procedure TAefosMCPServer.UnregisterResource(const AUri: string);
 begin
   FEngine.UnregisterResource(AUri);
+end;
+
+procedure TAefosMCPServer.RegisterResourceTemplate(const ATemplate: IAefosMCPResourceTemplate);
+begin
+  FEngine.RegisterResourceTemplate(ATemplate);
+end;
+
+procedure TAefosMCPServer.UnregisterResourceTemplate(const AUriTemplate: string);
+begin
+  FEngine.UnregisterResourceTemplate(AUriTemplate);
 end;
 
 procedure TAefosMCPServer.RegisterPrompt(const APrompt: IAefosMCPPrompt);

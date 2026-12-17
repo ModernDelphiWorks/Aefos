@@ -36,7 +36,7 @@
 7. [Demos e Testes Unitários](#7-demos-e-testes-unitários)
    - [ErpMcpDemo (Console)](#erpmcpdemo-console)
    - [ErpMcpVisualDemo (VCL)](#erpmcpvisualdemo-vcl)
-   - [AefosComponentsTests (Suite com 31 Cenários)](#aefoscomponentstests-suite-com-31-cenários)
+   - [AefosComponentsTests (Suite com 32 Cenários)](#aefoscomponentstests-suite-com-32-cenários)
    - [Comandos de Compilação e Execução via Linha de Comando](#comandos-de-compilação-e-execução-via-linha-de-comando)
 8. [Licença — Incorporação em Produtos Comerciais e Fechados](#8-licença--incorporação-em-produtos-comerciais-e-fechados)
    - [O que a exceção cobre (o "Components Runtime")](#81-o-que-a-exceção-cobre-o-components-runtime)
@@ -442,7 +442,12 @@ end;
 
 ### TAefosMCPResourceSet
 
-Componente para expor recursos estáticos ou dinâmicos do ERP via URIs no protocolo MCP (ex: `erp://config`, `erp://relatorios/vendas`).
+Componente para expor recursos estáticos, dinâmicos, binários, arquivos locais ou templates parametrizados do ERP via URIs no protocolo MCP (ex: `erp://config`, `erp://relatorios/vendas`, `erp://clientes/{id}`).
+
+- **Templates de URI (RFC 6570 nível 1)**: qualquer item cujo `Uri` contenha `{` é registrado automaticamente como template (`resources/templates/list`). Somente marcadores simples `{nome}` (`[A-Za-z0-9_]`) são suportados — sem aninhamento, nomes duplicados ou variáveis adjacentes (`{a}{b}`). O valor capturado nunca contém `'/'`, `'?'` ou `'#'`, é decodificado de `%XX` em UTF-8 e, após a decodificação, também é rejeitado caso contenha `'/'`, `'\'`, caracteres de controle (`< #32`) ou seja exatamente `'.'` ou `'..'`; o valor decodificado chega ao manipulador via `AContext.AsString('nome')`. Templates exigem `OnReadContent` ou `OnRead` (sem manipulador, não são registrados).
+- **Conteúdo binário e `OnReadContent`**: o manipulador `OnReadContent(Sender, AUri, AContext, var AResult)` recebe `TAefosMCPResourceResult` e pode retornar texto (`AResult.SetText(...)`) ou bytes binários (`AResult.SetBytes(...)` / `AResult.SetBase64(...)`). Recursos estáticos/exatos que suportam `IAefosMCPResourceEx` também emitem `title` e `size` em `resources/list`.
+- **Arquivos locais (`FileName` e `MaxFileBytes`)**: quando `FileName` está preenchido, o arquivo é lido com compartilhamento `fmShareDenyNone` (permite leitura mesmo aberto em outro processo). Caminhos relativos são resolvidos em relação à pasta do executável (`ExtractFilePath(ParamStr(0))`), nunca ao diretório corrente. `MaxFileBytes` (padrão `16777216` bytes = 16 MiB) limita o tamanho máximo lido. Arquivos de texto (`text/*`, `application/json`, `application/xml`) com UTF-8 válido são servidos como texto (removendo eventual BOM UTF-8); demais extensões ou bytes inválidos em UTF-8 são servidos em base64 (`blob`). **Templates não podem usar `FileName`** (levanta `EAefosMCPInvalidParams` no `SyncResources`), pois permitir que variáveis da URI escolham caminhos em disco criaria risco de travessia de diretório.
+- **Autorização (`resource:<uri>`)**: antes de ler qualquer recurso ou template em `resources/read`, a engine consulta `OnAuthorizeTool` / `IAefosMCPAuthorizer` passando `'resource:' + AUri` (a URI concreta solicitada). Se negado, retorna `-32002` (`AEFOS_MCP_ERR_FORBIDDEN`) sem chamar o manipulador.
 
 ```pascal
 var
@@ -464,6 +469,14 @@ begin
   LRes.MimeType := 'text/plain';
   LRes.OnRead := DoLerResumoCaixa;
 
+  // 3. Template parametrizado
+  LRes := AefosMCPResourceSet1.Resources.Add;
+  LRes.Uri := 'erp://clientes/{id}';
+  LRes.Name := 'Ficha do Cliente';
+  LRes.Title := 'Cliente por ID';
+  LRes.MimeType := 'application/json';
+  LRes.OnReadContent := DoLerCliente;
+
   AefosMCPResourceSet1.SyncResources;
 end;
 
@@ -472,6 +485,13 @@ procedure TFormERP.DoLerResumoCaixa(Sender: TObject;
 begin
   AContent := Format('Data: %s | Total Entradas: R$ 45.230,00 | Saldo: R$ 12.100,00',
     [DateToStr(Now)]);
+end;
+
+procedure TFormERP.DoLerCliente(Sender: TObject; const AUri: string;
+  const AContext: IAefosMCPToolContext; var AResult: TAefosMCPResourceResult);
+begin
+  AResult.SetText(Format('{"id":"%s","status":"ativo"}', [AContext.AsString('id')]),
+    'application/json');
 end;
 ```
 
@@ -1369,11 +1389,11 @@ Demonstração interativa e visual rica para Delphi VCL:
   - Sem provedor de IA instalado o demo **continua abrindo e servindo MCP**: o chat
     avisa o que falta em uma linha, sem diálogo modal e sem exceção na tela.
 
-### AefosComponentsTests (Suite com 31 Cenários)
+### AefosComponentsTests (Suite com 32 Cenários)
 
 Suite completa de testes automatizados com cobertura rigorosa de regressão:
 - Localização: `components\tests\AefosComponentsTests.dpr`
-- 31 Cenários de teste integrados:
+- 32 Cenários de teste integrados:
   1. `Test 1`: Handshake, ping, unknown method, parse error...
   2. `Test 2`: TAefosMCPToolSet + validation + exceptions...
   3. `Test 3`: Component lifecycle safety (both destruction orders)...
@@ -1405,6 +1425,7 @@ Suite completa de testes automatizados com cobertura rigorosa de regressão:
   29. `Test 31`: Tool results (multiple contents, audio, links, structured content, output schema, annotations)...
   30. `Test 32`: Rich schemas (enum, array items, nested objects, typed defaults)...
   31. `Test 33`: Prompts (list, get, template, arguments, errors, fluent)...
+  32. `Test 34`: Resource templates, binary and file resources...
 
 #### Totais Provados e Medidos em Teste
 

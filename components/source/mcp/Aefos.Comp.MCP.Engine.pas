@@ -27,6 +27,8 @@ type
     FToolOrder: TList<string>;
     FResources: TDictionary<string, IAefosMCPResource>;
     FResourceOrder: TList<string>;
+    FResourceTemplates: TDictionary<string, IAefosMCPResourceTemplate>;
+    FResourceTemplateOrder: TList<string>;
     FPrompts: TDictionary<string, IAefosMCPPrompt>;
     FPromptOrder: TList<string>;
     FServerName: string;
@@ -90,6 +92,7 @@ type
     function HandleToolsCall(const AIdValue: TJSONValue; const AParams: TJSONObject;
       const ARequest: TAefosMCPRequestContext): string;
     function HandleResourcesList(const AIdValue: TJSONValue): string;
+    function HandleResourcesTemplatesList(const AIdValue: TJSONValue): string;
     function HandleResourcesRead(const AIdValue: TJSONValue; const AParams: TJSONObject;
       const ARequest: TAefosMCPRequestContext): string;
     function HandlePromptsList(const AIdValue: TJSONValue): string;
@@ -106,6 +109,9 @@ type
     procedure RegisterResource(const AResource: IAefosMCPResource);
     procedure UnregisterResource(const AUri: string);
     function HasResource(const AUri: string): Boolean;
+    procedure RegisterResourceTemplate(const ATemplate: IAefosMCPResourceTemplate);
+    procedure UnregisterResourceTemplate(const AUriTemplate: string);
+    function HasResourceTemplate(const AUriTemplate: string): Boolean;
     procedure RegisterPrompt(const APrompt: IAefosMCPPrompt);
     procedure UnregisterPrompt(const AName: string);
     function HasPrompt(const AName: string): Boolean;
@@ -148,6 +154,8 @@ begin
   FToolOrder := TList<string>.Create;
   FResources := TDictionary<string, IAefosMCPResource>.Create;
   FResourceOrder := TList<string>.Create;
+  FResourceTemplates := TDictionary<string, IAefosMCPResourceTemplate>.Create;
+  FResourceTemplateOrder := TList<string>.Create;
   FPrompts := TDictionary<string, IAefosMCPPrompt>.Create;
   FPromptOrder := TList<string>.Create;
   FGuards := TList<IAefosMCPToolGuard>.Create;
@@ -166,6 +174,8 @@ begin
     FToolOrder.Clear;
     FResources.Clear;
     FResourceOrder.Clear;
+    FResourceTemplates.Clear;
+    FResourceTemplateOrder.Clear;
     FPrompts.Clear;
     FPromptOrder.Clear;
     FGuards.Clear;
@@ -187,6 +197,8 @@ begin
   FreeAndNil(FTools);
   FreeAndNil(FPromptOrder);
   FreeAndNil(FPrompts);
+  FreeAndNil(FResourceTemplateOrder);
+  FreeAndNil(FResourceTemplates);
   FreeAndNil(FResourceOrder);
   FreeAndNil(FResources);
   FreeAndNil(FLock);
@@ -398,6 +410,53 @@ begin
   FLock.Enter;
   try
     Result := FResources.ContainsKey(AUri);
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure TAefosMCPEngine.RegisterResourceTemplate(const ATemplate: IAefosMCPResourceTemplate);
+var
+  LUriTemplate: string;
+  LErr: string;
+begin
+  if not Assigned(ATemplate) then
+    raise EAefosMCPError.Create(AEFOS_MCP_ERR_INTERNAL, 'Cannot register nil resource template');
+  LUriTemplate := Trim(ATemplate.GetUriTemplate);
+  if not AefosMCPValidateUriTemplate(LUriTemplate, LErr) then
+    raise EAefosMCPInvalidParams.Create(LErr);
+
+  FLock.Enter;
+  try
+    if not FResourceTemplates.ContainsKey(LUriTemplate) then
+      FResourceTemplateOrder.Add(LUriTemplate);
+    FResourceTemplates.AddOrSetValue(LUriTemplate, ATemplate);
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure TAefosMCPEngine.UnregisterResourceTemplate(const AUriTemplate: string);
+var
+  LIdx: Integer;
+begin
+  FLock.Enter;
+  try
+    if FResourceTemplates.ContainsKey(AUriTemplate) then
+      FResourceTemplates.Remove(AUriTemplate);
+    for LIdx := FResourceTemplateOrder.Count - 1 downto 0 do
+      if FResourceTemplateOrder[LIdx] = AUriTemplate then
+        FResourceTemplateOrder.Delete(LIdx);
+  finally
+    FLock.Leave;
+  end;
+end;
+
+function TAefosMCPEngine.HasResourceTemplate(const AUriTemplate: string): Boolean;
+begin
+  FLock.Enter;
+  try
+    Result := FResourceTemplates.ContainsKey(AUriTemplate);
   finally
     FLock.Leave;
   end;
@@ -1550,6 +1609,9 @@ var
   LIdx: Integer;
   LUri: string;
   LRes: IAefosMCPResource;
+  LResEx: IAefosMCPResourceEx;
+  LTitle: string;
+  LSize: Int64;
   LResArr: TJSONArray;
   LResObj: TJSONObject;
   LResult: TJSONObject;
@@ -1581,6 +1643,15 @@ begin
         LResObj.AddPair('mimeType', LRes.GetMimeType)
       else
         LResObj.AddPair('mimeType', 'text/plain');
+      if Supports(LRes, IAefosMCPResourceEx, LResEx) then
+      begin
+        LTitle := LResEx.GetTitle;
+        if LTitle <> '' then
+          LResObj.AddPair('title', LTitle);
+        LSize := LResEx.GetSize;
+        if LSize >= 0 then
+          LResObj.AddPair('size', TJSONNumber.Create(LSize));
+      end;
       LResArr.AddElement(LResObj);
     end;
 
@@ -1592,17 +1663,80 @@ begin
   end;
 end;
 
+function TAefosMCPEngine.HandleResourcesTemplatesList(const AIdValue: TJSONValue): string;
+var
+  LSnapshot: TList<IAefosMCPResourceTemplate>;
+  LIdx: Integer;
+  LUriTpl: string;
+  LTpl: IAefosMCPResourceTemplate;
+  LTitle: string;
+  LDesc: string;
+  LMime: string;
+  LTplArr: TJSONArray;
+  LTplObj: TJSONObject;
+  LResult: TJSONObject;
+begin
+  LSnapshot := TList<IAefosMCPResourceTemplate>.Create;
+  try
+    FLock.Enter;
+    try
+      for LIdx := 0 to FResourceTemplateOrder.Count - 1 do
+      begin
+        LUriTpl := FResourceTemplateOrder[LIdx];
+        if FResourceTemplates.TryGetValue(LUriTpl, LTpl) then
+          LSnapshot.Add(LTpl);
+      end;
+    finally
+      FLock.Leave;
+    end;
+
+    LTplArr := TJSONArray.Create;
+    for LIdx := 0 to LSnapshot.Count - 1 do
+    begin
+      LTpl := LSnapshot[LIdx];
+      LTplObj := TJSONObject.Create;
+      LTplObj.AddPair('uriTemplate', LTpl.GetUriTemplate);
+      LTplObj.AddPair('name', LTpl.GetName);
+      LTitle := LTpl.GetTitle;
+      if LTitle <> '' then
+        LTplObj.AddPair('title', LTitle);
+      LDesc := LTpl.GetDescription;
+      if LDesc <> '' then
+        LTplObj.AddPair('description', LDesc);
+      LMime := LTpl.GetMimeType;
+      if LMime <> '' then
+        LTplObj.AddPair('mimeType', LMime);
+      LTplArr.AddElement(LTplObj);
+    end;
+
+    LResult := TJSONObject.Create;
+    LResult.AddPair('resourceTemplates', LTplArr);
+    Result := BuildResultResponse(AIdValue, LResult);
+  finally
+    LSnapshot.Free;
+  end;
+end;
+
 function TAefosMCPEngine.HandleResourcesRead(const AIdValue: TJSONValue;
   const AParams: TJSONObject; const ARequest: TAefosMCPRequestContext): string;
 var
   LUri: string;
   LRes: IAefosMCPResource;
+  LResEx: IAefosMCPResourceEx;
+  LMatchedTpl: IAefosMCPResourceTemplate;
+  LTplSnapshot: TList<IAefosMCPResourceTemplate>;
+  LTpl: IAefosMCPResourceTemplate;
+  LIdx: Integer;
+  LAuthorizer: IAefosMCPAuthorizer;
+  LDenyReason: string;
+  LVars: TJSONObject;
   LContext: IAefosMCPToolContext;
-  LText: string;
+  LResResult: TAefosMCPResourceResult;
+  LDeclaredMime: string;
+  LMime: string;
   LContents: TJSONArray;
   LItem: TJSONObject;
   LResult: TJSONObject;
-  LMime: string;
 begin
   if not Assigned(AParams) then
     Exit(BuildErrorResponse(AIdValue, AEFOS_MCP_ERR_INVALID_PARAMS, 'resources/read requires params object'));
@@ -1610,44 +1744,119 @@ begin
   if (not AParams.TryGetString('uri', LUri)) or (Trim(LUri) = '') then
     Exit(BuildErrorResponse(AIdValue, AEFOS_MCP_ERR_INVALID_PARAMS, 'resources/read requires non-empty "uri"'));
 
+  LRes := nil;
+  LMatchedTpl := nil;
+  LTplSnapshot := nil;
   FLock.Enter;
   try
+    LAuthorizer := FAuthorizer;
     if not FResources.TryGetValue(LUri, LRes) then
+    begin
       LRes := nil;
+      if FResourceTemplateOrder.Count > 0 then
+      begin
+        LTplSnapshot := TList<IAefosMCPResourceTemplate>.Create;
+        for LIdx := 0 to FResourceTemplateOrder.Count - 1 do
+        begin
+          if FResourceTemplates.TryGetValue(FResourceTemplateOrder[LIdx], LTpl) then
+            LTplSnapshot.Add(LTpl);
+        end;
+      end;
+    end;
   finally
     FLock.Leave;
   end;
 
-  if not Assigned(LRes) then
-    Exit(BuildErrorResponse(AIdValue, AEFOS_MCP_ERR_RESOURCE_NOT_FOUND,
-      Format('Resource not found: %s', [LUri])));
-
-  LContext := BuildToolContext(ARequest);
+  LVars := TJSONObject.Create;
   try
-    LText := LRes.Read(LContext);
-  except
-    on E: EAefosMCPError do
-      Exit(BuildErrorResponse(AIdValue, E.Code, E.Message));
-    on E: Exception do
-      Exit(BuildErrorResponse(AIdValue, AEFOS_MCP_ERR_INTERNAL,
-        Format('Resource read failed: %s', [E.Message])));
+    try
+      if (not Assigned(LRes)) and Assigned(LTplSnapshot) then
+      begin
+        for LIdx := 0 to LTplSnapshot.Count - 1 do
+        begin
+          LTpl := LTplSnapshot[LIdx];
+          if AefosMCPMatchUriTemplate(LTpl.GetUriTemplate, LUri, LVars) then
+          begin
+            LMatchedTpl := LTpl;
+            Break;
+          end;
+        end;
+      end;
+    finally
+      LTplSnapshot.Free;
+    end;
+
+    if (not Assigned(LRes)) and (not Assigned(LMatchedTpl)) then
+      Exit(BuildErrorResponse(AIdValue, AEFOS_MCP_ERR_RESOURCE_NOT_FOUND,
+        Format('Resource not found: %s', [LUri])));
+
+    LContext := BuildToolContext(ARequest, LVars);
+
+    if Assigned(LAuthorizer) then
+    begin
+      LDenyReason := '';
+      if not LAuthorizer.AuthorizeTool('resource:' + LUri, LContext, LDenyReason) then
+      begin
+        if LDenyReason = '' then
+          LDenyReason := Format('Resource "%s" access is forbidden', [LUri]);
+        Exit(BuildErrorResponse(AIdValue, AEFOS_MCP_ERR_FORBIDDEN, LDenyReason));
+      end;
+    end;
+
+    LResResult.Text := '';
+    LResResult.Blob := '';
+    LResResult.MimeType := '';
+    LResResult.IsBinary := False;
+    try
+      if Assigned(LRes) then
+      begin
+        LDeclaredMime := LRes.GetMimeType;
+        if Supports(LRes, IAefosMCPResourceEx, LResEx) then
+          LResResult := LResEx.ReadContent(LUri, LContext)
+        else
+          LResResult.SetText(LRes.Read(LContext));
+      end
+      else
+      begin
+        LDeclaredMime := LMatchedTpl.GetMimeType;
+        LResResult := LMatchedTpl.ReadContent(LUri, LContext);
+      end;
+    except
+      on E: EAefosMCPError do
+        Exit(BuildErrorResponse(AIdValue, E.Code, E.Message));
+      on E: Exception do
+        Exit(BuildErrorResponse(AIdValue, AEFOS_MCP_ERR_INTERNAL,
+          Format('Resource read failed: %s', [E.Message])));
+    end;
+
+    LMime := LResResult.MimeType;
+    if LMime = '' then
+      LMime := LDeclaredMime;
+    if LMime = '' then
+    begin
+      if LResResult.IsBinary then
+        LMime := 'application/octet-stream'
+      else
+        LMime := 'text/plain';
+    end;
+
+    LItem := TJSONObject.Create;
+    LItem.AddPair('uri', LUri);
+    LItem.AddPair('mimeType', LMime);
+    if LResResult.IsBinary then
+      LItem.AddPair('blob', LResResult.Blob)
+    else
+      LItem.AddPair('text', LResResult.Text);
+
+    LContents := TJSONArray.Create;
+    LContents.AddElement(LItem);
+
+    LResult := TJSONObject.Create;
+    LResult.AddPair('contents', LContents);
+    Result := BuildResultResponse(AIdValue, LResult);
+  finally
+    LVars.Free;
   end;
-
-  LMime := LRes.GetMimeType;
-  if LMime = '' then
-    LMime := 'text/plain';
-
-  LItem := TJSONObject.Create;
-  LItem.AddPair('uri', LRes.GetUri);
-  LItem.AddPair('mimeType', LMime);
-  LItem.AddPair('text', LText);
-
-  LContents := TJSONArray.Create;
-  LContents.AddElement(LItem);
-
-  LResult := TJSONObject.Create;
-  LResult.AddPair('contents', LContents);
-  Result := BuildResultResponse(AIdValue, LResult);
 end;
 
 function TAefosMCPEngine.HandlePromptsList(const AIdValue: TJSONValue): string;
@@ -1915,6 +2124,8 @@ begin
       Result := HandleToolsCall(LIdVal, LParamsObj, ARequest)
     else if LMethod = 'resources/list' then
       Result := HandleResourcesList(LIdVal)
+    else if LMethod = 'resources/templates/list' then
+      Result := HandleResourcesTemplatesList(LIdVal)
     else if LMethod = 'resources/read' then
       Result := HandleResourcesRead(LIdVal, LParamsObj, ARequest)
     else if LMethod = 'prompts/list' then

@@ -16,15 +16,23 @@ type
   TAefosMCPResourceReadEvent = procedure(Sender: TObject;
     const AContext: IAefosMCPToolContext; var AContent: string) of object;
 
+  TAefosMCPResourceReadContentEvent = procedure(Sender: TObject;
+    const AUri: string; const AContext: IAefosMCPToolContext;
+    var AResult: TAefosMCPResourceResult) of object;
+
   TAefosMCPResourceItem = class(TCollectionItem)
   private
     FUri: string;
     FName: string;
+    FTitle: string;
     FDescription: string;
     FMimeType: string;
     FStaticContent: string;
+    FFileName: string;
+    FMaxFileBytes: Int64;
     FEnabled: Boolean;
     FOnRead: TAefosMCPResourceReadEvent;
+    FOnReadContent: TAefosMCPResourceReadContentEvent;
     procedure SetUri(const AValue: string);
     procedure SetEnabled(AValue: Boolean);
   protected
@@ -40,11 +48,15 @@ type
   published
     property Uri: string read FUri write SetUri;
     property Name: string read FName write FName;
+    property Title: string read FTitle write FTitle;
     property Description: string read FDescription write FDescription;
     property MimeType: string read FMimeType write FMimeType;
     property StaticContent: string read FStaticContent write FStaticContent;
+    property FileName: string read FFileName write FFileName;
+    property MaxFileBytes: Int64 read FMaxFileBytes write FMaxFileBytes default 16777216;
     property Enabled: Boolean read FEnabled write SetEnabled default True;
     property OnRead: TAefosMCPResourceReadEvent read FOnRead write FOnRead;
+    property OnReadContent: TAefosMCPResourceReadContentEvent read FOnReadContent write FOnReadContent;
   end;
 
   TAefosMCPResourceCollection = class(TOwnedCollection)
@@ -65,6 +77,7 @@ type
     FServer: TAefosMCPServer;
     FResources: TAefosMCPResourceCollection;
     FRegisteredUris: TList<string>;
+    FRegisteredTemplates: TList<string>;
     procedure SetServer(const AValue: TAefosMCPServer);
     procedure SetResources(const AValue: TAefosMCPResourceCollection);
     procedure UnregisterAll;
@@ -87,8 +100,9 @@ type
   public
     OwnerSet: TAefosMCPResourceSet;
     Item: TAefosMCPResourceItem;
+    RequestUri: string;
     Context: IAefosMCPToolContext;
-    Content: string;
+    ResResult: TAefosMCPResourceResult;
     HasError: Boolean;
     IsMCPError: Boolean;
     ErrorCode: Integer;
@@ -96,7 +110,7 @@ type
     procedure InvokeOnMainThread;
   end;
 
-  TAefosMCPResourceItemAdapter = class(TInterfacedObject, IAefosMCPResource)
+  TAefosMCPResourceItemAdapter = class(TInterfacedObject, IAefosMCPResource, IAefosMCPResourceEx)
   private
     FOwnerSet: TAefosMCPResourceSet;
     FItem: TAefosMCPResourceItem;
@@ -104,23 +118,208 @@ type
     constructor Create(AOwnerSet: TAefosMCPResourceSet; AItem: TAefosMCPResourceItem);
     function GetUri: string;
     function GetName: string;
+    function GetTitle: string;
     function GetDescription: string;
     function GetMimeType: string;
+    function GetSize: Int64;
     function Read(const AContext: IAefosMCPToolContext): string;
+    function ReadContent(const AUri: string; const AContext: IAefosMCPToolContext): TAefosMCPResourceResult;
   end;
+
+  TAefosMCPResourceTemplateAdapter = class(TInterfacedObject, IAefosMCPResourceTemplate)
+  private
+    FOwnerSet: TAefosMCPResourceSet;
+    FItem: TAefosMCPResourceItem;
+  public
+    constructor Create(AOwnerSet: TAefosMCPResourceSet; AItem: TAefosMCPResourceItem);
+    function GetUriTemplate: string;
+    function GetName: string;
+    function GetTitle: string;
+    function GetDescription: string;
+    function GetMimeType: string;
+    function ReadContent(const AUri: string; const AContext: IAefosMCPToolContext): TAefosMCPResourceResult;
+  end;
+
+function IsAbsoluteResourcePath(const APath: string): Boolean;
+begin
+  if Length(APath) >= 2 then
+  begin
+    if APath[2] = ':' then
+      Exit(True);
+    if ((APath[1] = '\') or (APath[1] = '/')) and ((APath[2] = '\') or (APath[2] = '/')) then
+      Exit(True);
+  end;
+  Result := (Length(APath) >= 1) and ((APath[1] = '\') or (APath[1] = '/'));
+end;
+
+function ResolveResourceFilePath(const AFileName: string): string;
+var
+  LTrimmed: string;
+  LExeDir: string;
+begin
+  LTrimmed := Trim(AFileName);
+  if LTrimmed = '' then
+    Exit('');
+  if IsAbsoluteResourcePath(LTrimmed) then
+    Result := LTrimmed
+  else
+  begin
+    LExeDir := ExtractFilePath(ParamStr(0));
+    if LExeDir <> '' then
+      Result := IncludeTrailingPathDelimiter(LExeDir) + LTrimmed
+    else
+      Result := LTrimmed;
+  end;
+end;
+
+function MimeTypeFromExtension(const AExt: string): string;
+var
+  LExt: string;
+begin
+  LExt := LowerCase(AExt);
+  if LExt = '.txt' then
+    Result := 'text/plain'
+  else if LExt = '.json' then
+    Result := 'application/json'
+  else if LExt = '.xml' then
+    Result := 'application/xml'
+  else if LExt = '.csv' then
+    Result := 'text/csv'
+  else if (LExt = '.html') or (LExt = '.htm') then
+    Result := 'text/html'
+  else if LExt = '.md' then
+    Result := 'text/markdown'
+  else if LExt = '.pdf' then
+    Result := 'application/pdf'
+  else if LExt = '.png' then
+    Result := 'image/png'
+  else if (LExt = '.jpg') or (LExt = '.jpeg') then
+    Result := 'image/jpeg'
+  else if LExt = '.gif' then
+    Result := 'image/gif'
+  else if LExt = '.zip' then
+    Result := 'application/zip'
+  else
+    Result := 'application/octet-stream';
+end;
+
+function IsTextMimeType(const AMime: string): Boolean;
+begin
+  Result := SameText(Copy(AMime, 1, 5), 'text/') or
+            SameText(AMime, 'application/json') or
+            SameText(AMime, 'application/xml');
+end;
+
+function ExecuteCarrierRead(AOwnerSet: TAefosMCPResourceSet;
+  AItem: TAefosMCPResourceItem; const AUri: string;
+  const AContext: IAefosMCPToolContext): TAefosMCPResourceResult;
+var
+  LCarrier: TResourceReadCarrier;
+begin
+  LCarrier := TResourceReadCarrier.Create;
+  try
+    LCarrier.OwnerSet := AOwnerSet;
+    LCarrier.Item := AItem;
+    LCarrier.RequestUri := AUri;
+    LCarrier.Context := AContext;
+
+    if Assigned(AContext) then
+      AContext.MarshalToMainThread(LCarrier.InvokeOnMainThread)
+    else
+      LCarrier.InvokeOnMainThread;
+
+    if LCarrier.HasError then
+    begin
+      if LCarrier.IsMCPError then
+        raise EAefosMCPError.Create(LCarrier.ErrorCode, LCarrier.ErrorMsg)
+      else
+        raise Exception.Create(LCarrier.ErrorMsg);
+    end;
+
+    Result := LCarrier.ResResult;
+  finally
+    LCarrier.Free;
+  end;
+end;
 
 { TResourceReadCarrier }
 
 procedure TResourceReadCarrier.InvokeOnMainThread;
+var
+  LPath: string;
+  LStream: TFileStream;
+  LSize: Int64;
+  LBytes: TBytes;
+  LMime: string;
+  LText: string;
+  LHasBom: Boolean;
 begin
   HasError := False;
   IsMCPError := False;
   ErrorCode := 0;
   ErrorMsg := '';
-  Content := Item.StaticContent;
+  ResResult.SetText(Item.StaticContent);
   try
-    if Assigned(Item.OnRead) then
-      Item.OnRead(OwnerSet, Context, Content);
+    if Trim(Item.FileName) <> '' then
+    begin
+      LPath := ResolveResourceFilePath(Item.FileName);
+      if not FileExists(LPath) then
+        raise EAefosMCPError.Create(AEFOS_MCP_ERR_RESOURCE_NOT_FOUND,
+          Format('Resource file not found: %s', [RequestUri]));
+
+      LStream := nil;
+      try
+        LStream := TFileStream.Create(LPath, fmOpenRead or fmShareDenyNone);
+        try
+          LSize := LStream.Size;
+          if (Item.MaxFileBytes >= 0) and (LSize > Item.MaxFileBytes) then
+            raise EAefosMCPError.Create(AEFOS_MCP_ERR_INTERNAL,
+              Format('Resource file too large: %s', [RequestUri]));
+
+          SetLength(LBytes, LSize);
+          if LSize > 0 then
+            LStream.ReadBuffer(LBytes[0], LSize);
+        finally
+          LStream.Free;
+        end;
+      except
+        on E: EAefosMCPError do
+          raise;
+        on E: Exception do
+          raise EAefosMCPError.Create(AEFOS_MCP_ERR_INTERNAL,
+            Format('Resource file could not be read: %s', [RequestUri]));
+      end;
+
+      if (Trim(Item.MimeType) <> '') and (not SameText(Trim(Item.MimeType), 'text/plain')) then
+        LMime := Trim(Item.MimeType)
+      else
+        LMime := MimeTypeFromExtension(ExtractFileExt(LPath));
+
+      if IsTextMimeType(LMime) and AefosMCPIsValidUtf8(LBytes) then
+      begin
+        LHasBom := (Length(LBytes) >= 3) and
+                   (LBytes[0] = $EF) and (LBytes[1] = $BB) and (LBytes[2] = $BF);
+        if LHasBom then
+          LText := TEncoding.UTF8.GetString(LBytes, 3, Length(LBytes) - 3)
+        else if Length(LBytes) > 0 then
+          LText := TEncoding.UTF8.GetString(LBytes)
+        else
+          LText := '';
+        ResResult.SetText(LText, LMime);
+      end
+      else
+        ResResult.SetBytes(LBytes, LMime);
+    end;
+
+    if (not ResResult.IsBinary) and Assigned(Item.OnRead) then
+    begin
+      LText := ResResult.Text;
+      Item.OnRead(OwnerSet, Context, LText);
+      ResResult.Text := LText;
+    end;
+
+    if Assigned(Item.OnReadContent) then
+      Item.OnReadContent(OwnerSet, RequestUri, Context, ResResult);
   except
     on E: EAefosMCPError do
     begin
@@ -161,6 +360,11 @@ begin
     Result := FItem.Uri;
 end;
 
+function TAefosMCPResourceItemAdapter.GetTitle: string;
+begin
+  Result := FItem.Title;
+end;
+
 function TAefosMCPResourceItemAdapter.GetDescription: string;
 begin
   Result := FItem.Description;
@@ -174,33 +378,91 @@ begin
     Result := 'text/plain';
 end;
 
+function TAefosMCPResourceItemAdapter.GetSize: Int64;
+var
+  LPath: string;
+  LStream: TFileStream;
+begin
+  Result := -1;
+  if Trim(FItem.FileName) = '' then
+    Exit;
+  LPath := ResolveResourceFilePath(FItem.FileName);
+  if not FileExists(LPath) then
+    Exit;
+  try
+    LStream := TFileStream.Create(LPath, fmOpenRead or fmShareDenyNone);
+    try
+      Result := LStream.Size;
+    finally
+      LStream.Free;
+    end;
+  except
+    Result := -1;
+  end;
+end;
+
 function TAefosMCPResourceItemAdapter.Read(const AContext: IAefosMCPToolContext): string;
 var
-  LCarrier: TResourceReadCarrier;
+  LRes: TAefosMCPResourceResult;
 begin
-  LCarrier := TResourceReadCarrier.Create;
-  try
-    LCarrier.OwnerSet := FOwnerSet;
-    LCarrier.Item := FItem;
-    LCarrier.Context := AContext;
+  LRes := ReadContent(FItem.Uri, AContext);
+  if LRes.IsBinary then
+    Result := ''
+  else
+    Result := LRes.Text;
+end;
 
-    if Assigned(AContext) then
-      AContext.MarshalToMainThread(LCarrier.InvokeOnMainThread)
-    else
-      LCarrier.InvokeOnMainThread;
+function TAefosMCPResourceItemAdapter.ReadContent(const AUri: string;
+  const AContext: IAefosMCPToolContext): TAefosMCPResourceResult;
+begin
+  Result := ExecuteCarrierRead(FOwnerSet, FItem, AUri, AContext);
+end;
 
-    if LCarrier.HasError then
-    begin
-      if LCarrier.IsMCPError then
-        raise EAefosMCPError.Create(LCarrier.ErrorCode, LCarrier.ErrorMsg)
-      else
-        raise Exception.Create(LCarrier.ErrorMsg);
-    end;
+{ TAefosMCPResourceTemplateAdapter }
 
-    Result := LCarrier.Content;
-  finally
-    LCarrier.Free;
-  end;
+constructor TAefosMCPResourceTemplateAdapter.Create(AOwnerSet: TAefosMCPResourceSet;
+  AItem: TAefosMCPResourceItem);
+begin
+  inherited Create;
+  FOwnerSet := AOwnerSet;
+  FItem := AItem;
+end;
+
+function TAefosMCPResourceTemplateAdapter.GetUriTemplate: string;
+begin
+  Result := FItem.Uri;
+end;
+
+function TAefosMCPResourceTemplateAdapter.GetName: string;
+begin
+  if FItem.Name <> '' then
+    Result := FItem.Name
+  else
+    Result := FItem.Uri;
+end;
+
+function TAefosMCPResourceTemplateAdapter.GetTitle: string;
+begin
+  Result := FItem.Title;
+end;
+
+function TAefosMCPResourceTemplateAdapter.GetDescription: string;
+begin
+  Result := FItem.Description;
+end;
+
+function TAefosMCPResourceTemplateAdapter.GetMimeType: string;
+begin
+  if FItem.MimeType <> '' then
+    Result := FItem.MimeType
+  else
+    Result := 'text/plain';
+end;
+
+function TAefosMCPResourceTemplateAdapter.ReadContent(const AUri: string;
+  const AContext: IAefosMCPToolContext): TAefosMCPResourceResult;
+begin
+  Result := ExecuteCarrierRead(FOwnerSet, FItem, AUri, AContext);
 end;
 
 { TAefosMCPResourceItem }
@@ -209,6 +471,7 @@ constructor TAefosMCPResourceItem.Create(Collection: TCollection);
 begin
   inherited Create(Collection);
   FMimeType := 'text/plain';
+  FMaxFileBytes := 16777216;
   FEnabled := True;
 end;
 
@@ -221,11 +484,15 @@ begin
     LSrc := TAefosMCPResourceItem(Source);
     FUri := LSrc.Uri;
     FName := LSrc.Name;
+    FTitle := LSrc.Title;
     FDescription := LSrc.Description;
     FMimeType := LSrc.MimeType;
     FStaticContent := LSrc.StaticContent;
+    FFileName := LSrc.FileName;
+    FMaxFileBytes := LSrc.MaxFileBytes;
     FEnabled := LSrc.Enabled;
     FOnRead := LSrc.OnRead;
+    FOnReadContent := LSrc.OnReadContent;
     Changed(False);
   end
   else
@@ -316,6 +583,7 @@ begin
   inherited Create(AOwner);
   FResources := TAefosMCPResourceCollection.Create(Self);
   FRegisteredUris := TList<string>.Create;
+  FRegisteredTemplates := TList<string>.Create;
 end;
 
 destructor TAefosMCPResourceSet.Destroy;
@@ -327,6 +595,7 @@ begin
     FServer := nil;
   end;
   FreeAndNil(FResources);
+  FreeAndNil(FRegisteredTemplates);
   FreeAndNil(FRegisteredUris);
   inherited Destroy;
 end;
@@ -345,6 +614,8 @@ begin
   begin
     if Assigned(FRegisteredUris) then
       FRegisteredUris.Clear;
+    if Assigned(FRegisteredTemplates) then
+      FRegisteredTemplates.Clear;
     FServer := nil;
   end;
 end;
@@ -372,14 +643,24 @@ procedure TAefosMCPResourceSet.UnregisterAll;
 var
   LIdx: Integer;
 begin
-  if not Assigned(FRegisteredUris) then
-    Exit;
-  if Assigned(FServer) then
+  if Assigned(FRegisteredUris) then
   begin
-    for LIdx := 0 to FRegisteredUris.Count - 1 do
-      FServer.UnregisterResource(FRegisteredUris[LIdx]);
+    if Assigned(FServer) then
+    begin
+      for LIdx := 0 to FRegisteredUris.Count - 1 do
+        FServer.UnregisterResource(FRegisteredUris[LIdx]);
+    end;
+    FRegisteredUris.Clear;
   end;
-  FRegisteredUris.Clear;
+  if Assigned(FRegisteredTemplates) then
+  begin
+    if Assigned(FServer) then
+    begin
+      for LIdx := 0 to FRegisteredTemplates.Count - 1 do
+        FServer.UnregisterResourceTemplate(FRegisteredTemplates[LIdx]);
+    end;
+    FRegisteredTemplates.Clear;
+  end;
 end;
 
 procedure TAefosMCPResourceSet.SyncResources;
@@ -387,6 +668,8 @@ var
   LIdx: Integer;
   LItem: TAefosMCPResourceItem;
   LUri: string;
+  LErr: string;
+  LItemLabel: string;
 begin
   if csLoading in ComponentState then
     Exit;
@@ -402,8 +685,30 @@ begin
     LUri := Trim(LItem.Uri);
     if LItem.Enabled and (LUri <> '') then
     begin
-      FServer.RegisterResource(TAefosMCPResourceItemAdapter.Create(Self, LItem));
-      FRegisteredUris.Add(LUri);
+      if Pos('{', LUri) > 0 then
+      begin
+        if not AefosMCPValidateUriTemplate(LUri, LErr) then
+        begin
+          LItemLabel := Trim(LItem.Name);
+          if LItemLabel = '' then
+            LItemLabel := LUri;
+          raise EAefosMCPInvalidParams.CreateFmt(
+            'Invalid URI template in resource "%s": %s', [LItemLabel, LErr]);
+        end;
+        if Trim(LItem.FileName) <> '' then
+          raise EAefosMCPInvalidParams.CreateFmt(
+            'Resource template "%s" cannot use FileName', [LUri]);
+        if Assigned(LItem.OnReadContent) or Assigned(LItem.OnRead) then
+        begin
+          FServer.RegisterResourceTemplate(TAefosMCPResourceTemplateAdapter.Create(Self, LItem));
+          FRegisteredTemplates.Add(LUri);
+        end;
+      end
+      else
+      begin
+        FServer.RegisterResource(TAefosMCPResourceItemAdapter.Create(Self, LItem));
+        FRegisteredUris.Add(LUri);
+      end;
     end;
   end;
 end;

@@ -277,6 +277,36 @@ type
     function Read(const AContext: IAefosMCPToolContext): string;
   end;
 
+  { Callers may fill the record by hand without initializing it: only managed
+    types and Boolean are used. IsBinary must be set explicitly when filled by
+    hand; empty MimeType keeps the resource's declared mimeType. }
+  TAefosMCPResourceResult = record
+    Text: string;
+    Blob: string;
+    MimeType: string;
+    IsBinary: Boolean;
+    procedure SetText(const AText: string; const AMimeType: string = '');
+    procedure SetBytes(const ABytes: TBytes; const AMimeType: string = '');
+    procedure SetBase64(const ABase64: string; const AMimeType: string = '');
+  end;
+
+  IAefosMCPResourceEx = interface
+    ['{7F43E321-3C1A-4A5E-9B9D-1A7D2A3F400D}']
+    function GetTitle: string;
+    function GetSize: Int64; // -1 = unknown
+    function ReadContent(const AUri: string; const AContext: IAefosMCPToolContext): TAefosMCPResourceResult;
+  end;
+
+  IAefosMCPResourceTemplate = interface
+    ['{7F43E321-3C1A-4A5E-9B9D-1A7D2A3F400E}']
+    function GetUriTemplate: string;
+    function GetName: string;
+    function GetTitle: string;
+    function GetDescription: string;
+    function GetMimeType: string;
+    function ReadContent(const AUri: string; const AContext: IAefosMCPToolContext): TAefosMCPResourceResult;
+  end;
+
   IAefosMCPPrompt = interface
     ['{7F43E321-3C1A-4A5E-9B9D-1A7D2A3F400C}']
     function GetName: string;
@@ -425,6 +455,9 @@ type
   EAefosMCPInsecureBinding = class(Exception);
 
 function AefosMCPBytesToBase64(const ABytes: TBytes): string;
+function AefosMCPIsValidUtf8(const ABytes: TBytes; AOffset: Integer = 0; ALength: Integer = -1): Boolean;
+function AefosMCPValidateUriTemplate(const ATemplate: string; out AError: string): Boolean;
+function AefosMCPMatchUriTemplate(const ATemplate, AUri: string; const AVariables: TJSONObject): Boolean;
 function AefosMCPIsJsonString(const AValue: TJSONValue): Boolean;
 function AefosMCPCallerKey(const AContext: IAefosMCPToolContext): string;
 function MCPParamTypeToJsonType(AType: TAefosMCPParamType): string;
@@ -1277,6 +1310,430 @@ begin
     Result := ADefault
   else
     Result := AsDateTime(AName);
+end;
+
+{ TAefosMCPResourceResult }
+
+procedure TAefosMCPResourceResult.SetText(const AText: string; const AMimeType: string);
+begin
+  Text := AText;
+  Blob := '';
+  MimeType := AMimeType;
+  IsBinary := False;
+end;
+
+procedure TAefosMCPResourceResult.SetBytes(const ABytes: TBytes; const AMimeType: string);
+begin
+  Text := '';
+  Blob := AefosMCPBytesToBase64(ABytes);
+  MimeType := AMimeType;
+  IsBinary := True;
+end;
+
+procedure TAefosMCPResourceResult.SetBase64(const ABase64: string; const AMimeType: string);
+begin
+  Text := '';
+  Blob := ABase64;
+  MimeType := AMimeType;
+  IsBinary := True;
+end;
+
+function AefosMCPIsValidUtf8(const ABytes: TBytes; AOffset: Integer; ALength: Integer): Boolean;
+var
+  LEnd: Integer;
+  LI: Integer;
+  LB1: Byte;
+  LB2: Byte;
+  LB3: Byte;
+  LB4: Byte;
+begin
+  if ALength < 0 then
+    ALength := Length(ABytes) - AOffset;
+  if (AOffset < 0) or (ALength < 0) or (AOffset + ALength > Length(ABytes)) then
+    Exit(False);
+  LEnd := AOffset + ALength;
+  LI := AOffset;
+  while LI < LEnd do
+  begin
+    LB1 := ABytes[LI];
+    if LB1 <= $7F then
+      Inc(LI)
+    else if (LB1 >= $C2) and (LB1 <= $DF) then
+    begin
+      if LI + 1 >= LEnd then
+        Exit(False);
+      LB2 := ABytes[LI + 1];
+      if (LB2 < $80) or (LB2 > $BF) then
+        Exit(False);
+      Inc(LI, 2);
+    end
+    else if (LB1 >= $E0) and (LB1 <= $EF) then
+    begin
+      if LI + 2 >= LEnd then
+        Exit(False);
+      LB2 := ABytes[LI + 1];
+      LB3 := ABytes[LI + 2];
+      if (LB2 < $80) or (LB2 > $BF) or (LB3 < $80) or (LB3 > $BF) then
+        Exit(False);
+      if (LB1 = $E0) and (LB2 < $A0) then
+        Exit(False);
+      if (LB1 = $ED) and (LB2 > $9F) then
+        Exit(False);
+      Inc(LI, 3);
+    end
+    else if (LB1 >= $F0) and (LB1 <= $F4) then
+    begin
+      if LI + 3 >= LEnd then
+        Exit(False);
+      LB2 := ABytes[LI + 1];
+      LB3 := ABytes[LI + 2];
+      LB4 := ABytes[LI + 3];
+      if (LB2 < $80) or (LB2 > $BF) or (LB3 < $80) or (LB3 > $BF) or (LB4 < $80) or (LB4 > $BF) then
+        Exit(False);
+      if (LB1 = $F0) and (LB2 < $90) then
+        Exit(False);
+      if (LB1 = $F4) and (LB2 > $8F) then
+        Exit(False);
+      Inc(LI, 4);
+    end
+    else
+      Exit(False);
+  end;
+  Result := True;
+end;
+
+function IsUriTemplateVarChar(ACh: Char): Boolean;
+begin
+  Result := ((ACh >= 'A') and (ACh <= 'Z')) or
+            ((ACh >= 'a') and (ACh <= 'z')) or
+            ((ACh >= '0') and (ACh <= '9')) or
+            (ACh = '_');
+end;
+
+function AefosMCPValidateUriTemplate(const ATemplate: string; out AError: string): Boolean;
+var
+  LI: Integer;
+  LLen: Integer;
+  LInBrace: Boolean;
+  LVarStart: Integer;
+  LPrevWasClose: Boolean;
+  LVarName: string;
+  LSeen: TStringList;
+  LCh: Char;
+begin
+  AError := '';
+  if Trim(ATemplate) = '' then
+  begin
+    AError := 'URI template cannot be empty';
+    Exit(False);
+  end;
+
+  LSeen := TStringList.Create;
+  try
+    LSeen.CaseSensitive := True;
+    LInBrace := False;
+    LVarStart := 0;
+    LPrevWasClose := False;
+    LLen := Length(ATemplate);
+    for LI := 1 to LLen do
+    begin
+      LCh := ATemplate[LI];
+      if LCh = '{' then
+      begin
+        if LInBrace then
+        begin
+          AError := 'Nested braces are not allowed in URI template';
+          Exit(False);
+        end;
+        if LPrevWasClose then
+        begin
+          AError := 'Adjacent template variables without a literal separator are not allowed';
+          Exit(False);
+        end;
+        LInBrace := True;
+        LVarStart := LI + 1;
+        LPrevWasClose := False;
+      end
+      else if LCh = '}' then
+      begin
+        if not LInBrace then
+        begin
+          AError := 'Unbalanced closing brace in URI template';
+          Exit(False);
+        end;
+        LVarName := Copy(ATemplate, LVarStart, LI - LVarStart);
+        if LVarName = '' then
+        begin
+          AError := 'Empty variable name in URI template';
+          Exit(False);
+        end;
+        if LSeen.IndexOf(LVarName) >= 0 then
+        begin
+          AError := Format('Duplicate variable "%s" in URI template', [LVarName]);
+          Exit(False);
+        end;
+        LSeen.Add(LVarName);
+        LInBrace := False;
+        LPrevWasClose := True;
+      end
+      else
+      begin
+        LPrevWasClose := False;
+        if LInBrace and (not IsUriTemplateVarChar(LCh)) then
+        begin
+          AError := Format('Invalid character "%s" in URI template variable name', [LCh]);
+          Exit(False);
+        end;
+      end;
+    end;
+
+    if LInBrace then
+    begin
+      AError := 'Unclosed brace in URI template';
+      Exit(False);
+    end;
+  finally
+    LSeen.Free;
+  end;
+  Result := True;
+end;
+
+function HexVal(ACh: Char): Integer;
+begin
+  if (ACh >= '0') and (ACh <= '9') then
+    Result := Ord(ACh) - Ord('0')
+  else if (ACh >= 'A') and (ACh <= 'F') then
+    Result := Ord(ACh) - Ord('A') + 10
+  else if (ACh >= 'a') and (ACh <= 'f') then
+    Result := Ord(ACh) - Ord('a') + 10
+  else
+    Result := -1;
+end;
+
+function TryPercentDecodeUtf8(const ARaw: string; out ADecoded: string): Boolean;
+var
+  LBytes: TBytes;
+  LByteCount: Integer;
+  LI: Integer;
+  LLen: Integer;
+  LHi: Integer;
+  LLo: Integer;
+  LCh: Char;
+  LCharBytes: TBytes;
+  LJ: Integer;
+
+  procedure EnsureCap(ANeeded: Integer);
+  var
+    LCap: Integer;
+  begin
+    LCap := Length(LBytes);
+    if ANeeded <= LCap then
+      Exit;
+    if LCap = 0 then
+      LCap := 64;
+    while LCap < ANeeded do
+      LCap := LCap * 2;
+    SetLength(LBytes, LCap);
+  end;
+
+begin
+  Result := False;
+  ADecoded := '';
+  LLen := Length(ARaw);
+  if LLen = 0 then
+    Exit(False);
+
+  SetLength(LBytes, LLen);
+  LByteCount := 0;
+  LI := 1;
+  while LI <= LLen do
+  begin
+    LCh := ARaw[LI];
+    if (LCh = '/') or (LCh = '?') or (LCh = '#') then
+      Exit(False);
+    if LCh = '%' then
+    begin
+      if LI + 2 > LLen then
+        Exit(False);
+      LHi := HexVal(ARaw[LI + 1]);
+      LLo := HexVal(ARaw[LI + 2]);
+      if (LHi < 0) or (LLo < 0) then
+        Exit(False);
+      EnsureCap(LByteCount + 1);
+      LBytes[LByteCount] := Byte((LHi shl 4) or LLo);
+      Inc(LByteCount);
+      Inc(LI, 3);
+    end
+    else if Ord(LCh) <= $7F then
+    begin
+      EnsureCap(LByteCount + 1);
+      LBytes[LByteCount] := Byte(Ord(LCh));
+      Inc(LByteCount);
+      Inc(LI);
+    end
+    else
+    begin
+      LCharBytes := TEncoding.UTF8.GetBytes(string(LCh));
+      EnsureCap(LByteCount + Length(LCharBytes));
+      for LJ := 0 to Length(LCharBytes) - 1 do
+      begin
+        LBytes[LByteCount] := LCharBytes[LJ];
+        Inc(LByteCount);
+      end;
+      Inc(LI);
+    end;
+  end;
+
+  if not AefosMCPIsValidUtf8(LBytes, 0, LByteCount) then
+    Exit(False);
+
+  ADecoded := TEncoding.UTF8.GetString(LBytes, 0, LByteCount);
+  // Reject path separators, control chars and dot segments after decoding.
+  if (ADecoded = '') or (ADecoded = '.') or (ADecoded = '..') then
+    Exit(False);
+  for LI := 1 to Length(ADecoded) do
+  begin
+    LCh := ADecoded[LI];
+    if (LCh = '/') or (LCh = '\') or (Ord(LCh) < 32) then
+      Exit(False);
+  end;
+  Result := True;
+end;
+
+function MatchLiteralAt(const AUri: string; AUriPos: Integer;
+  const ATemplate: string; ATplStart, ATplLen: Integer): Boolean;
+var
+  LI: Integer;
+begin
+  if AUriPos + ATplLen - 1 > Length(AUri) then
+    Exit(False);
+  for LI := 0 to ATplLen - 1 do
+  begin
+    if AUri[AUriPos + LI] <> ATemplate[ATplStart + LI] then
+      Exit(False);
+  end;
+  Result := True;
+end;
+
+function AefosMCPMatchUriTemplate(const ATemplate, AUri: string;
+  const AVariables: TJSONObject): Boolean;
+var
+  LErr: string;
+  LTplPos: Integer;
+  LUriPos: Integer;
+  LLenTpl: Integer;
+  LLenUri: Integer;
+  LOpenBrace: Integer;
+  LCloseBrace: Integer;
+  LLitLen: Integer;
+  LVarName: string;
+  LNextOpen: Integer;
+  LNextLitStart: Integer;
+  LNextLitLen: Integer;
+  LScanPos: Integer;
+  LMatchPos: Integer;
+  LRawVal: string;
+  LDecodedVal: string;
+  LNames: TStringList;
+  LValues: TStringList;
+  LI: Integer;
+begin
+  Result := False;
+  if not AefosMCPValidateUriTemplate(ATemplate, LErr) then
+    Exit;
+
+  LLenTpl := Length(ATemplate);
+  LLenUri := Length(AUri);
+  LTplPos := 1;
+  LUriPos := 1;
+
+  LNames := TStringList.Create;
+  LValues := TStringList.Create;
+  try
+    while LTplPos <= LLenTpl do
+    begin
+      LOpenBrace := Pos('{', ATemplate, LTplPos);
+      if LOpenBrace = 0 then
+        LLitLen := LLenTpl - LTplPos + 1
+      else
+        LLitLen := LOpenBrace - LTplPos;
+
+      if LLitLen > 0 then
+      begin
+        if not MatchLiteralAt(AUri, LUriPos, ATemplate, LTplPos, LLitLen) then
+          Exit(False);
+        Inc(LUriPos, LLitLen);
+      end;
+
+      if LOpenBrace = 0 then
+      begin
+        LTplPos := LLenTpl + 1;
+        Break;
+      end;
+
+      LCloseBrace := Pos('}', ATemplate, LOpenBrace + 1);
+      if LCloseBrace = 0 then
+        Exit(False);
+
+      LVarName := Copy(ATemplate, LOpenBrace + 1, LCloseBrace - LOpenBrace - 1);
+      LTplPos := LCloseBrace + 1;
+
+      if LTplPos > LLenTpl then
+      begin
+        LRawVal := Copy(AUri, LUriPos, LLenUri - LUriPos + 1);
+        LUriPos := LLenUri + 1;
+      end
+      else
+      begin
+        LNextLitStart := LTplPos;
+        LNextOpen := Pos('{', ATemplate, LNextLitStart);
+        if LNextOpen = 0 then
+          LNextLitLen := LLenTpl - LNextLitStart + 1
+        else
+          LNextLitLen := LNextOpen - LNextLitStart;
+
+        LMatchPos := 0;
+        LScanPos := LUriPos;
+        while LScanPos <= LLenUri - LNextLitLen + 1 do
+        begin
+          if (LScanPos > LUriPos) and
+             MatchLiteralAt(AUri, LScanPos, ATemplate, LNextLitStart, LNextLitLen) then
+          begin
+            LMatchPos := LScanPos;
+            Break;
+          end;
+          if (AUri[LScanPos] = '/') or (AUri[LScanPos] = '?') or (AUri[LScanPos] = '#') then
+            Exit(False);
+          Inc(LScanPos);
+        end;
+
+        if LMatchPos = 0 then
+          Exit(False);
+
+        LRawVal := Copy(AUri, LUriPos, LMatchPos - LUriPos);
+        LUriPos := LMatchPos;
+      end;
+
+      if not TryPercentDecodeUtf8(LRawVal, LDecodedVal) then
+        Exit(False);
+
+      LNames.Add(LVarName);
+      LValues.Add(LDecodedVal);
+    end;
+
+    if LUriPos <> LLenUri + 1 then
+      Exit(False);
+
+    if Assigned(AVariables) then
+    begin
+      for LI := 0 to LNames.Count - 1 do
+        AVariables.AddPair(LNames[LI], LValues[LI]);
+    end;
+    Result := True;
+  finally
+    LValues.Free;
+    LNames.Free;
+  end;
 end;
 
 end.

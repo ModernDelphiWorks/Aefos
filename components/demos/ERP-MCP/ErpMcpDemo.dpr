@@ -31,6 +31,10 @@ type
       const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
     procedure ReadCatalogSummary(Sender: TObject;
       const AContext: IAefosMCPToolContext; var AContent: string);
+    procedure ReadCustomerResource(Sender: TObject; const AUri: string;
+      const AContext: IAefosMCPToolContext; var AResult: TAefosMCPResourceResult);
+    procedure ReadLogoResource(Sender: TObject; const AUri: string;
+      const AContext: IAefosMCPToolContext; var AResult: TAefosMCPResourceResult);
     procedure GetCustomerSummaryPrompt(Sender: TObject;
       const AArguments: TJSONObject; const AContext: IAefosMCPToolContext;
       var AResult: TAefosMCPPromptResult);
@@ -96,6 +100,44 @@ procedure TErpBackend.ReadCatalogSummary(Sender: TObject;
   const AContext: IAefosMCPToolContext; var AContent: string);
 begin
   AContent := '{"skus":["SKU-100","SKU-200","SKU-300"],"warehouseCount":3}';
+end;
+
+procedure TErpBackend.ReadCustomerResource(Sender: TObject; const AUri: string;
+  const AContext: IAefosMCPToolContext; var AResult: TAefosMCPResourceResult);
+var
+  LIdStr: string;
+  LId: Integer;
+begin
+  LIdStr := AContext.AsString('id');
+  if (not TryStrToInt(LIdStr, LId)) or (LId <= 0) or (LId > 100) then
+    raise EAefosMCPError.CreateFmt(AEFOS_MCP_ERR_RESOURCE_NOT_FOUND,
+      'Customer not found: %s', [LIdStr]);
+
+  AResult.SetText(
+    Format('{"id":%d,"name":"Acme Industria Ltda","status":"active","creditLimit":50000}', [LId]),
+    'application/json');
+end;
+
+procedure TErpBackend.ReadLogoResource(Sender: TObject; const AUri: string;
+  const AContext: IAefosMCPToolContext; var AResult: TAefosMCPResourceResult);
+const
+  CPngBytes: array[0..66] of Byte = (
+    $89, $50, $4E, $47, $0D, $0A, $1A, $0A,
+    $00, $00, $00, $0D, $49, $48, $44, $52,
+    $00, $00, $00, $01, $00, $00, $00, $01,
+    $08, $06, $00, $00, $00, $1F, $15, $C4, $89,
+    $00, $00, $00, $0A, $49, $44, $41, $54,
+    $78, $9C, $63, $00, $01, $00, $00, $05, $00, $01,
+    $0D, $0A, $2D, $B4,
+    $00, $00, $00, $00, $49, $45, $4E, $44,
+    $AE, $42, $60, $82
+  );
+var
+  LBytes: TBytes;
+begin
+  SetLength(LBytes, Length(CPngBytes));
+  Move(CPngBytes[0], LBytes[0], Length(CPngBytes));
+  AResult.SetBytes(LBytes, 'image/png');
 end;
 
 procedure TErpBackend.GetCustomerSummaryPrompt(Sender: TObject;
@@ -230,6 +272,20 @@ begin
     LRes.Name := 'Catalog Summary';
     LRes.MimeType := 'application/json';
     LRes.OnRead := GBackend.ReadCatalogSummary;
+
+    LRes := GResSet.Resources.Add;
+    LRes.Uri := 'erp://customers/{id}';
+    LRes.Name := 'Customer Record';
+    LRes.Title := 'ERP Customer by ID';
+    LRes.MimeType := 'application/json';
+    LRes.OnReadContent := GBackend.ReadCustomerResource;
+
+    LRes := GResSet.Resources.Add;
+    LRes.Uri := 'erp://logo.png';
+    LRes.Name := 'ERP Logo';
+    LRes.Title := 'Acme ERP Logo';
+    LRes.MimeType := 'image/png';
+    LRes.OnReadContent := GBackend.ReadLogoResource;
 
     // 3. Register prompts via TAefosMCPPromptSet (available in both HTTP and --stdio)
     GPromptSet.Server := GServer;

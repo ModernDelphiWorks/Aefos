@@ -27,6 +27,8 @@ type
     FToolOrder: TList<string>;
     FResources: TDictionary<string, IAefosMCPResource>;
     FResourceOrder: TList<string>;
+    FPrompts: TDictionary<string, IAefosMCPPrompt>;
+    FPromptOrder: TList<string>;
     FServerName: string;
     FServerVersion: string;
     FAuthorizer: IAefosMCPAuthorizer;
@@ -90,6 +92,9 @@ type
     function HandleResourcesList(const AIdValue: TJSONValue): string;
     function HandleResourcesRead(const AIdValue: TJSONValue; const AParams: TJSONObject;
       const ARequest: TAefosMCPRequestContext): string;
+    function HandlePromptsList(const AIdValue: TJSONValue): string;
+    function HandlePromptsGet(const AIdValue: TJSONValue; const AParams: TJSONObject;
+      const ARequest: TAefosMCPRequestContext): string;
   public
     constructor Create(const AServerName: string = 'Aefos-ERP-MCP';
       const AServerVersion: string = '1.0.0');
@@ -101,6 +106,9 @@ type
     procedure RegisterResource(const AResource: IAefosMCPResource);
     procedure UnregisterResource(const AUri: string);
     function HasResource(const AUri: string): Boolean;
+    procedure RegisterPrompt(const APrompt: IAefosMCPPrompt);
+    procedure UnregisterPrompt(const AName: string);
+    function HasPrompt(const AName: string): Boolean;
     procedure AddGuard(const AGuard: IAefosMCPToolGuard);
     procedure RemoveGuard(const AName: string);
     procedure ClearGuards;
@@ -140,6 +148,8 @@ begin
   FToolOrder := TList<string>.Create;
   FResources := TDictionary<string, IAefosMCPResource>.Create;
   FResourceOrder := TList<string>.Create;
+  FPrompts := TDictionary<string, IAefosMCPPrompt>.Create;
+  FPromptOrder := TList<string>.Create;
   FGuards := TList<IAefosMCPToolGuard>.Create;
   FExecutedTools := TDictionary<string, UInt64>.Create;
   FExecutedToolsByCaller := TDictionary<string, UInt64>.Create;
@@ -156,6 +166,8 @@ begin
     FToolOrder.Clear;
     FResources.Clear;
     FResourceOrder.Clear;
+    FPrompts.Clear;
+    FPromptOrder.Clear;
     FGuards.Clear;
     FExecutedTools.Clear;
     FExecutedToolsByCaller.Clear;
@@ -173,6 +185,8 @@ begin
   FreeAndNil(FGuards);
   FreeAndNil(FToolOrder);
   FreeAndNil(FTools);
+  FreeAndNil(FPromptOrder);
+  FreeAndNil(FPrompts);
   FreeAndNil(FResourceOrder);
   FreeAndNil(FResources);
   FreeAndNil(FLock);
@@ -384,6 +398,52 @@ begin
   FLock.Enter;
   try
     Result := FResources.ContainsKey(AUri);
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure TAefosMCPEngine.RegisterPrompt(const APrompt: IAefosMCPPrompt);
+var
+  LName: string;
+begin
+  if not Assigned(APrompt) then
+    raise EAefosMCPError.Create(AEFOS_MCP_ERR_INTERNAL, 'Cannot register nil prompt');
+  LName := Trim(APrompt.GetName);
+  if LName = '' then
+    raise EAefosMCPError.Create(AEFOS_MCP_ERR_INVALID_PARAMS, 'Prompt name cannot be empty');
+
+  FLock.Enter;
+  try
+    if not FPrompts.ContainsKey(LName) then
+      FPromptOrder.Add(LName);
+    FPrompts.AddOrSetValue(LName, APrompt);
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure TAefosMCPEngine.UnregisterPrompt(const AName: string);
+var
+  LIdx: Integer;
+begin
+  FLock.Enter;
+  try
+    if FPrompts.ContainsKey(AName) then
+      FPrompts.Remove(AName);
+    for LIdx := FPromptOrder.Count - 1 downto 0 do
+      if FPromptOrder[LIdx] = AName then
+        FPromptOrder.Delete(LIdx);
+  finally
+    FLock.Leave;
+  end;
+end;
+
+function TAefosMCPEngine.HasPrompt(const AName: string): Boolean;
+begin
+  FLock.Enter;
+  try
+    Result := FPrompts.ContainsKey(AName);
   finally
     FLock.Leave;
   end;
@@ -1081,6 +1141,7 @@ var
   LCapabilities: TJSONObject;
   LToolsCap: TJSONObject;
   LResourcesCap: TJSONObject;
+  LPromptsCap: TJSONObject;
   LServerInfo: TJSONObject;
   LName: string;
   LVersion: string;
@@ -1100,9 +1161,13 @@ begin
   LResourcesCap.AddPair('subscribe', TJSONBool.Create(False));
   LResourcesCap.AddPair('listChanged', TJSONBool.Create(False));
 
+  LPromptsCap := TJSONObject.Create;
+  LPromptsCap.AddPair('listChanged', TJSONBool.Create(False));
+
   LCapabilities := TJSONObject.Create;
   LCapabilities.AddPair('tools', LToolsCap);
   LCapabilities.AddPair('resources', LResourcesCap);
+  LCapabilities.AddPair('prompts', LPromptsCap);
 
   LServerInfo := TJSONObject.Create;
   LServerInfo.AddPair('name', LName);
@@ -1585,6 +1650,203 @@ begin
   Result := BuildResultResponse(AIdValue, LResult);
 end;
 
+function TAefosMCPEngine.HandlePromptsList(const AIdValue: TJSONValue): string;
+var
+  LSnapshot: TList<IAefosMCPPrompt>;
+  LIdx: Integer;
+  LArgIdx: Integer;
+  LName: string;
+  LPrompt: IAefosMCPPrompt;
+  LTitle: string;
+  LDesc: string;
+  LArgs: TAefosMCPPromptArguments;
+  LPromptsArr: TJSONArray;
+  LPromptObj: TJSONObject;
+  LArgsArr: TJSONArray;
+  LArgObj: TJSONObject;
+  LResult: TJSONObject;
+begin
+  LSnapshot := TList<IAefosMCPPrompt>.Create;
+  try
+    FLock.Enter;
+    try
+      for LIdx := 0 to FPromptOrder.Count - 1 do
+      begin
+        LName := FPromptOrder[LIdx];
+        if FPrompts.TryGetValue(LName, LPrompt) then
+          LSnapshot.Add(LPrompt);
+      end;
+    finally
+      FLock.Leave;
+    end;
+
+    LPromptsArr := TJSONArray.Create;
+    for LIdx := 0 to LSnapshot.Count - 1 do
+    begin
+      LPrompt := LSnapshot[LIdx];
+      LPromptObj := TJSONObject.Create;
+      LPromptObj.AddPair('name', LPrompt.GetName);
+      LTitle := LPrompt.GetTitle;
+      if LTitle <> '' then
+        LPromptObj.AddPair('title', LTitle);
+      LDesc := LPrompt.GetDescription;
+      if LDesc <> '' then
+        LPromptObj.AddPair('description', LDesc);
+      LArgs := LPrompt.GetArguments;
+      if Length(LArgs) > 0 then
+      begin
+        LArgsArr := TJSONArray.Create;
+        for LArgIdx := 0 to Length(LArgs) - 1 do
+        begin
+          LArgObj := TJSONObject.Create;
+          LArgObj.AddPair('name', LArgs[LArgIdx].Name);
+          if LArgs[LArgIdx].Description <> '' then
+            LArgObj.AddPair('description', LArgs[LArgIdx].Description);
+          LArgObj.AddPair('required', TJSONBool.Create(LArgs[LArgIdx].Required));
+          LArgsArr.AddElement(LArgObj);
+        end;
+        LPromptObj.AddPair('arguments', LArgsArr);
+      end;
+      LPromptsArr.AddElement(LPromptObj);
+    end;
+
+    LResult := TJSONObject.Create;
+    LResult.AddPair('prompts', LPromptsArr);
+    Result := BuildResultResponse(AIdValue, LResult);
+  finally
+    LSnapshot.Free;
+  end;
+end;
+
+function TAefosMCPEngine.HandlePromptsGet(const AIdValue: TJSONValue;
+  const AParams: TJSONObject; const ARequest: TAefosMCPRequestContext): string;
+var
+  LName: string;
+  LArgsVal: TJSONValue;
+  LArgs: TJSONObject;
+  LOwnsArgs: Boolean;
+  LPrompt: IAefosMCPPrompt;
+  LAuthorizer: IAefosMCPAuthorizer;
+  LPair: TJSONPair;
+  LDeclaredArgs: TAefosMCPPromptArguments;
+  LIdx: Integer;
+  LArgVal: TJSONValue;
+  LContext: IAefosMCPToolContext;
+  LDenyReason: string;
+  LPromptResult: TAefosMCPPromptResult;
+  LResultObj: TJSONObject;
+  LMessagesArr: TJSONArray;
+  LMsgObj: TJSONObject;
+begin
+  if not Assigned(AParams) then
+    Exit(BuildErrorResponse(AIdValue, AEFOS_MCP_ERR_INVALID_PARAMS, 'prompts/get requires params object'));
+
+  if (not AParams.TryGetString('name', LName)) or (Trim(LName) = '') then
+    Exit(BuildErrorResponse(AIdValue, AEFOS_MCP_ERR_INVALID_PARAMS, 'prompts/get requires non-empty "name"'));
+
+  LOwnsArgs := False;
+  LArgsVal := AParams.GetValue('arguments');
+  if Assigned(LArgsVal) and (not (LArgsVal is TJSONNull)) then
+  begin
+    if not (LArgsVal is TJSONObject) then
+      Exit(BuildErrorResponse(AIdValue, AEFOS_MCP_ERR_INVALID_PARAMS, 'prompts/get "arguments" must be an object'));
+    LArgs := TJSONObject(LArgsVal);
+  end
+  else
+  begin
+    LArgs := TJSONObject.Create;
+    LOwnsArgs := True;
+  end;
+
+  try
+    FLock.Enter;
+    try
+      if not FPrompts.TryGetValue(LName, LPrompt) then
+        LPrompt := nil;
+      LAuthorizer := FAuthorizer;
+    finally
+      FLock.Leave;
+    end;
+
+    if not Assigned(LPrompt) then
+      Exit(BuildErrorResponse(AIdValue, AEFOS_MCP_ERR_INVALID_PARAMS,
+        Format('Unknown prompt: %s', [LName])));
+
+    for LPair in LArgs do
+    begin
+      if not AefosMCPIsJsonString(LPair.JsonValue) then
+        Exit(BuildErrorResponse(AIdValue, AEFOS_MCP_ERR_INVALID_PARAMS,
+          Format('Prompt argument "%s" must be a string', [LPair.JsonString.Value])));
+    end;
+
+    LDeclaredArgs := LPrompt.GetArguments;
+    for LIdx := 0 to Length(LDeclaredArgs) - 1 do
+    begin
+      if LDeclaredArgs[LIdx].Required then
+      begin
+        LArgVal := LArgs.GetValue(LDeclaredArgs[LIdx].Name);
+        if (not Assigned(LArgVal)) or (LArgVal is TJSONNull) or
+           (AefosMCPIsJsonString(LArgVal) and (TJSONString(LArgVal).Value = '')) then
+          Exit(BuildErrorResponse(AIdValue, AEFOS_MCP_ERR_INVALID_PARAMS,
+            Format('Missing required prompt argument: %s', [LDeclaredArgs[LIdx].Name])));
+      end;
+    end;
+
+    LContext := BuildToolContext(ARequest, LArgs);
+
+    // Prompts share IAefosMCPAuthorizer using the "prompt:<name>" prefix.
+    if Assigned(LAuthorizer) then
+    begin
+      LDenyReason := '';
+      if not LAuthorizer.AuthorizeTool('prompt:' + LName, LContext, LDenyReason) then
+      begin
+        if LDenyReason = '' then
+          LDenyReason := Format('Prompt "%s" access is forbidden', [LName]);
+        Exit(BuildErrorResponse(AIdValue, AEFOS_MCP_ERR_FORBIDDEN, LDenyReason));
+      end;
+    end;
+
+    try
+      LPromptResult := LPrompt.Get(LArgs, LContext);
+    except
+      on E: EAefosMCPError do
+        Exit(BuildErrorResponse(AIdValue, E.Code, E.Message));
+      on E: Exception do
+        Exit(BuildErrorResponse(AIdValue, AEFOS_MCP_ERR_INTERNAL,
+          Format('Prompt failed: %s', [E.Message])));
+    end;
+
+    if Length(LPromptResult.Messages) = 0 then
+      Exit(BuildErrorResponse(AIdValue, AEFOS_MCP_ERR_INTERNAL,
+        Format('Prompt "%s" returned no messages', [LName])));
+
+    LResultObj := TJSONObject.Create;
+    try
+      if LPromptResult.Description <> '' then
+        LResultObj.AddPair('description', LPromptResult.Description);
+      LMessagesArr := TJSONArray.Create;
+      LResultObj.AddPair('messages', LMessagesArr);
+      for LIdx := 0 to Length(LPromptResult.Messages) - 1 do
+      begin
+        LMsgObj := TJSONObject.Create;
+        if LPromptResult.Messages[LIdx].Role = mprAssistant then
+          LMsgObj.AddPair('role', 'assistant')
+        else
+          LMsgObj.AddPair('role', 'user');
+        LMsgObj.AddPair('content', BuildContentItemJson(LPromptResult.Messages[LIdx].Content));
+        LMessagesArr.AddElement(LMsgObj);
+      end;
+    except
+      LResultObj.Free;
+      raise;
+    end;
+    Result := BuildResultResponse(AIdValue, LResultObj);
+  finally
+    if LOwnsArgs then
+      LArgs.Free;
+  end;
+end;
+
 function TAefosMCPEngine.ProcessFrame(const AFrame: string;
   const ARequest: TAefosMCPRequestContext): string;
 var
@@ -1655,6 +1917,10 @@ begin
       Result := HandleResourcesList(LIdVal)
     else if LMethod = 'resources/read' then
       Result := HandleResourcesRead(LIdVal, LParamsObj, ARequest)
+    else if LMethod = 'prompts/list' then
+      Result := HandlePromptsList(LIdVal)
+    else if LMethod = 'prompts/get' then
+      Result := HandlePromptsGet(LIdVal, LParamsObj, ARequest)
     else
       Result := BuildErrorResponse(LIdVal, AEFOS_MCP_ERR_METHOD_NOT_FOUND,
         Format('Method not found: %s', [LMethod]));

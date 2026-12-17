@@ -18,7 +18,8 @@ uses
   Aefos.Comp.MCP.Server,
   Aefos.Comp.MCP.ToolSet,
   Aefos.Comp.MCP.Fluent,
-  Aefos.Comp.MCP.Resources;
+  Aefos.Comp.MCP.Resources,
+  Aefos.Comp.MCP.Prompts;
 
 type
   { Business service exposing ERP actions as standard MCP handlers }
@@ -30,6 +31,9 @@ type
       const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
     procedure ReadCatalogSummary(Sender: TObject;
       const AContext: IAefosMCPToolContext; var AContent: string);
+    procedure GetCustomerSummaryPrompt(Sender: TObject;
+      const AArguments: TJSONObject; const AContext: IAefosMCPToolContext;
+      var AResult: TAefosMCPPromptResult);
   end;
 
   TDemoHost = class
@@ -94,6 +98,21 @@ begin
   AContent := '{"skus":["SKU-100","SKU-200","SKU-300"],"warehouseCount":3}';
 end;
 
+procedure TErpBackend.GetCustomerSummaryPrompt(Sender: TObject;
+  const AArguments: TJSONObject; const AContext: IAefosMCPToolContext;
+  var AResult: TAefosMCPPromptResult);
+var
+  LClienteId: Integer;
+  LJson: string;
+begin
+  LClienteId := StrToIntDef(AContext.AsString('cliente_id'), 1);
+  LJson := Format('{"id":%d,"name":"Acme Industria Ltda","status":"active","creditLimit":50000}',
+    [LClienteId]);
+  AResult.AddEmbeddedText(mprUser, Format('erp://customers/%d', [LClienteId]),
+    LJson, 'application/json');
+  AResult.AddUserText(Format('Resuma a situacao comercial e limite de credito do cliente %d.', [LClienteId]));
+end;
+
 { TDemoHost }
 
 procedure TDemoHost.OnPingInventory(Sender: TObject; const AParams: TJSONObject;
@@ -141,6 +160,7 @@ var
   GServer: TAefosMCPServer;
   GToolSet: TAefosMCPToolSet;
   GResSet: TAefosMCPResourceSet;
+  GPromptSet: TAefosMCPPromptSet;
   GBackend: TErpBackend;
   GHost: TDemoHost;
   LRes: TAefosMCPResourceItem;
@@ -154,6 +174,7 @@ begin
   GServer := TAefosMCPServer.Create(nil);
   GToolSet := TAefosMCPToolSet.Create(nil);
   GResSet := TAefosMCPResourceSet.Create(nil);
+  GPromptSet := TAefosMCPPromptSet.Create(nil);
   GBackend := TErpBackend.Create;
   GHost := TDemoHost.Create;
   try
@@ -210,6 +231,18 @@ begin
     LRes.MimeType := 'application/json';
     LRes.OnRead := GBackend.ReadCatalogSummary;
 
+    // 3. Register prompts via TAefosMCPPromptSet (available in both HTTP and --stdio)
+    GPromptSet.Server := GServer;
+    GPromptSet.Fluent
+      .Add('resumo_cliente', 'Resumo comercial do cliente ERP')
+        .Title('Resumo de Cliente')
+        .Arg('cliente_id', 'ID numerico do cliente', True)
+        .OnGet(GBackend.GetCustomerSummaryPrompt)
+      .Add('relatorio_estoque', 'Relatorio de estoque por armazem')
+        .Title('Relatorio de Estoque')
+        .Arg('armazem', 'Codigo opcional do armazem', False)
+        .Template('Gere um relatorio consolidado de estoque para o armazem "{{armazem}}" (deixe em branco para todos).');
+
     if LStdioMode then
     begin
       GServer.Start;
@@ -223,6 +256,7 @@ begin
       WriteLn(Format('  Token    : %s', [GServer.AuthToken]));
       WriteLn(Format('  Tools    : %d registered', [GToolSet.Tools.Count]));
       WriteLn(Format('  Resources: %d registered', [GResSet.Resources.Count]));
+      WriteLn(Format('  Prompts  : %d registered', [GPromptSet.Prompts.Count]));
       WriteLn('');
       WriteLn('Sample initialize response:');
       WriteLn(GServer.ProcessFrame('{"jsonrpc":"2.0","id":1,"method":"initialize"}'));
@@ -248,6 +282,7 @@ begin
   finally
     GHost.Free;
     GBackend.Free;
+    GPromptSet.Free;
     GResSet.Free;
     GToolSet.Free;
     GServer.Free;

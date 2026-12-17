@@ -83,6 +83,8 @@ type
     procedure UnregisterTool(const AName: string);
     procedure RegisterResource(const AResource: IAefosMCPResource);
     procedure UnregisterResource(const AUri: string);
+    procedure RegisterPrompt(const APrompt: IAefosMCPPrompt);
+    procedure UnregisterPrompt(const AName: string);
     procedure AddGuard(const AGuard: IAefosMCPToolGuard);
     procedure RemoveGuard(const AName: string);
     procedure SetToolRiskLevel(const AToolName: string; ARiskLevel: TAefosMCPRiskLevel);
@@ -548,6 +550,16 @@ end;
 procedure TAefosMCPServer.UnregisterResource(const AUri: string);
 begin
   FEngine.UnregisterResource(AUri);
+end;
+
+procedure TAefosMCPServer.RegisterPrompt(const APrompt: IAefosMCPPrompt);
+begin
+  FEngine.RegisterPrompt(APrompt);
+end;
+
+procedure TAefosMCPServer.UnregisterPrompt(const AName: string);
+begin
+  FEngine.UnregisterPrompt(AName);
 end;
 
 procedure TAefosMCPServer.SetPermissionPolicy(AValue: TAefosMCPPermissionPolicy);

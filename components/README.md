@@ -14,6 +14,7 @@
 ## Destaques da Suite
 
 - 🚀 **Servidor MCP In-Process para ERPs**: Exponha métodos de faturamento, estoque e regras de negócio do seu ERP diretamente para IAs como Google Antigravity, Claude Code, Cursor e Codex CLI via HTTP Streamable ou stdio (especificação oficial `2025-06-18`).
+- 💬 **Prompts MCP Reutilizáveis (`TAefosMCPPromptSet`)**: Exponha comandos prontos com templates `{{arg}}` em passagem única, argumentos tipados e manipuladores `OnGet` ricos (texto, imagem, recursos embutidos e links).
 - 🛡️ **Guardiões e Níveis de Permissão (Regra #1 da Aefos)**: Toda ferramenta de mutação é sua própria guardiã. Suporte a níveis de risco (`mrlReadOnly`, `mrlWrite`, `mrlDestructive`, `mrlAdmin`), confirmação humana interativa (*Human-in-the-Loop*), limites de frequência (`RateLimit`), validação de ferramentas prévias (`RequirePriorTool`) e retorno de erro estruturado `-32004` com dica de recuperação (`recovery_hint`).
 - 🧩 **Cliente de IA Estilo FireDAC**: `TAefosAIConnection` conectado a links desacoplados (`TAefosAIOllamaLink`, `TAefosAIOpenAILink`, `TAefosAIACPLink`), com suporte a chamadas assíncronas em thread de background, streaming em tempo real (`OnChunk`), histórico automático de sessão e injeção do servidor MCP local.
 - ⚡ **Zero-Config Provisioning**: Configuração instantânea de clientes de IA (`mctAntigravity`, `mctClaudeCode`, `mctCursor`, `mctCodex`) via `TAefosMCPProvision`.

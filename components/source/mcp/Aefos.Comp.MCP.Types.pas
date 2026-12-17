@@ -121,6 +121,45 @@ type
     procedure AddEmbeddedBlob(const AUri: string; const ABytes: TBytes; const AMimeType: string = 'application/octet-stream'); overload;
   end;
 
+  TAefosMCPPromptRole = (
+    mprUser,
+    mprAssistant
+  );
+
+  TAefosMCPPromptMessage = record
+    Role: TAefosMCPPromptRole;
+    Content: TAefosMCPContentItem;
+  end;
+
+  TAefosMCPPromptMessages = array of TAefosMCPPromptMessage;
+
+  TAefosMCPPromptResult = record
+  private
+    procedure AppendMessage(ARole: TAefosMCPPromptRole; const AItem: TAefosMCPContentItem);
+  public
+    Description: string;
+    Messages: TAefosMCPPromptMessages;
+    procedure AddText(ARole: TAefosMCPPromptRole; const AText: string);
+    procedure AddUserText(const AText: string);
+    procedure AddAssistantText(const AText: string);
+    procedure AddImage(ARole: TAefosMCPPromptRole; const ABase64Data: string;
+      const AMimeType: string = 'image/png'); overload;
+    procedure AddImage(ARole: TAefosMCPPromptRole; const ABytes: TBytes;
+      const AMimeType: string = 'image/png'); overload;
+    procedure AddEmbeddedText(ARole: TAefosMCPPromptRole; const AUri, AText: string;
+      const AMimeType: string = 'text/plain');
+    procedure AddResourceLink(ARole: TAefosMCPPromptRole; const AUri, AName: string;
+      const ADescription: string = ''; const AMimeType: string = '');
+  end;
+
+  TAefosMCPPromptArgument = record
+    Name: string;
+    Description: string;
+    Required: Boolean;
+  end;
+
+  TAefosMCPPromptArguments = array of TAefosMCPPromptArgument;
+
   TAefosMCPAuditEntry = record
     TimestampUtc: TDateTime;
     ToolName: string;
@@ -236,6 +275,16 @@ type
     function GetDescription: string;
     function GetMimeType: string;
     function Read(const AContext: IAefosMCPToolContext): string;
+  end;
+
+  IAefosMCPPrompt = interface
+    ['{7F43E321-3C1A-4A5E-9B9D-1A7D2A3F400C}']
+    function GetName: string;
+    function GetTitle: string;
+    function GetDescription: string;
+    function GetArguments: TAefosMCPPromptArguments;
+    function Get(const AArguments: TJSONObject;
+      const AContext: IAefosMCPToolContext): TAefosMCPPromptResult;
   end;
 
   IAefosMCPAuthenticator = interface
@@ -507,6 +556,43 @@ begin
   Result.Description := ADescription;
 end;
 
+function MakeTextContentItem(const AText: string): TAefosMCPContentItem;
+begin
+  Result := MakeContentItem(mckText, AText, '', '', '', '', '', '');
+end;
+
+function MakeImageContentItem(const ABase64Data, AMimeType: string): TAefosMCPContentItem;
+var
+  LMime: string;
+begin
+  LMime := AMimeType;
+  if LMime = '' then
+    LMime := 'image/png';
+  Result := MakeContentItem(mckImage, '', ABase64Data, LMime, '', '', '', '');
+end;
+
+function MakeResourceLinkContentItem(const AUri, AName, ADescription,
+  AMimeType: string): TAefosMCPContentItem;
+begin
+  if Trim(AUri) = '' then
+    raise EAefosMCPInvalidParams.Create('Resource link URI cannot be empty');
+  if Trim(AName) = '' then
+    raise EAefosMCPInvalidParams.Create('Resource link Name cannot be empty');
+  Result := MakeContentItem(mckResourceLink, '', '', AMimeType, AUri, AName, '', ADescription);
+end;
+
+function MakeEmbeddedTextContentItem(const AUri, AText, AMimeType: string): TAefosMCPContentItem;
+var
+  LMime: string;
+begin
+  if Trim(AUri) = '' then
+    raise EAefosMCPInvalidParams.Create('Embedded resource URI cannot be empty');
+  LMime := AMimeType;
+  if LMime = '' then
+    LMime := 'text/plain';
+  Result := MakeContentItem(mckEmbeddedText, AText, '', LMime, AUri, '', '', '');
+end;
+
 class function TAefosMCPToolResult.EmptyResult: TAefosMCPToolResult;
 begin
   Result.Content := '';
@@ -613,18 +699,13 @@ end;
 
 procedure TAefosMCPToolResult.AddText(const AText: string);
 begin
-  AppendItem(MakeContentItem(mckText, AText, '', '', '', '', '', ''));
+  AppendItem(MakeTextContentItem(AText));
 end;
 
 procedure TAefosMCPToolResult.AddImage(const ABase64Data: string;
   const AMimeType: string);
-var
-  LMime: string;
 begin
-  LMime := AMimeType;
-  if LMime = '' then
-    LMime := 'image/png';
-  AppendItem(MakeContentItem(mckImage, '', ABase64Data, LMime, '', '', '', ''));
+  AppendItem(MakeImageContentItem(ABase64Data, AMimeType));
 end;
 
 procedure TAefosMCPToolResult.AddImage(const ABytes: TBytes;
@@ -653,24 +734,13 @@ end;
 procedure TAefosMCPToolResult.AddResourceLink(const AUri, AName: string;
   const ADescription: string; const AMimeType: string);
 begin
-  if Trim(AUri) = '' then
-    raise EAefosMCPInvalidParams.Create('Resource link URI cannot be empty');
-  if Trim(AName) = '' then
-    raise EAefosMCPInvalidParams.Create('Resource link Name cannot be empty');
-  AppendItem(MakeContentItem(mckResourceLink, '', '', AMimeType, AUri, AName, '', ADescription));
+  AppendItem(MakeResourceLinkContentItem(AUri, AName, ADescription, AMimeType));
 end;
 
 procedure TAefosMCPToolResult.AddEmbeddedText(const AUri, AText: string;
   const AMimeType: string);
-var
-  LMime: string;
 begin
-  if Trim(AUri) = '' then
-    raise EAefosMCPInvalidParams.Create('Embedded resource URI cannot be empty');
-  LMime := AMimeType;
-  if LMime = '' then
-    LMime := 'text/plain';
-  AppendItem(MakeContentItem(mckEmbeddedText, AText, '', LMime, AUri, '', '', ''));
+  AppendItem(MakeEmbeddedTextContentItem(AUri, AText, AMimeType));
 end;
 
 procedure TAefosMCPToolResult.AddEmbeddedBlob(const AUri, ABase64Data: string;
@@ -690,6 +760,59 @@ procedure TAefosMCPToolResult.AddEmbeddedBlob(const AUri: string;
   const ABytes: TBytes; const AMimeType: string);
 begin
   AddEmbeddedBlob(AUri, AefosMCPBytesToBase64(ABytes), AMimeType);
+end;
+
+{ TAefosMCPPromptResult }
+
+procedure TAefosMCPPromptResult.AppendMessage(ARole: TAefosMCPPromptRole;
+  const AItem: TAefosMCPContentItem);
+var
+  LLen: Integer;
+begin
+  LLen := Length(Messages);
+  SetLength(Messages, LLen + 1);
+  Messages[LLen].Role := ARole;
+  Messages[LLen].Content := AItem;
+end;
+
+procedure TAefosMCPPromptResult.AddText(ARole: TAefosMCPPromptRole;
+  const AText: string);
+begin
+  AppendMessage(ARole, MakeTextContentItem(AText));
+end;
+
+procedure TAefosMCPPromptResult.AddUserText(const AText: string);
+begin
+  AddText(mprUser, AText);
+end;
+
+procedure TAefosMCPPromptResult.AddAssistantText(const AText: string);
+begin
+  AddText(mprAssistant, AText);
+end;
+
+procedure TAefosMCPPromptResult.AddImage(ARole: TAefosMCPPromptRole;
+  const ABase64Data: string; const AMimeType: string);
+begin
+  AppendMessage(ARole, MakeImageContentItem(ABase64Data, AMimeType));
+end;
+
+procedure TAefosMCPPromptResult.AddImage(ARole: TAefosMCPPromptRole;
+  const ABytes: TBytes; const AMimeType: string);
+begin
+  AddImage(ARole, AefosMCPBytesToBase64(ABytes), AMimeType);
+end;
+
+procedure TAefosMCPPromptResult.AddEmbeddedText(ARole: TAefosMCPPromptRole;
+  const AUri, AText: string; const AMimeType: string);
+begin
+  AppendMessage(ARole, MakeEmbeddedTextContentItem(AUri, AText, AMimeType));
+end;
+
+procedure TAefosMCPPromptResult.AddResourceLink(ARole: TAefosMCPPromptRole;
+  const AUri, AName: string; const ADescription: string; const AMimeType: string);
+begin
+  AppendMessage(ARole, MakeResourceLinkContentItem(AUri, AName, ADescription, AMimeType));
 end;
 
 { EAefosMCPError }

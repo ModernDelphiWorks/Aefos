@@ -37,6 +37,17 @@ that relied on that must set a token, or set `AllowUnauthenticatedNetwork`.**
 
 ### Added
 
+- Components Suite: **MCP prompts** (`prompts/list`, `prompts/get`, MCP
+  2025-06-18). `Aefos.Comp.MCP.Types` adds `TAefosMCPPromptRole`,
+  `TAefosMCPPromptMessage`, `TAefosMCPPromptResult` (`AddText`, `AddUserText`,
+  `AddAssistantText`, `AddImage`, `AddEmbeddedText`, `AddResourceLink`),
+  `TAefosMCPPromptArgument`, and `IAefosMCPPrompt`; `TAefosMCPEngine` and
+  `TAefosMCPServer` add `RegisterPrompt` / `UnregisterPrompt`, announce
+  `capabilities.prompts` in `initialize`, validate string arguments and
+  required fields, and check `AuthorizeTool('prompt:' + name, ...)`;
+  `Aefos.Comp.MCP.Prompts` adds `TAefosMCPPromptSet` with single-pass
+  `{{arg}}` template expansion, main-thread `OnGet` marshaling, streaming, and
+  fluent `IAefosMCPPromptBuilder` registration.
 - Components Suite: **rich parameter and output schemas** (JSON Schema / MCP
   2025-06-18). `TAefosMCPParamItem` adds `ItemType`, `EnumValues`, `Properties`,
   and `BuildSchema`; `Aefos.Comp.MCP.Fluent` adds `.Enum(...)`, `.ArrayOf(...)`,

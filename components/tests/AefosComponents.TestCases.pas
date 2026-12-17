@@ -32,6 +32,7 @@ uses
   Aefos.Comp.MCP.ToolSet,
   Aefos.Comp.MCP.Fluent,
   Aefos.Comp.MCP.Resources,
+  Aefos.Comp.MCP.Prompts,
   Aefos.Comp.MCP.Json,
   Aefos.Comp.MCP.Json.DataSet,
   Aefos.Comp.AI.Types,
@@ -9086,9 +9087,529 @@ begin
   end;
 end;
 
+type
+  TTest33WorkerThread = class(TThread)
+  private
+    FServer: TAefosMCPServer;
+    FFrame: string;
+    FResponse: string;
+  protected
+    procedure Execute; override;
+  public
+    constructor Create(AServer: TAefosMCPServer; const AFrame: string);
+    property Response: string read FResponse;
+  end;
+
+  TTest33Host = class
+  public
+    MainThreadMatched: Boolean;
+    LastPrincipal: string;
+    AuthCheckedName: string;
+    AllowAuth: Boolean;
+    Mode: string;
+    procedure OnGetRich(Sender: TObject; const AArguments: TJSONObject;
+      const AContext: IAefosMCPToolContext; var AResult: TAefosMCPPromptResult);
+    procedure OnGetError(Sender: TObject; const AArguments: TJSONObject;
+      const AContext: IAefosMCPToolContext; var AResult: TAefosMCPPromptResult);
+    procedure OnAuthorize(Sender: TObject; const AToolName: string;
+      const AContext: IAefosMCPToolContext; var AAllowed: Boolean; var AReason: string);
+  end;
+
+constructor TTest33WorkerThread.Create(AServer: TAefosMCPServer; const AFrame: string);
+begin
+  inherited Create(True);
+  FreeOnTerminate := False;
+  FServer := AServer;
+  FFrame := AFrame;
+  FResponse := '';
+end;
+
+procedure TTest33WorkerThread.Execute;
+begin
+  FResponse := FServer.ProcessFrame(FFrame);
+end;
+
+procedure TTest33Host.OnGetRich(Sender: TObject; const AArguments: TJSONObject;
+  const AContext: IAefosMCPToolContext; var AResult: TAefosMCPPromptResult);
+var
+  LImgBytes: TBytes;
+begin
+  MainThreadMatched := (TThread.CurrentThread.ThreadID = MainThreadID);
+  if Assigned(AContext) then
+    LastPrincipal := AContext.GetPrincipal
+  else
+    LastPrincipal := '';
+
+  if Length(AResult.Messages) > 0 then
+    AResult.Messages[0].Content.Text := AResult.Messages[0].Content.Text + ' [edited]';
+  AResult.AddAssistantText('Ready to assist.');
+  SetLength(LImgBytes, 3);
+  LImgBytes[0] := $89;
+  LImgBytes[1] := $50;
+  LImgBytes[2] := $4E;
+  AResult.AddImage(mprUser, LImgBytes, 'image/png');
+  AResult.AddEmbeddedText(mprUser, 'erp://doc/1', 'Doc body', 'text/plain');
+  AResult.AddResourceLink(mprAssistant, 'erp://doc/2', 'DocTwo', 'Second doc', 'application/json');
+end;
+
+procedure TTest33Host.OnGetError(Sender: TObject; const AArguments: TJSONObject;
+  const AContext: IAefosMCPToolContext; var AResult: TAefosMCPPromptResult);
+begin
+  if Mode = 'forbidden' then
+    raise EAefosMCPForbidden.Create('Denied by prompt')
+  else if Mode = 'crash' then
+    raise Exception.Create('Boom')
+  else if Mode = 'empty' then
+    SetLength(AResult.Messages, 0);
+end;
+
+procedure TTest33Host.OnAuthorize(Sender: TObject; const AToolName: string;
+  const AContext: IAefosMCPToolContext; var AAllowed: Boolean; var AReason: string);
+begin
+  AuthCheckedName := AToolName;
+  AAllowed := AllowAuth;
+  if not AAllowed then
+    AReason := 'Prompt blocked by authorizer';
+end;
+
+procedure Test33_Prompts;
+var
+  LServer: TAefosMCPServer;
+  LPromptSet: TAefosMCPPromptSet;
+  LHost: TTest33Host;
+  LItem: TAefosMCPPromptItem;
+  LArg: TAefosMCPPromptArgumentItem;
+  LResp: TJSONValue;
+  LPromptsArr: TJSONArray;
+  LP0, LP1, LP2: TJSONObject;
+  LArgsArr: TJSONArray;
+  LMessagesArr: TJSONArray;
+  LMsgObj: TJSONObject;
+  LContentObj: TJSONObject;
+  LResObj: TJSONObject;
+  LReqCtx: TAefosMCPRequestContext;
+  LWorker: TTest33WorkerThread;
+  LRaised: Boolean;
+  LOutSet, LInSet: TAefosMCPPromptSet;
+  LStream: TMemoryStream;
+  LDstItem: TAefosMCPPromptItem;
+  LSrvA, LSrvB: TAefosMCPServer;
+  LPSetA, LPSetB: TAefosMCPPromptSet;
+  LExpectedImg: TBytes;
+begin
+  WriteLn('Running Test 33: Prompts (list, get, template, arguments, errors, fluent)...');
+
+  LServer := TAefosMCPServer.Create(nil);
+  LPromptSet := TAefosMCPPromptSet.Create(nil);
+  LHost := TTest33Host.Create;
+  try
+    LHost.AllowAuth := True;
+    LPromptSet.Server := LServer;
+
+    // 33a: initialize + prompts/list
+    LResp := TJSONObject.ParseJSONValue(
+      LServer.ProcessFrame('{"jsonrpc":"2.0","id":1,"method":"initialize"}'));
+    try
+      AssertTrue(Assigned(LResp.GetObject('result.capabilities.prompts')),
+        '33a: initialize announces prompts capability');
+      AssertTrue(not LResp.GetBoolean('result.capabilities.prompts.listChanged', True),
+        '33a: prompts.listChanged is false');
+    finally
+      LResp.Free;
+    end;
+
+    // Prompt 1: template + args (required & optional), with title & description
+    LPromptSet.Fluent
+      .Add('p_tpl', 'Template prompt desc')
+        .Title('Template Title')
+        .Arg('req', 'Required arg', True)
+        .Arg('opt', 'Optional arg', False)
+        .Template('Ol'#$00E1' {{req}}! Opt={{opt}} Un={{undeclared}}');
+
+    // Prompt 2: no args, no title, no description, OnGet only
+    LPromptSet.Fluent
+      .Add('p_noargs', '')
+        .OnGet(LHost.OnGetRich);
+
+    // Prompt 3: rich OnGet + template
+    LPromptSet.Fluent
+      .Add('p_rich', 'Rich prompt')
+        .Arg('name', 'User name', True)
+        .Template('Hi {{name}}')
+        .OnGet(LHost.OnGetRich);
+
+    // Prompt 4: disabled -> must be absent
+    LItem := LPromptSet.Prompts.Add;
+    LItem.Name := 'p_disabled';
+    LItem.Template := 'Should not appear';
+    LItem.Enabled := False;
+
+    // Prompt 5: no template and no OnGet -> must be absent
+    LItem := LPromptSet.Prompts.Add;
+    LItem.Name := 'p_empty_handler';
+    LItem.Description := 'No template or handler';
+
+    LResp := TJSONObject.ParseJSONValue(
+      LServer.ProcessFrame('{"jsonrpc":"2.0","id":2,"method":"prompts/list"}'));
+    try
+      LPromptsArr := LResp.GetArray('result.prompts');
+      AssertTrue(Assigned(LPromptsArr), '33a: prompts array present');
+      AssertEqualsInt(3, LPromptsArr.Count, '33a: 3 active prompts listed');
+
+      LP0 := TJSONObject(LPromptsArr.Items[0]);
+      AssertEquals('p_tpl', LP0.GetString('name', ''), '33a: order[0] p_tpl');
+      AssertEquals('Template Title', LP0.GetString('title', ''), '33a: title present');
+      AssertEquals('Template prompt desc', LP0.GetString('description', ''), '33a: description present');
+      LArgsArr := LP0.GetArray('arguments');
+      AssertTrue(Assigned(LArgsArr) and (LArgsArr.Count = 2), '33a: p_tpl has 2 args');
+      AssertEquals('req', TJSONObject(LArgsArr.Items[0]).GetString('name', ''), '33a: arg 0 name');
+      AssertTrue(TJSONObject(LArgsArr.Items[0]).GetBoolean('required', False), '33a: arg 0 required true');
+      AssertEquals('opt', TJSONObject(LArgsArr.Items[1]).GetString('name', ''), '33a: arg 1 name');
+      AssertTrue(not TJSONObject(LArgsArr.Items[1]).GetBoolean('required', True), '33a: arg 1 required false');
+
+      LP1 := TJSONObject(LPromptsArr.Items[1]);
+      AssertEquals('p_noargs', LP1.GetString('name', ''), '33a: order[1] p_noargs');
+      AssertTrue(not Assigned(LP1.GetValue('title')), '33a: empty title omitted');
+      AssertTrue(not Assigned(LP1.GetValue('description')), '33a: empty description omitted');
+      AssertTrue(not Assigned(LP1.GetValue('arguments')), '33a: no arguments key when empty');
+
+      LP2 := TJSONObject(LPromptsArr.Items[2]);
+      AssertEquals('p_rich', LP2.GetString('name', ''), '33a: order[2] p_rich');
+    finally
+      LResp.Free;
+    end;
+
+    // 33b: Template expansion (accents, single-pass {{opt}}, undeclared kept, absent optional => '')
+    LResp := TJSONObject.ParseJSONValue(
+      LServer.ProcessFrame(
+        '{"jsonrpc":"2.0","id":3,"method":"prompts/get","params":{"name":"p_tpl","arguments":{"req":"S'#$00E3'o Paulo {{opt}}","extra":"ignored"}}}'));
+    try
+      AssertEquals('Template prompt desc', LResp.GetString('result.description', ''), '33b: description from item');
+      LMessagesArr := LResp.GetArray('result.messages');
+      AssertTrue(Assigned(LMessagesArr) and (LMessagesArr.Count = 1), '33b: 1 template message');
+      LMsgObj := TJSONObject(LMessagesArr.Items[0]);
+      AssertEquals('user', LMsgObj.GetString('role', ''), '33b: template role user');
+      AssertEquals('text', LMsgObj.GetString('content.type', ''), '33b: template content type text');
+      AssertEquals('Ol'#$00E1' S'#$00E3'o Paulo {{opt}}! Opt= Un={{undeclared}}',
+        LMsgObj.GetString('content.text', ''), '33b: single-pass expansion + accents + undeclared + absent opt');
+    finally
+      LResp.Free;
+    end;
+
+    // 33c: OnGet rich result + MarshalToMainThread from worker thread
+    LServer.MarshalToMainThread := True;
+    LHost.MainThreadMatched := False;
+    LWorker := TTest33WorkerThread.Create(LServer,
+      '{"jsonrpc":"2.0","id":4,"method":"prompts/get","params":{"name":"p_rich","arguments":{"name":"Alice"}}}');
+    try
+      LWorker.Start;
+      while not LWorker.Finished do
+        CheckSynchronize(10);
+      LWorker.WaitFor;
+      LResp := TJSONObject.ParseJSONValue(LWorker.Response);
+    finally
+      LWorker.Free;
+    end;
+    try
+      AssertTrue(LHost.MainThreadMatched, '33c: OnGet ran on main thread via MarshalToMainThread');
+      LMessagesArr := LResp.GetArray('result.messages');
+      AssertTrue(Assigned(LMessagesArr) and (LMessagesArr.Count = 5), '33c: 5 messages from OnGet');
+
+      LMsgObj := TJSONObject(LMessagesArr.Items[0]);
+      AssertEquals('user', LMsgObj.GetString('role', ''), '33c: msg[0] role user');
+      AssertEquals('Hi Alice [edited]', LMsgObj.GetString('content.text', ''), '33c: msg[0] edited template');
+
+      LMsgObj := TJSONObject(LMessagesArr.Items[1]);
+      AssertEquals('assistant', LMsgObj.GetString('role', ''), '33c: msg[1] role assistant');
+      AssertEquals('text', LMsgObj.GetString('content.type', ''), '33c: msg[1] type text');
+      AssertEquals('Ready to assist.', LMsgObj.GetString('content.text', ''), '33c: msg[1] assistant text');
+
+      LMsgObj := TJSONObject(LMessagesArr.Items[2]);
+      AssertEquals('user', LMsgObj.GetString('role', ''), '33c: msg[2] role user');
+      LContentObj := LMsgObj.GetObject('content');
+      AssertEquals('image', LContentObj.GetString('type', ''), '33c: msg[2] type image');
+      AssertEquals('image/png', LContentObj.GetString('mimeType', ''), '33c: msg[2] image mimeType');
+      SetLength(LExpectedImg, 3);
+      LExpectedImg[0] := $89;
+      LExpectedImg[1] := $50;
+      LExpectedImg[2] := $4E;
+      AssertEquals(AefosMCPBytesToBase64(LExpectedImg),
+        LContentObj.GetString('data', ''), '33c: msg[2] image base64');
+
+      LMsgObj := TJSONObject(LMessagesArr.Items[3]);
+      AssertEquals('user', LMsgObj.GetString('role', ''), '33c: msg[3] role user');
+      LContentObj := LMsgObj.GetObject('content');
+      AssertEquals('resource', LContentObj.GetString('type', ''), '33c: msg[3] type resource');
+      LResObj := LContentObj.GetObject('resource');
+      AssertEquals('erp://doc/1', LResObj.GetString('uri', ''), '33c: msg[3] embedded uri');
+      AssertEquals('text/plain', LResObj.GetString('mimeType', ''), '33c: msg[3] embedded mimeType');
+      AssertEquals('Doc body', LResObj.GetString('text', ''), '33c: msg[3] embedded text');
+
+      LMsgObj := TJSONObject(LMessagesArr.Items[4]);
+      AssertEquals('assistant', LMsgObj.GetString('role', ''), '33c: msg[4] role assistant');
+      LContentObj := LMsgObj.GetObject('content');
+      AssertEquals('resource_link', LContentObj.GetString('type', ''), '33c: msg[4] type resource_link');
+      AssertEquals('erp://doc/2', LContentObj.GetString('uri', ''), '33c: msg[4] link uri');
+      AssertEquals('DocTwo', LContentObj.GetString('name', ''), '33c: msg[4] link name');
+      AssertEquals('Second doc', LContentObj.GetString('description', ''), '33c: msg[4] link desc');
+      AssertEquals('application/json', LContentObj.GetString('mimeType', ''), '33c: msg[4] link mimeType');
+    finally
+      LResp.Free;
+    end;
+
+    // 33d: Errors
+    // Unknown name
+    LResp := TJSONObject.ParseJSONValue(
+      LServer.ProcessFrame('{"jsonrpc":"2.0","id":5,"method":"prompts/get","params":{"name":"missing_p"}}'));
+    try
+      AssertEqualsInt(-32602, LResp.GetInteger('error.code', 0), '33d: unknown prompt -> -32602');
+      AssertEquals('Unknown prompt: missing_p', LResp.GetString('error.message', ''), '33d: unknown prompt msg');
+    finally
+      LResp.Free;
+    end;
+
+    // Missing name
+    LResp := TJSONObject.ParseJSONValue(
+      LServer.ProcessFrame('{"jsonrpc":"2.0","id":6,"method":"prompts/get","params":{}}'));
+    try
+      AssertEqualsInt(-32602, LResp.GetInteger('error.code', 0), '33d: missing name -> -32602');
+      AssertTrue(LResp.GetString('error.message', '') <> '', '33d: missing name has message');
+    finally
+      LResp.Free;
+    end;
+
+    // arguments not an object
+    LResp := TJSONObject.ParseJSONValue(
+      LServer.ProcessFrame('{"jsonrpc":"2.0","id":7,"method":"prompts/get","params":{"name":"p_tpl","arguments":[]}}'));
+    try
+      AssertEqualsInt(-32602, LResp.GetInteger('error.code', 0), '33d: arguments array -> -32602');
+      AssertTrue(LResp.GetString('error.message', '') <> '', '33d: arguments array has message');
+    finally
+      LResp.Free;
+    end;
+
+    // Numeric argument value
+    LResp := TJSONObject.ParseJSONValue(
+      LServer.ProcessFrame('{"jsonrpc":"2.0","id":8,"method":"prompts/get","params":{"name":"p_tpl","arguments":{"req":123}}}'));
+    try
+      AssertEqualsInt(-32602, LResp.GetInteger('error.code', 0), '33d: numeric arg -> -32602');
+      AssertEquals('Prompt argument "req" must be a string', LResp.GetString('error.message', ''), '33d: numeric arg msg');
+    finally
+      LResp.Free;
+    end;
+
+    // Missing required
+    LResp := TJSONObject.ParseJSONValue(
+      LServer.ProcessFrame('{"jsonrpc":"2.0","id":9,"method":"prompts/get","params":{"name":"p_tpl","arguments":{}}}'));
+    try
+      AssertEqualsInt(-32602, LResp.GetInteger('error.code', 0), '33d: missing required -> -32602');
+      AssertEquals('Missing required prompt argument: req', LResp.GetString('error.message', ''), '33d: missing required msg');
+    finally
+      LResp.Free;
+    end;
+
+    // Empty required
+    LResp := TJSONObject.ParseJSONValue(
+      LServer.ProcessFrame('{"jsonrpc":"2.0","id":10,"method":"prompts/get","params":{"name":"p_tpl","arguments":{"req":""}}}'));
+    try
+      AssertEqualsInt(-32602, LResp.GetInteger('error.code', 0), '33d: empty required -> -32602');
+      AssertEquals('Missing required prompt argument: req', LResp.GetString('error.message', ''), '33d: empty required msg');
+    finally
+      LResp.Free;
+    end;
+
+    // OnGet raising EAefosMCPForbidden, Exception, or clearing all messages
+    LPromptSet.Fluent
+      .Add('p_err', 'Error test prompt')
+        .Template('Initial')
+        .OnGet(LHost.OnGetError);
+
+    LHost.Mode := 'forbidden';
+    LResp := TJSONObject.ParseJSONValue(
+      LServer.ProcessFrame('{"jsonrpc":"2.0","id":11,"method":"prompts/get","params":{"name":"p_err"}}'));
+    try
+      AssertEqualsInt(-32002, LResp.GetInteger('error.code', 0), '33d: OnGet EAefosMCPForbidden -> -32002');
+    finally
+      LResp.Free;
+    end;
+
+    LHost.Mode := 'crash';
+    LResp := TJSONObject.ParseJSONValue(
+      LServer.ProcessFrame('{"jsonrpc":"2.0","id":12,"method":"prompts/get","params":{"name":"p_err"}}'));
+    try
+      AssertEqualsInt(-32603, LResp.GetInteger('error.code', 0), '33d: OnGet Exception -> -32603');
+    finally
+      LResp.Free;
+    end;
+
+    LHost.Mode := 'empty';
+    LResp := TJSONObject.ParseJSONValue(
+      LServer.ProcessFrame('{"jsonrpc":"2.0","id":13,"method":"prompts/get","params":{"name":"p_err"}}'));
+    try
+      AssertEqualsInt(-32603, LResp.GetInteger('error.code', 0), '33d: OnGet empty messages -> -32603');
+    finally
+      LResp.Free;
+    end;
+
+    // Authorizer refusing prompt:p_tpl
+    LServer.OnAuthorizeTool := LHost.OnAuthorize;
+    LHost.AllowAuth := False;
+    LHost.AuthCheckedName := '';
+    LResp := TJSONObject.ParseJSONValue(
+      LServer.ProcessFrame('{"jsonrpc":"2.0","id":14,"method":"prompts/get","params":{"name":"p_tpl","arguments":{"req":"ok"}}}'));
+    try
+      AssertEquals('prompt:p_tpl', LHost.AuthCheckedName, '33d: authorizer received prompt:p_tpl');
+      AssertEqualsInt(-32002, LResp.GetInteger('error.code', 0), '33d: authorizer refusal -> -32002');
+    finally
+      LResp.Free;
+    end;
+    LHost.AllowAuth := True;
+
+    // 33e: Principal propagation + undeclared extra arg ignored
+    LReqCtx.BearerToken := '';
+    LReqCtx.ApiKey := '';
+    LReqCtx.RemoteAddress := '127.0.0.1';
+    LReqCtx.Path := '/mcp';
+    LReqCtx.Origin := '';
+    LReqCtx.SessionId := 'sess-33';
+    LReqCtx.Principal := 'alice@erp';
+    LHost.LastPrincipal := '';
+    LResp := TJSONObject.ParseJSONValue(
+      LServer.ProcessFrame(
+        '{"jsonrpc":"2.0","id":15,"method":"prompts/get","params":{"name":"p_noargs","arguments":{"unused":"val"}}}',
+        LReqCtx));
+    try
+      AssertTrue(Assigned(LResp.GetArray('result.messages')), '33e: undeclared extra arg ignored');
+      AssertEquals('alice@erp', LHost.LastPrincipal, '33e: principal reached OnGet');
+    finally
+      LResp.Free;
+    end;
+
+    // 33f: Fluent error checks + destruction order safety
+    LRaised := False;
+    try
+      LPromptSet.Fluent.Add('p_tpl', 'dup');
+    except
+      on E: EAefosMCPFluentError do LRaised := True;
+    end;
+    AssertTrue(LRaised, '33f: duplicate prompt raises EAefosMCPFluentError');
+
+    LRaised := False;
+    try
+      LPromptSet.Fluent.Add('bad name!', 'invalid');
+    except
+      on E: EAefosMCPFluentError do LRaised := True;
+    end;
+    AssertTrue(LRaised, '33f: invalid prompt name raises EAefosMCPFluentError');
+
+    LRaised := False;
+    try
+      LPromptSet.Fluent.Add('p_dup_arg', 'd').Arg('a').Arg('a');
+    except
+      on E: EAefosMCPFluentError do LRaised := True;
+    end;
+    AssertTrue(LRaised, '33f: duplicate arg raises EAefosMCPFluentError');
+
+    LRaised := False;
+    try
+      LPromptSet.Fluent.Arg('a');
+    except
+      on E: EAefosMCPFluentError do LRaised := True;
+    end;
+    AssertTrue(LRaised, '33f: Arg before Add raises EAefosMCPFluentError');
+
+    // Destruction order 1: PromptSet freed before Server
+    LSrvA := TAefosMCPServer.Create(nil);
+    LPSetA := TAefosMCPPromptSet.Create(nil);
+    try
+      LPSetA.Server := LSrvA;
+      LPSetA.Fluent.Add('p_life_a').Template('hi');
+      AssertTrue(LSrvA.Engine.HasPrompt('p_life_a'), '33f: prompt registered on LSrvA');
+      FreeAndNil(LPSetA);
+      AssertTrue(not LSrvA.Engine.HasPrompt('p_life_a'), '33f: prompt unregistered after PromptSet.Free');
+    finally
+      LPSetA.Free;
+      LSrvA.Free;
+    end;
+
+    // Destruction order 2: Server freed before PromptSet
+    LSrvB := TAefosMCPServer.Create(nil);
+    LPSetB := TAefosMCPPromptSet.Create(nil);
+    try
+      LPSetB.Server := LSrvB;
+      LPSetB.Fluent.Add('p_life_b').Template('hi');
+      FreeAndNil(LSrvB);
+      FreeAndNil(LPSetB);
+      AssertTrue(True, '33f: Server freed before PromptSet without crash');
+    finally
+      LPSetB.Free;
+      LSrvB.Free;
+    end;
+
+    // 33g: Streaming round trip & Assign
+    RegisterClasses([TAefosMCPPromptSet, TAefosMCPPromptItem, TAefosMCPPromptArgumentItem]);
+    LStream := TMemoryStream.Create;
+    LOutSet := TAefosMCPPromptSet.Create(nil);
+    LInSet := TAefosMCPPromptSet.Create(nil);
+    LDstItem := TAefosMCPPromptItem.Create(nil);
+    try
+      LItem := LOutSet.Prompts.Add;
+      LItem.Name := 'stream_prompt';
+      LItem.Title := 'Stream Title';
+      LItem.Description := 'Stream Desc';
+      LItem.Template := 'Line 1'#13#10'Line 2 {{x}}';
+      LArg := LItem.Arguments.Add;
+      LArg.Name := 'x';
+      LArg.Description := 'Arg X';
+      LArg.Required := False;
+
+      LStream.WriteComponent(LOutSet);
+      LStream.Position := 0;
+      LStream.ReadComponent(LInSet);
+
+      AssertEqualsInt(1, LInSet.Prompts.Count, '33g: streamed 1 prompt');
+      AssertEquals('stream_prompt', LInSet.Prompts[0].Name, '33g: streamed Name');
+      AssertEquals('Stream Title', LInSet.Prompts[0].Title, '33g: streamed Title');
+      AssertEquals('Line 1'#13#10'Line 2 {{x}}', LInSet.Prompts[0].Template, '33g: streamed multi-line Template');
+      AssertEqualsInt(1, LInSet.Prompts[0].Arguments.Count, '33g: streamed Arguments count');
+      AssertEquals('x', LInSet.Prompts[0].Arguments[0].Name, '33g: streamed Argument Name');
+      AssertTrue(not LInSet.Prompts[0].Arguments[0].Required, '33g: streamed Argument Required');
+
+      LDstItem.Assign(LOutSet.Prompts[0]);
+      AssertEquals('Stream Title', LDstItem.Title, '33g: Assign keeps Title');
+      AssertEquals('Line 1'#13#10'Line 2 {{x}}', LDstItem.Template, '33g: Assign keeps Template');
+      AssertEqualsInt(1, LDstItem.Arguments.Count, '33g: Assign keeps Arguments');
+      AssertEquals('x', LDstItem.Arguments[0].Name, '33g: Assign keeps Argument Name');
+    finally
+      LDstItem.Free;
+      LInSet.Free;
+      LOutSet.Free;
+      LStream.Free;
+    end;
+
+    // 33h: Stdio mode ProcessFrame
+    LServer.TransportKind := mtkStdio;
+    LResp := TJSONObject.ParseJSONValue(
+      LServer.ProcessFrame(
+        '{"jsonrpc":"2.0","id":16,"method":"prompts/get","params":{"name":"p_tpl","arguments":{"req":"Stdio"}}}'));
+    try
+      LMessagesArr := LResp.GetArray('result.messages');
+      AssertTrue(Assigned(LMessagesArr) and (LMessagesArr.Count = 1), '33h: stdio prompts/get returned message');
+      AssertEquals('Ol'#$00E1' Stdio! Opt= Un={{undeclared}}',
+        TJSONObject(LMessagesArr.Items[0]).GetString('content.text', ''), '33h: stdio prompts/get text');
+    finally
+      LResp.Free;
+    end;
+  finally
+    LHost.Free;
+    LPromptSet.Free;
+    LServer.Free;
+  end;
+end;
+
 function TestCaseCount: Integer;
 begin
-  Result := 30;
+  Result := 31;
 end;
 
 function TestCaseName(const AIndex: Integer): string;
@@ -9124,6 +9645,7 @@ begin
     27: Result := 'Test 30: Stdio transport (framing, UTF-8, auth, lifecycle, marshal, provision, child process)...';
     28: Result := 'Test 31: Tool results (multiple contents, audio, links, structured content, output schema, annotations)...';
     29: Result := 'Test 32: Rich schemas (enum, array items, nested objects, typed defaults)...';
+    30: Result := 'Test 33: Prompts (list, get, template, arguments, errors, fluent)...';
   else
     Result := '';
   end;
@@ -9162,6 +9684,7 @@ begin
     27: Result := Test30_StdioTransport;
     28: Result := Test31_ToolResults;
     29: Result := Test32_RichSchemas;
+    30: Result := Test33_Prompts;
   else
     Result := nil;
   end;

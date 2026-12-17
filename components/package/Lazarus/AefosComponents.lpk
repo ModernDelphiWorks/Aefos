@@ -18,7 +18,7 @@
     </CompilerOptions>
     <Description Value="Aefos AI Components - Runtime (MCP Server + AI Connection)"/>
     <Version Major="1" Minor="0"/>
-    <Files Count="22">
+    <Files Count="23">
       <Item1>
         <Filename Value="..\..\..\source\compat\Aefos.Compat.Json.pas"/>
         <UnitName Value="Aefos.Compat.Json"/>
@@ -107,6 +107,10 @@
         <Filename Value="..\..\source\mcp\Aefos.Comp.MCP.Transport.Stdio.pas"/>
         <UnitName Value="Aefos.Comp.MCP.Transport.Stdio"/>
       </Item22>
+      <Item23>
+        <Filename Value="..\..\source\mcp\Aefos.Comp.MCP.Prompts.pas"/>
+        <UnitName Value="Aefos.Comp.MCP.Prompts"/>
+      </Item23>
     </Files>
     <RequiredPkgs Count="1">
       <Item1>

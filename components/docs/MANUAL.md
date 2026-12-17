@@ -15,6 +15,7 @@
    - [TAefosMCPServer](#taefosmcpserver)
    - [TAefosMCPToolSet](#taefosmcptoolset)
    - [TAefosMCPResourceSet](#taefosmcpresourceset)
+   - [TAefosMCPPromptSet](#taefosmcppromptset)
    - [Registro Fluente (Aefos.Comp.MCP.Fluent)](#registro-fluente-aefoscompmcpfluent)
    - [Validação em Tempo de Registro](#validação-em-tempo-de-registro)
    - [Acessores Tipados do Contexto (IAefosMCPToolContext)](#acessores-tipados-do-contexto-iaefosmcptoolcontext)
@@ -35,7 +36,7 @@
 7. [Demos e Testes Unitários](#7-demos-e-testes-unitários)
    - [ErpMcpDemo (Console)](#erpmcpdemo-console)
    - [ErpMcpVisualDemo (VCL)](#erpmcpvisualdemo-vcl)
-   - [AefosComponentsTests (Suite com 30 Cenários)](#aefoscomponentstests-suite-com-30-cenários)
+   - [AefosComponentsTests (Suite com 31 Cenários)](#aefoscomponentstests-suite-com-31-cenários)
    - [Comandos de Compilação e Execução via Linha de Comando](#comandos-de-compilação-e-execução-via-linha-de-comando)
 8. [Licença — Incorporação em Produtos Comerciais e Fechados](#8-licença--incorporação-em-produtos-comerciais-e-fechados)
    - [O que a exceção cobre (o "Components Runtime")](#81-o-que-a-exceção-cobre-o-components-runtime)
@@ -147,6 +148,7 @@ Os pacotes estão localizados em `components\package\Lazarus\`:
 | `TAefosMCPServer` | Não-visual | Servidor HTTP MCP embutido com engine JSON-RPC 2.0 |
 | `TAefosMCPToolSet` | Não-visual | Coleção declarativa de ferramentas e parâmetros |
 | `TAefosMCPResourceSet` | Não-visual | Provedor de recursos estáticos ou dinâmicos (`URI`) |
+| `TAefosMCPPromptSet` | Não-visual | Coleção declarativa e fluente de prompts MCP (`prompts/list`, `prompts/get`) |
 | `TAefosMCPGuardSet` | Não-visual | Gerenciador de guardiões de segurança e pré-condições |
 | `TAefosAIConnection` | Não-visual | Cliente de comunicação e orquestração de LLMs |
 | `TAefosAIOllamaLink` | Não-visual | DriverLink para instâncias locais do Ollama |
@@ -471,6 +473,34 @@ begin
   AContent := Format('Data: %s | Total Entradas: R$ 45.230,00 | Saldo: R$ 12.100,00',
     [DateToStr(Now)]);
 end;
+```
+
+---
+
+### TAefosMCPPromptSet
+
+Para o usuário final do ERP, um **Prompt MCP** aparece no cliente de IA (Claude, Antigravity, Cursor) como um **comando pronto** (por exemplo `/resumo_cliente`), com argumentos guiados e preenchimento automático de contexto do negócio, sem precisar redigir instruções repetitivas.
+
+#### Regra de Template e `OnGet`
+
+- **Template (`Template`)**: quando preenchido, o prompt gera uma mensagem inicial do usuário (`mprUser`) substituindo cada marcador `{{argname}}` de um **argumento declarado** pelo valor recebido em `prompts/get` (argumentos opcionais ausentes viram `''`). A substituição ocorre em **passagem única** (um valor contendo `{{outro}}` não é re-expandido), e marcadores de nomes não declarados permanecem intactos.
+- **Manipulador dinâmico (`OnGet`)**: quando atribuído, é executado na thread principal (via `Context.MarshalToMainThread`), recebe o resultado já preenchido pelo `Template` em `AResult` e pode alterá-lo ou adicionar mensagens (`AddUserText`, `AddAssistantText`, `AddImage`, `AddEmbeddedText`, `AddResourceLink`).
+- **Itens sem `Template` e sem `OnGet`**: não são registrados na engine (mesmo comportamento de uma tool sem `OnExecute`).
+- **Autorização**: antes de executar `Get`, a engine consulta `OnAuthorizeTool` / `IAefosMCPAuthorizer` passando `'prompt:' + NomeDoPrompt` como identificador.
+
+#### Registro Fluente (`PromptSet.Fluent`)
+
+```pascal
+PromptSet.Server := AefosMCPServer1;
+PromptSet.Fluent
+  .Add('resumo_cliente', 'Resumo comercial do cliente ERP')
+    .Title('Resumo de Cliente')
+    .Arg('cliente_id', 'ID numérico do cliente', True)
+    .OnGet(DoGetResumoCliente)
+  .Add('relatorio_estoque', 'Relatório de estoque por armazém')
+    .Title('Relatório de Estoque')
+    .Arg('armazem', 'Código opcional do armazém', False)
+    .Template('Gere um relatório consolidado para o armazém "{{armazem}}".');
 ```
 
 ---
@@ -1339,11 +1369,11 @@ Demonstração interativa e visual rica para Delphi VCL:
   - Sem provedor de IA instalado o demo **continua abrindo e servindo MCP**: o chat
     avisa o que falta em uma linha, sem diálogo modal e sem exceção na tela.
 
-### AefosComponentsTests (Suite com 30 Cenários)
+### AefosComponentsTests (Suite com 31 Cenários)
 
 Suite completa de testes automatizados com cobertura rigorosa de regressão:
 - Localização: `components\tests\AefosComponentsTests.dpr`
-- 30 Cenários de teste integrados:
+- 31 Cenários de teste integrados:
   1. `Test 1`: Handshake, ping, unknown method, parse error...
   2. `Test 2`: TAefosMCPToolSet + validation + exceptions...
   3. `Test 3`: Component lifecycle safety (both destruction orders)...
@@ -1374,11 +1404,12 @@ Suite completa de testes automatizados com cobertura rigorosa de regressão:
   28. `Test 30`: Stdio transport (framing, UTF-8, auth, stop, real child process, provisioning)...
   29. `Test 31`: Tool results (multiple contents, audio, links, structured content, output schema, annotations)...
   30. `Test 32`: Rich schemas (enum, array items, nested objects, typed defaults)...
+  31. `Test 33`: Prompts (list, get, template, arguments, errors, fluent)...
 
 #### Totais Provados e Medidos em Teste
 
-- **Delphi 13 e Delphi 12 (Win32)**: **1153/1153** asserções aprovadas.
-- **FPC 3.2.2 i386 e x86_64**: **1153/1153** asserções aprovadas.
+- **Delphi 13 e Delphi 12 (Win32)**: **1236/1236** asserções aprovadas.
+- **FPC 3.2.2 i386 e x86_64**: **1236/1236** asserções aprovadas.
 
 ---
 

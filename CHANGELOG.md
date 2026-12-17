@@ -35,7 +35,24 @@ authentication.** With a `Host` outside loopback and neither `AuthToken` nor
 `OnAuthenticate`, `Start` raises `EAefosMCPInsecureBinding`. **An installation
 that relied on that must set a token, or set `AllowUnauthenticatedNetwork`.**
 
+**Components Suite: `resources/read` now asks the authorizer with
+`'resource:<uri>'`; an authorizer that refuses unknown names now refuses
+resources too.** Refused static or template resource reads return `-32002`
+(`AEFOS_MCP_ERR_FORBIDDEN`) without calling the resource handler.
+
 ### Added
+
+- Components Suite: **MCP resource templates, binary resources, and file
+  resources** (MCP 2025-06-18, RFC 6570 level 1). `Aefos.Comp.MCP.Types` adds
+  `TAefosMCPResourceResult` (`SetText`, `SetBytes`, `SetBase64`),
+  `IAefosMCPResourceEx`, `IAefosMCPResourceTemplate`, `AefosMCPIsValidUtf8`,
+  `AefosMCPValidateUriTemplate`, and `AefosMCPMatchUriTemplate`;
+  `TAefosMCPEngine` and `TAefosMCPServer` add `RegisterResourceTemplate` /
+  `UnregisterResourceTemplate`, `resources/templates/list`, `title`/`size` in
+  `resources/list`, binary `blob` content, and template matching in
+  `resources/read`; `TAefosMCPResourceSet` adds `Title`, `FileName` (relative to
+  the executable, `fmShareDenyNone`, UTF-8/BOM detection, extension MIME table),
+  `MaxFileBytes`, and `OnReadContent`.
 
 - Components Suite: **MCP prompts** (`prompts/list`, `prompts/get`, MCP
   2025-06-18). `Aefos.Comp.MCP.Types` adds `TAefosMCPPromptRole`,

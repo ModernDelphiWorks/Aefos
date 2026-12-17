@@ -9607,9 +9607,757 @@ begin
   end;
 end;
 
+type
+  TTest34Host = class
+  public
+    TemplateCalledCount: Integer;
+    AuthSeenNames: TStringList;
+    DenyAll: Boolean;
+    constructor Create;
+    destructor Destroy; override;
+    procedure OnTemplateReadContent(Sender: TObject; const AUri: string;
+      const AContext: IAefosMCPToolContext; var AResult: TAefosMCPResourceResult);
+    procedure OnTemplateErrorContent(Sender: TObject; const AUri: string;
+      const AContext: IAefosMCPToolContext; var AResult: TAefosMCPResourceResult);
+    procedure OnBinaryReadContent(Sender: TObject; const AUri: string;
+      const AContext: IAefosMCPToolContext; var AResult: TAefosMCPResourceResult);
+    procedure OnAuthorize(Sender: TObject; const AToolName: string;
+      const AContext: IAefosMCPToolContext; var AAllowed: Boolean; var AReason: string);
+  end;
+
+constructor TTest34Host.Create;
+begin
+  inherited Create;
+  AuthSeenNames := TStringList.Create;
+  DenyAll := False;
+  TemplateCalledCount := 0;
+end;
+
+destructor TTest34Host.Destroy;
+begin
+  FreeAndNil(AuthSeenNames);
+  inherited Destroy;
+end;
+
+procedure TTest34Host.OnTemplateReadContent(Sender: TObject; const AUri: string;
+  const AContext: IAefosMCPToolContext; var AResult: TAefosMCPResourceResult);
+var
+  LId: string;
+begin
+  Inc(TemplateCalledCount);
+  LId := AContext.AsString('id');
+  AResult.SetText('{"id":"' + LId + '","uri":"' + AUri + '"}', 'application/json');
+end;
+
+procedure TTest34Host.OnTemplateErrorContent(Sender: TObject; const AUri: string;
+  const AContext: IAefosMCPToolContext; var AResult: TAefosMCPResourceResult);
+begin
+  raise EAefosMCPError.Create(-32099, 'Custom template error');
+end;
+
+procedure TTest34Host.OnBinaryReadContent(Sender: TObject; const AUri: string;
+  const AContext: IAefosMCPToolContext; var AResult: TAefosMCPResourceResult);
+var
+  LBytes: TBytes;
+  LI: Integer;
+begin
+  SetLength(LBytes, 300);
+  for LI := 0 to 299 do
+    LBytes[LI] := Byte((LI * 7 + 13) and $FF);
+  AResult.SetBytes(LBytes, 'application/octet-stream');
+end;
+
+procedure TTest34Host.OnAuthorize(Sender: TObject; const AToolName: string;
+  const AContext: IAefosMCPToolContext; var AAllowed: Boolean; var AReason: string);
+begin
+  AuthSeenNames.Add(AToolName);
+  if DenyAll then
+  begin
+    AAllowed := False;
+    AReason := 'Resource denied by test';
+  end
+  else
+    AAllowed := True;
+end;
+
+function DecodeTestBase64(const ABase64: string): TBytes;
+{$IFDEF FPC}
+var
+  LRaw: RawByteString;
+begin
+  if ABase64 = '' then
+  begin
+    SetLength(Result, 0);
+    Exit;
+  end;
+  LRaw := DecodeStringBase64(AnsiString(ABase64));
+  SetLength(Result, Length(LRaw));
+  if Length(LRaw) > 0 then
+    Move(LRaw[1], Result[0], Length(LRaw));
+end;
+{$ELSE}
+begin
+  if ABase64 = '' then
+  begin
+    SetLength(Result, 0);
+    Exit;
+  end;
+  Result := TNetEncoding.Base64.DecodeStringToBytes(ABase64);
+end;
+{$ENDIF}
+
+procedure WriteTestBytesToFile(const APath: string; const ABytes: TBytes);
+var
+  LStream: TFileStream;
+begin
+  LStream := TFileStream.Create(APath, fmCreate);
+  try
+    if Length(ABytes) > 0 then
+      LStream.WriteBuffer(ABytes[0], Length(ABytes));
+  finally
+    LStream.Free;
+  end;
+end;
+
+procedure Test34_ResourceTemplatesAndFiles;
+var
+  LErr: string;
+  LVars: TJSONObject;
+  LLongId: string;
+  LServer: TAefosMCPServer;
+  LResSet: TAefosMCPResourceSet;
+  LHost: TTest34Host;
+  LItem: TAefosMCPResourceItem;
+  LResp: TJSONValue;
+  LContents: TJSONArray;
+  LItemObj: TJSONObject;
+  LTplArr: TJSONArray;
+  LResArr: TJSONArray;
+  LDecoded: TBytes;
+  LI: Integer;
+  LTempBuf: array[0..MAX_PATH] of Char;
+  LTempDir: string;
+  LBomFile: string;
+  LPngFile: string;
+  LInvalidUtf8File: string;
+  LMissingFile: string;
+  LEmptyFile: string;
+  LLockedFile: string;
+  LExclFile: string;
+  LRelFileName: string;
+  LRelFilePath: string;
+  LBytes: TBytes;
+  LUtf8Bytes: TBytes;
+  LLockStream: TFileStream;
+  LExclStream: TFileStream;
+  LErrCode: Integer;
+  LErrMsg: string;
+  LRaised: Boolean;
+  LBadSet: TAefosMCPResourceSet;
+  LStream: TMemoryStream;
+  LOutSet: TAefosMCPResourceSet;
+  LInSet: TAefosMCPResourceSet;
+  LDstItem: TAefosMCPResourceItem;
+  LServerOrderA: TAefosMCPServer;
+  LSetOrderA: TAefosMCPResourceSet;
+  LServerOrderB: TAefosMCPServer;
+  LSetOrderB: TAefosMCPResourceSet;
+begin
+  WriteLn('Test 34: Resource templates, binary and file resources...');
+
+  // 34a: Template validation
+  AssertTrue(AefosMCPValidateUriTemplate('erp://customers/{id}', LErr), '34a: valid template');
+  AssertTrue(AefosMCPValidateUriTemplate('erp://{kind}/items/{id_2}', LErr), '34a: valid two-var template');
+  AssertTrue(not AefosMCPValidateUriTemplate('erp://customers/{id', LErr) and (LErr <> ''), '34a: unbalanced open brace');
+  AssertTrue(not AefosMCPValidateUriTemplate('erp://customers/id}', LErr) and (LErr <> ''), '34a: unbalanced close brace');
+  AssertTrue(not AefosMCPValidateUriTemplate('erp://customers/{{id}}', LErr) and (LErr <> ''), '34a: nested braces');
+  AssertTrue(not AefosMCPValidateUriTemplate('erp://customers/{}', LErr) and (LErr <> ''), '34a: empty var name');
+  AssertTrue(not AefosMCPValidateUriTemplate('erp://{id}/items/{id}', LErr) and (LErr <> ''), '34a: duplicate var');
+  AssertTrue(not AefosMCPValidateUriTemplate('erp://{a}{b}', LErr) and (LErr <> ''), '34a: adjacent vars');
+  AssertTrue(not AefosMCPValidateUriTemplate('erp://customers/{id-1}', LErr) and (LErr <> ''), '34a: bad char in var');
+
+  // 34b: URI template matching
+  LVars := TJSONObject.Create;
+  try
+    AssertTrue(AefosMCPMatchUriTemplate('erp://customers/{id}', 'erp://customers/42', LVars), '34b: match 42');
+    AssertEquals('42', LVars.GetString('id', ''), '34b: id=42');
+  finally
+    LVars.Free;
+  end;
+
+  LVars := TJSONObject.Create;
+  try
+    AssertTrue(AefosMCPMatchUriTemplate('erp://customers/{id}', 'erp://customers/a%20b', LVars), '34b: match space');
+    AssertEquals('a b', LVars.GetString('id', ''), '34b: decoded space');
+  finally
+    LVars.Free;
+  end;
+
+  LVars := TJSONObject.Create;
+  try
+    AssertTrue(AefosMCPMatchUriTemplate('erp://customers/{id}', 'erp://customers/%C3%A7', LVars), '34b: match utf8');
+    AssertEquals(#$00E7, LVars.GetString('id', ''), '34b: decoded c-cedilla');
+  finally
+    LVars.Free;
+  end;
+
+  LVars := TJSONObject.Create;
+  try
+    AssertTrue(not AefosMCPMatchUriTemplate('erp://customers/{id}', 'erp://customers/x/y', LVars), '34b: slash rejects');
+    AssertTrue(not AefosMCPMatchUriTemplate('erp://customers/{id}', 'erp://customers/', LVars), '34b: empty var rejects');
+    AssertTrue(not AefosMCPMatchUriTemplate('erp://customers/{id}', 'erp://customers/%ZZ', LVars), '34b: invalid %ZZ rejects');
+    AssertTrue(not AefosMCPMatchUriTemplate('erp://customers/{id}', 'erp://customers/%C3', LVars), '34b: incomplete %C3 rejects');
+    AssertTrue(not AefosMCPMatchUriTemplate('erp://customers/{id}', 'erp://customers/%2F', LVars), '34b: encoded slash %2F rejects');
+    AssertTrue(not AefosMCPMatchUriTemplate('erp://customers/{id}', 'erp://customers/%5C', LVars), '34b: encoded backslash %5C rejects');
+    AssertTrue(not AefosMCPMatchUriTemplate('erp://customers/{id}', 'erp://customers/%2E%2E', LVars), '34b: encoded dot-dot %2E%2E rejects');
+    AssertTrue(not AefosMCPMatchUriTemplate('erp://customers/{id}', 'erp://customers/.', LVars), '34b: single dot rejects');
+    AssertTrue(not AefosMCPMatchUriTemplate('erp://customers/{id}', 'erp://customers/..', LVars), '34b: double dot rejects');
+    AssertTrue(not AefosMCPMatchUriTemplate('erp://customers/{id}/orders', 'erp://customers/7/orders/extra', LVars),
+      '34b: text left after the last literal rejects');
+    AssertTrue(not AefosMCPMatchUriTemplate('erp://customers/{id}', 'erp://customers/%E0%80%80', LVars),
+      '34b: overlong UTF-8 rejects');
+    SetLength(LBytes, 3);
+    LBytes[0] := $E0; LBytes[1] := $80; LBytes[2] := $80;
+    AssertTrue(not AefosMCPIsValidUtf8(LBytes), '34b: overlong E0 80 80 is invalid UTF-8');
+    LBytes[0] := $ED; LBytes[1] := $A0; LBytes[2] := $80;
+    AssertTrue(not AefosMCPIsValidUtf8(LBytes), '34b: surrogate ED A0 80 is invalid UTF-8');
+    SetLength(LBytes, 4);
+    LBytes[0] := $F4; LBytes[1] := $90; LBytes[2] := $80; LBytes[3] := $80;
+    AssertTrue(not AefosMCPIsValidUtf8(LBytes), '34b: F4 90 80 80 above U+10FFFF is invalid UTF-8');
+    LBytes[0] := $F0; LBytes[1] := $9F; LBytes[2] := $98; LBytes[3] := $80;
+    AssertTrue(AefosMCPIsValidUtf8(LBytes), '34b: F0 9F 98 80 emoji is valid UTF-8');
+    AssertTrue(not AefosMCPMatchUriTemplate('erp://customers/{id}', 'erp://customers/%0A', LVars), '34b: control char %0A rejects');
+  finally
+    LVars.Free;
+  end;
+
+  LVars := TJSONObject.Create;
+  try
+    AssertTrue(AefosMCPMatchUriTemplate('erp://customers/{id}', 'erp://customers/a%2Eb', LVars), '34b: encoded dot in longer value');
+    AssertEquals('a.b', LVars.GetString('id', ''), '34b: decoded a.b');
+  finally
+    LVars.Free;
+  end;
+
+  LVars := TJSONObject.Create;
+  try
+    AssertTrue(AefosMCPMatchUriTemplate('erp://{kind}/items/{id}', 'erp://sales/items/99', LVars), '34b: two vars');
+    AssertEquals('sales', LVars.GetString('kind', ''), '34b: kind=sales');
+    AssertEquals('99', LVars.GetString('id', ''), '34b: id=99');
+  finally
+    LVars.Free;
+  end;
+
+  LVars := TJSONObject.Create;
+  try
+    AssertTrue(AefosMCPMatchUriTemplate('erp://items/{id}/details', 'erp://items/abc/details', LVars), '34b: literal after var');
+    AssertEquals('abc', LVars.GetString('id', ''), '34b: id=abc');
+    AssertTrue(not AefosMCPMatchUriTemplate('erp://items/{id}/details', 'erp://items/abc/other', LVars), '34b: wrong trailing literal');
+  finally
+    LVars.Free;
+  end;
+
+  LLongId := StringOfChar('a', 100000);
+  LVars := TJSONObject.Create;
+  try
+    AssertTrue(AefosMCPMatchUriTemplate('erp://customers/{id}', 'erp://customers/' + LLongId, LVars), '34b: 100k char uri');
+    AssertEqualsInt(100000, Length(LVars.GetString('id', '')), '34b: 100k char var length');
+  finally
+    LVars.Free;
+  end;
+
+  // Setup temp dir and test files for 34c..34g
+  GetTempPathW(MAX_PATH, LTempBuf);
+  LTempDir := IncludeTrailingPathDelimiter(string(LTempBuf)) +
+    'aefos_test34_' + IntToStr(GetCurrentProcessId) + '\';
+  ForceDirectories(LTempDir);
+
+  LBomFile := LTempDir + 'bom.txt';
+  LPngFile := LTempDir + 'pic.png';
+  LInvalidUtf8File := LTempDir + 'bad.txt';
+  LMissingFile := LTempDir + 'does_not_exist.txt';
+  LEmptyFile := LTempDir + 'empty.txt';
+  LLockedFile := LTempDir + 'shared.txt';
+  LExclFile := LTempDir + 'exclusive.txt';
+  LRelFileName := 'aefos_test34_rel_' + IntToStr(GetCurrentProcessId) + '.txt';
+  LRelFilePath := IncludeTrailingPathDelimiter(ExtractFilePath(ParamStr(0))) + LRelFileName;
+
+  LServer := TAefosMCPServer.Create(nil);
+  LResSet := TAefosMCPResourceSet.Create(nil);
+  LHost := TTest34Host.Create;
+  LLockStream := nil;
+  LExclStream := nil;
+  try
+    // Write test files
+    LUtf8Bytes := TEncoding.UTF8.GetBytes('Ol'#$00E1' a'#$00E7#$00E3'o');
+    SetLength(LBytes, 3 + Length(LUtf8Bytes));
+    LBytes[0] := $EF;
+    LBytes[1] := $BB;
+    LBytes[2] := $BF;
+    Move(LUtf8Bytes[0], LBytes[3], Length(LUtf8Bytes));
+    WriteTestBytesToFile(LBomFile, LBytes);
+
+    SetLength(LBytes, 8);
+    LBytes[0] := $89; LBytes[1] := $50; LBytes[2] := $4E; LBytes[3] := $47;
+    LBytes[4] := $0D; LBytes[5] := $0A; LBytes[6] := $1A; LBytes[7] := $0A;
+    WriteTestBytesToFile(LPngFile, LBytes);
+
+    SetLength(LBytes, 3);
+    LBytes[0] := $FF; LBytes[1] := $FE; LBytes[2] := $80;
+    WriteTestBytesToFile(LInvalidUtf8File, LBytes);
+
+    SetLength(LBytes, 0);
+    WriteTestBytesToFile(LEmptyFile, LBytes);
+
+    LBytes := TEncoding.UTF8.GetBytes('shared content');
+    WriteTestBytesToFile(LLockedFile, LBytes);
+    LLockStream := TFileStream.Create(LLockedFile, fmOpenReadWrite or fmShareDenyWrite);
+
+    LBytes := TEncoding.UTF8.GetBytes('exclusive content');
+    WriteTestBytesToFile(LExclFile, LBytes);
+    LExclStream := TFileStream.Create(LExclFile, fmOpenReadWrite or fmShareExclusive);
+
+    LBytes := TEncoding.UTF8.GetBytes('relative content');
+    WriteTestBytesToFile(LRelFilePath, LBytes);
+
+    LServer.OnAuthorizeTool := LHost.OnAuthorize;
+    LResSet.Server := LServer;
+
+    // Old-style static resource
+    LItem := LResSet.Resources.Add;
+    LItem.Uri := 'erp://static';
+    LItem.Name := 'Static';
+    LItem.MimeType := 'text/plain';
+    LItem.StaticContent := 'hello static';
+
+    // Exact static shadowing template
+    LItem := LResSet.Resources.Add;
+    LItem.Uri := 'erp://customers/special';
+    LItem.Name := 'Special Customer';
+    LItem.MimeType := 'application/json';
+    LItem.StaticContent := '{"special":true}';
+
+    // Template
+    LItem := LResSet.Resources.Add;
+    LItem.Uri := 'erp://customers/{id}';
+    LItem.Name := 'Customer Template';
+    LItem.Title := 'Customer by ID';
+    LItem.Description := 'Lookup customer';
+    LItem.MimeType := 'application/json';
+    LItem.OnReadContent := LHost.OnTemplateReadContent;
+
+    // Error template
+    LItem := LResSet.Resources.Add;
+    LItem.Uri := 'erp://boom/{id}';
+    LItem.Name := 'Boom Template';
+    LItem.OnReadContent := LHost.OnTemplateErrorContent;
+
+    // Disabled template
+    LItem := LResSet.Resources.Add;
+    LItem.Uri := 'erp://disabled/{id}';
+    LItem.Name := 'Disabled Template';
+    LItem.Enabled := False;
+    LItem.OnReadContent := LHost.OnTemplateReadContent;
+
+    // Binary resource
+    LItem := LResSet.Resources.Add;
+    LItem.Uri := 'erp://bin/300';
+    LItem.Name := 'Binary 300';
+    LItem.OnReadContent := LHost.OnBinaryReadContent;
+
+    // File resources
+    LItem := LResSet.Resources.Add;
+    LItem.Uri := 'erp://files/bom';
+    LItem.Name := 'BOM File';
+    LItem.Title := 'BOM File Title';
+    LItem.FileName := LBomFile;
+
+    LItem := LResSet.Resources.Add;
+    LItem.Uri := 'erp://files/png';
+    LItem.Name := 'PNG File';
+    LItem.FileName := LPngFile;
+
+    LItem := LResSet.Resources.Add;
+    LItem.Uri := 'erp://files/badutf8';
+    LItem.Name := 'Bad UTF8 File';
+    LItem.FileName := LInvalidUtf8File;
+
+    LItem := LResSet.Resources.Add;
+    LItem.Uri := 'erp://files/missing';
+    LItem.Name := 'Missing File';
+    LItem.FileName := LMissingFile;
+
+    LItem := LResSet.Resources.Add;
+    LItem.Uri := 'erp://files/toolarge';
+    LItem.Name := 'Too Large File';
+    LItem.FileName := LBomFile;
+    LItem.MaxFileBytes := 3;
+
+    LItem := LResSet.Resources.Add;
+    LItem.Uri := 'erp://files/empty';
+    LItem.Name := 'Empty File';
+    LItem.FileName := LEmptyFile;
+
+    LItem := LResSet.Resources.Add;
+    LItem.Uri := 'erp://files/shared';
+    LItem.Name := 'Shared File';
+    LItem.FileName := LLockedFile;
+
+    LItem := LResSet.Resources.Add;
+    LItem.Uri := 'erp://files/exclusive';
+    LItem.Name := 'Exclusive File';
+    LItem.FileName := LExclFile;
+
+    LItem := LResSet.Resources.Add;
+    LItem.Uri := 'erp://files/rel';
+    LItem.Name := 'Relative File';
+    LItem.FileName := LRelFileName;
+
+    // 34c: resources/templates/list and resources/list
+    LResp := TJSONObject.ParseJSONValue(
+      LServer.ProcessFrame('{"jsonrpc":"2.0","id":1,"method":"resources/templates/list"}'));
+    try
+      LTplArr := LResp.GetArray('result.resourceTemplates');
+      AssertTrue(Assigned(LTplArr) and (LTplArr.Count = 2), '34c: 2 enabled templates listed');
+      AssertEquals('erp://customers/{id}', TJSONObject(LTplArr.Items[0]).GetString('uriTemplate', ''), '34c: tpl uriTemplate');
+      AssertEquals('Customer Template', TJSONObject(LTplArr.Items[0]).GetString('name', ''), '34c: tpl name');
+      AssertEquals('Customer by ID', TJSONObject(LTplArr.Items[0]).GetString('title', ''), '34c: tpl title');
+      AssertEquals('Lookup customer', TJSONObject(LTplArr.Items[0]).GetString('description', ''), '34c: tpl description');
+      AssertEquals('application/json', TJSONObject(LTplArr.Items[0]).GetString('mimeType', ''), '34c: tpl mimeType');
+    finally
+      LResp.Free;
+    end;
+
+    LResp := TJSONObject.ParseJSONValue(
+      LServer.ProcessFrame('{"jsonrpc":"2.0","id":2,"method":"resources/list"}'));
+    try
+      LResArr := LResp.GetArray('result.resources');
+      AssertTrue(Assigned(LResArr) and (LResArr.Count = 12), '34c: 12 static/file resources listed');
+      // Old-style item: no title, no size
+      LItemObj := TJSONObject(LResArr.Items[0]);
+      AssertEquals('erp://static', LItemObj.GetString('uri', ''), '34c: static uri');
+      AssertTrue(LItemObj.GetValue('title') = nil, '34c: static has no title');
+      AssertTrue(LItemObj.GetValue('size') = nil, '34c: static has no size');
+      // File item (index 3 is bom): has title and size
+      LItemObj := TJSONObject(LResArr.Items[3]);
+      AssertEquals('erp://files/bom', LItemObj.GetString('uri', ''), '34c: bom uri');
+      AssertEquals('BOM File Title', LItemObj.GetString('title', ''), '34c: bom title');
+      AssertTrue(LItemObj.GetInteger('size', -1) > 0, '34c: bom size > 0');
+    finally
+      LResp.Free;
+    end;
+
+    // 34d: resources/read static vs template, variables, echo uri, unknown, EAefosMCPError
+    LResp := TJSONObject.ParseJSONValue(
+      LServer.ProcessFrame('{"jsonrpc":"2.0","id":3,"method":"resources/read","params":{"uri":"erp://customers/special"}}'));
+    try
+      LContents := LResp.GetArray('result.contents');
+      AssertTrue(Assigned(LContents) and (LContents.Count = 1), '34d: static shadowed content');
+      AssertEquals('{"special":true}', TJSONObject(LContents.Items[0]).GetString('text', ''), '34d: static wins over template');
+    finally
+      LResp.Free;
+    end;
+
+    LResp := TJSONObject.ParseJSONValue(
+      LServer.ProcessFrame('{"jsonrpc":"2.0","id":4,"method":"resources/read","params":{"uri":"erp://customers/42"}}'));
+    try
+      LContents := LResp.GetArray('result.contents');
+      AssertTrue(Assigned(LContents) and (LContents.Count = 1), '34d: template matched');
+      LItemObj := TJSONObject(LContents.Items[0]);
+      AssertEquals('erp://customers/42', LItemObj.GetString('uri', ''), '34d: requested uri echoed');
+      AssertEquals('{"id":"42","uri":"erp://customers/42"}', LItemObj.GetString('text', ''), '34d: context var reached handler');
+    finally
+      LResp.Free;
+    end;
+
+    LResp := TJSONObject.ParseJSONValue(
+      LServer.ProcessFrame('{"jsonrpc":"2.0","id":5,"method":"resources/read","params":{"uri":"erp://unknown/1"}}'));
+    try
+      AssertEqualsInt(AEFOS_MCP_ERR_RESOURCE_NOT_FOUND, LResp.GetInteger('error.code', 0), '34d: unknown uri -32003');
+    finally
+      LResp.Free;
+    end;
+
+    LResp := TJSONObject.ParseJSONValue(
+      LServer.ProcessFrame('{"jsonrpc":"2.0","id":6,"method":"resources/read","params":{"uri":"erp://boom/1"}}'));
+    try
+      AssertEqualsInt(-32099, LResp.GetInteger('error.code', 0), '34d: EAefosMCPError keeps code');
+    finally
+      LResp.Free;
+    end;
+
+    // 34e: Binary vs text keys
+    LResp := TJSONObject.ParseJSONValue(
+      LServer.ProcessFrame('{"jsonrpc":"2.0","id":7,"method":"resources/read","params":{"uri":"erp://bin/300"}}'));
+    try
+      LContents := LResp.GetArray('result.contents');
+      LItemObj := TJSONObject(LContents.Items[0]);
+      AssertTrue(LItemObj.GetValue('text') = nil, '34e: binary has no text key');
+      LDecoded := DecodeTestBase64(LItemObj.GetString('blob', ''));
+      AssertEqualsInt(300, Length(LDecoded), '34e: decoded 300 bytes');
+      for LI := 0 to 299 do
+        if LDecoded[LI] <> Byte((LI * 7 + 13) and $FF) then
+        begin
+          AssertTrue(False, '34e: byte mismatch at ' + IntToStr(LI));
+          Break;
+        end;
+    finally
+      LResp.Free;
+    end;
+
+    LResp := TJSONObject.ParseJSONValue(
+      LServer.ProcessFrame('{"jsonrpc":"2.0","id":8,"method":"resources/read","params":{"uri":"erp://static"}}'));
+    try
+      LContents := LResp.GetArray('result.contents');
+      LItemObj := TJSONObject(LContents.Items[0]);
+      AssertTrue(LItemObj.GetValue('blob') = nil, '34e: text has no blob key');
+      AssertEquals('hello static', LItemObj.GetString('text', ''), '34e: static text intact');
+    finally
+      LResp.Free;
+    end;
+
+    // 34f: File resources
+    LResp := TJSONObject.ParseJSONValue(
+      LServer.ProcessFrame('{"jsonrpc":"2.0","id":9,"method":"resources/read","params":{"uri":"erp://files/bom"}}'));
+    try
+      LContents := LResp.GetArray('result.contents');
+      LItemObj := TJSONObject(LContents.Items[0]);
+      AssertEquals('Ol'#$00E1' a'#$00E7#$00E3'o', LItemObj.GetString('text', ''), '34f: BOM stripped and accents intact');
+      AssertEquals('text/plain', LItemObj.GetString('mimeType', ''), '34f: .txt mimeType');
+    finally
+      LResp.Free;
+    end;
+
+    LResp := TJSONObject.ParseJSONValue(
+      LServer.ProcessFrame('{"jsonrpc":"2.0","id":10,"method":"resources/read","params":{"uri":"erp://files/png"}}'));
+    try
+      LContents := LResp.GetArray('result.contents');
+      LItemObj := TJSONObject(LContents.Items[0]);
+      AssertTrue(LItemObj.GetValue('text') = nil, '34f: png has no text');
+      AssertEquals('image/png', LItemObj.GetString('mimeType', ''), '34f: .png mimeType');
+      LDecoded := DecodeTestBase64(LItemObj.GetString('blob', ''));
+      AssertEqualsInt(8, Length(LDecoded), '34f: png 8 bytes');
+    finally
+      LResp.Free;
+    end;
+
+    LResp := TJSONObject.ParseJSONValue(
+      LServer.ProcessFrame('{"jsonrpc":"2.0","id":11,"method":"resources/read","params":{"uri":"erp://files/badutf8"}}'));
+    try
+      LContents := LResp.GetArray('result.contents');
+      LItemObj := TJSONObject(LContents.Items[0]);
+      AssertTrue(LItemObj.GetValue('text') = nil, '34f: invalid utf8 txt falls back to blob');
+      LDecoded := DecodeTestBase64(LItemObj.GetString('blob', ''));
+      AssertEqualsInt(3, Length(LDecoded), '34f: bad utf8 3 bytes');
+    finally
+      LResp.Free;
+    end;
+
+    LResp := TJSONObject.ParseJSONValue(
+      LServer.ProcessFrame('{"jsonrpc":"2.0","id":12,"method":"resources/read","params":{"uri":"erp://files/missing"}}'));
+    try
+      LErrCode := LResp.GetInteger('error.code', 0);
+      LErrMsg := LResp.GetString('error.message', '');
+      AssertEqualsInt(AEFOS_MCP_ERR_RESOURCE_NOT_FOUND, LErrCode, '34f: missing file -32003');
+      AssertTrue(Pos(LTempDir, LErrMsg) = 0, '34f: missing file error hides disk path');
+    finally
+      LResp.Free;
+    end;
+
+    LResp := TJSONObject.ParseJSONValue(
+      LServer.ProcessFrame('{"jsonrpc":"2.0","id":13,"method":"resources/read","params":{"uri":"erp://files/toolarge"}}'));
+    try
+      AssertEqualsInt(AEFOS_MCP_ERR_INTERNAL, LResp.GetInteger('error.code', 0), '34f: file too large -32603');
+    finally
+      LResp.Free;
+    end;
+
+    LResp := TJSONObject.ParseJSONValue(
+      LServer.ProcessFrame('{"jsonrpc":"2.0","id":14,"method":"resources/read","params":{"uri":"erp://files/empty"}}'));
+    try
+      LContents := LResp.GetArray('result.contents');
+      LItemObj := TJSONObject(LContents.Items[0]);
+      AssertEquals('', LItemObj.GetString('text', 'NONEMPTY'), '34f: empty file text=""');
+    finally
+      LResp.Free;
+    end;
+
+    LResp := TJSONObject.ParseJSONValue(
+      LServer.ProcessFrame('{"jsonrpc":"2.0","id":15,"method":"resources/read","params":{"uri":"erp://files/shared"}}'));
+    try
+      LContents := LResp.GetArray('result.contents');
+      LItemObj := TJSONObject(LContents.Items[0]);
+      AssertEquals('shared content', LItemObj.GetString('text', ''), '34f: shared deny-write file still reads');
+    finally
+      LResp.Free;
+    end;
+
+    LResp := TJSONObject.ParseJSONValue(
+      LServer.ProcessFrame('{"jsonrpc":"2.0","id":16,"method":"resources/read","params":{"uri":"erp://files/rel"}}'));
+    try
+      LContents := LResp.GetArray('result.contents');
+      LItemObj := TJSONObject(LContents.Items[0]);
+      AssertEquals('relative content', LItemObj.GetString('text', ''), '34f: relative FileName resolved to exe dir');
+    finally
+      LResp.Free;
+    end;
+
+    // Exclusive-locked file hides disk path and file name, then succeeds after close
+    LResp := TJSONObject.ParseJSONValue(
+      LServer.ProcessFrame('{"jsonrpc":"2.0","id":18,"method":"resources/read","params":{"uri":"erp://files/exclusive"}}'));
+    try
+      LErrCode := LResp.GetInteger('error.code', 0);
+      LErrMsg := LResp.GetString('error.message', '');
+      AssertEqualsInt(AEFOS_MCP_ERR_INTERNAL, LErrCode, '34f: exclusive file returns -32603');
+      AssertTrue(Pos('erp://files/exclusive', LErrMsg) > 0, '34f: exclusive file error contains uri');
+      AssertTrue(Pos(LTempDir, LErrMsg) = 0, '34f: exclusive file error hides temp dir');
+      AssertTrue(Pos('exclusive.txt', LErrMsg) = 0, '34f: exclusive file error hides file name');
+    finally
+      LResp.Free;
+    end;
+
+    FreeAndNil(LExclStream);
+    LResp := TJSONObject.ParseJSONValue(
+      LServer.ProcessFrame('{"jsonrpc":"2.0","id":19,"method":"resources/read","params":{"uri":"erp://files/exclusive"}}'));
+    try
+      LContents := LResp.GetArray('result.contents');
+      AssertTrue(Assigned(LContents) and (LContents.Count = 1), '34f: exclusive file readable after close');
+      AssertEquals('exclusive content', TJSONObject(LContents.Items[0]).GetString('text', ''), '34f: exclusive file content');
+    finally
+      LResp.Free;
+    end;
+
+    // 34g: Authorizer checks
+    AssertTrue(LHost.AuthSeenNames.IndexOf('resource:erp://static') >= 0, '34g: authorizer saw static uri');
+    AssertTrue(LHost.AuthSeenNames.IndexOf('resource:erp://customers/42') >= 0, '34g: authorizer saw template uri');
+
+    LHost.TemplateCalledCount := 0;
+    LHost.DenyAll := True;
+    LResp := TJSONObject.ParseJSONValue(
+      LServer.ProcessFrame('{"jsonrpc":"2.0","id":17,"method":"resources/read","params":{"uri":"erp://customers/99"}}'));
+    try
+      AssertEqualsInt(AEFOS_MCP_ERR_FORBIDDEN, LResp.GetInteger('error.code', 0), '34g: refusal returns -32002');
+      AssertEqualsInt(0, LHost.TemplateCalledCount, '34g: handler not called when refused');
+    finally
+      LResp.Free;
+    end;
+
+    // 34h: Template with FileName / invalid template / destruction orders
+    LBadSet := TAefosMCPResourceSet.Create(nil);
+    try
+      LItem := LBadSet.Resources.Add;
+      LItem.Uri := 'erp://bad/{id}';
+      LItem.Name := 'Bad File Template';
+      LItem.FileName := LBomFile;
+      LRaised := False;
+      try
+        LBadSet.Server := LServer;
+      except
+        on E: EAefosMCPInvalidParams do
+          LRaised := True;
+      end;
+      AssertTrue(LRaised, '34h: template with FileName raises at sync');
+    finally
+      LBadSet.Free;
+    end;
+
+    LBadSet := TAefosMCPResourceSet.Create(nil);
+    try
+      LItem := LBadSet.Resources.Add;
+      LItem.Uri := 'erp://bad/{{id}}';
+      LItem.Name := 'MyBrokenItem';
+      LRaised := False;
+      LErrMsg := '';
+      try
+        LBadSet.Server := LServer;
+      except
+        on E: EAefosMCPInvalidParams do
+        begin
+          LRaised := True;
+          LErrMsg := E.Message;
+        end;
+      end;
+      AssertTrue(LRaised and (Pos('MyBrokenItem', LErrMsg) > 0), '34h: invalid template names item');
+    finally
+      LBadSet.Free;
+    end;
+
+    // Destruction order A: Set freed before Server
+    LServerOrderA := TAefosMCPServer.Create(nil);
+    LSetOrderA := TAefosMCPResourceSet.Create(nil);
+    LItem := LSetOrderA.Resources.Add;
+    LItem.Uri := 'erp://order/{x}';
+    LItem.OnReadContent := LHost.OnTemplateReadContent;
+    LSetOrderA.Server := LServerOrderA;
+    AssertTrue(LServerOrderA.Engine.HasResourceTemplate('erp://order/{x}'), '34h: order A registered');
+    LSetOrderA.Free;
+    AssertTrue(not LServerOrderA.Engine.HasResourceTemplate('erp://order/{x}'), '34h: order A unregistered');
+    LServerOrderA.Free;
+
+    // Destruction order B: Server freed before Set
+    LServerOrderB := TAefosMCPServer.Create(nil);
+    LSetOrderB := TAefosMCPResourceSet.Create(nil);
+    LItem := LSetOrderB.Resources.Add;
+    LItem.Uri := 'erp://order/{y}';
+    LItem.OnReadContent := LHost.OnTemplateReadContent;
+    LSetOrderB.Server := LServerOrderB;
+    LServerOrderB.Free;
+    LSetOrderB.Free;
+    AssertTrue(True, '34h: order B freed cleanly');
+
+    // 34i: Assign and streaming round trip
+    RegisterClasses([TAefosMCPResourceSet, TAefosMCPResourceItem]);
+    LStream := TMemoryStream.Create;
+    LOutSet := TAefosMCPResourceSet.Create(nil);
+    LInSet := TAefosMCPResourceSet.Create(nil);
+    LDstItem := TAefosMCPResourceItem.Create(nil);
+    try
+      LItem := LOutSet.Resources.Add;
+      LItem.Uri := 'erp://stream/file';
+      LItem.Name := 'Streamed';
+      LItem.Title := 'Streamed Title';
+      LItem.FileName := 'data.bin';
+      LItem.MaxFileBytes := 4096;
+
+      LStream.WriteComponent(LOutSet);
+      LStream.Position := 0;
+      LStream.ReadComponent(LInSet);
+
+      AssertEqualsInt(1, LInSet.Resources.Count, '34i: streamed 1 resource');
+      AssertEquals('Streamed Title', LInSet.Resources[0].Title, '34i: streamed Title');
+      AssertEquals('data.bin', LInSet.Resources[0].FileName, '34i: streamed FileName');
+      AssertEqualsInt(4096, Integer(LInSet.Resources[0].MaxFileBytes), '34i: streamed MaxFileBytes');
+
+      LDstItem.Assign(LOutSet.Resources[0]);
+      AssertEquals('Streamed Title', LDstItem.Title, '34i: Assign keeps Title');
+      AssertEquals('data.bin', LDstItem.FileName, '34i: Assign keeps FileName');
+      AssertEqualsInt(4096, Integer(LDstItem.MaxFileBytes), '34i: Assign keeps MaxFileBytes');
+    finally
+      LDstItem.Free;
+      LInSet.Free;
+      LOutSet.Free;
+      LStream.Free;
+    end;
+  finally
+    FreeAndNil(LExclStream);
+    FreeAndNil(LLockStream);
+    LHost.Free;
+    LResSet.Free;
+    LServer.Free;
+    SysUtils.DeleteFile(LRelFilePath);
+    SysUtils.DeleteFile(LBomFile);
+    SysUtils.DeleteFile(LPngFile);
+    SysUtils.DeleteFile(LInvalidUtf8File);
+    SysUtils.DeleteFile(LEmptyFile);
+    SysUtils.DeleteFile(LLockedFile);
+    SysUtils.DeleteFile(LExclFile);
+    SysUtils.RemoveDir(LTempDir);
+  end;
+end;
+
 function TestCaseCount: Integer;
 begin
-  Result := 31;
+  Result := 32;
 end;
 
 function TestCaseName(const AIndex: Integer): string;
@@ -9646,6 +10394,7 @@ begin
     28: Result := 'Test 31: Tool results (multiple contents, audio, links, structured content, output schema, annotations)...';
     29: Result := 'Test 32: Rich schemas (enum, array items, nested objects, typed defaults)...';
     30: Result := 'Test 33: Prompts (list, get, template, arguments, errors, fluent)...';
+    31: Result := 'Test 34: Resource templates, binary and file resources...';
   else
     Result := '';
   end;
@@ -9685,6 +10434,7 @@ begin
     28: Result := Test31_ToolResults;
     29: Result := Test32_RichSchemas;
     30: Result := Test33_Prompts;
+    31: Result := Test34_ResourceTemplatesAndFiles;
   else
     Result := nil;
   end;

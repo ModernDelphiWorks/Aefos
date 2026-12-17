@@ -273,6 +273,7 @@ Componente central do servidor. Gerencia o transporte HTTP, autenticação, desp
 | `Port` | `Word` | `8765` | Porta TCP do servidor HTTP |
 | `EndpointPath` | `string` | `'/mcp'` | Caminho base da URL para negociação MCP |
 | `AuthToken` | `string` | `''` | Token Bearer opcional exigido nas requisições HTTP |
+| `AllowedOrigins` | `string` | `''` | Sites que podem chamar o servidor pelo navegador, separados por vírgula ou ponto e vírgula. Vazio = nenhum |
 | `Active` | `Boolean` | `False` | Ativa (`Start`) ou encerra (`Stop`) o listener HTTP |
 | `MarshalToMainThread` | `Boolean` | `True` | Se `True`, executa `OnExecute`, `OnRead` e os handlers das tools na Main Thread |
 | `PermissionPolicy` | `TAefosMCPPermissionPolicy` | `mppAllowAll` | Política de permissão interativa do servidor |
@@ -293,15 +294,27 @@ Componente central do servidor. Gerencia o transporte HTTP, autenticação, desp
   - `Success: Boolean`
   - `ErrorMessage: string`
   - `DurationMs: Int64`
+  - `Principal: string` (quem o `OnAuthenticate` identificou)
 - **`OnRequestPermission(Sender: TObject; const AToolName: string; ARiskLevel: TAefosMCPRiskLevel; const AParams: TJSONObject; const AContext: IAefosMCPToolContext; var ADecision: TAefosMCPPermissionDecision)`**:  
   Disparado quando a ferramenta requer confirmação humana segundo a `PermissionPolicy`. Retorna `mpdAllowOnce`, `mpdAllowSession` ou `mpdDeny`.
 
 #### Transporte HTTP Streamable (2025-06-18)
 
 O componente `TAefosMCPHttpTransport` implementa a especificação oficial de transporte HTTP do Model Context Protocol:
-- Tratamento de CORS pré-embutido (`OPTIONS` com `Access-Control-Allow-Origin: *`, métodos e headers permitidos).
-- Cabeçalho de sessão `Mcp-Session-Id` gerado e validado em conexões contínuas.
+- **Proteção contra chamadas do navegador**: requisição com cabeçalho `Origin` fora de `AllowedOrigins` recebe `403 Forbidden` antes de qualquer ferramenta rodar. Clientes de linha de comando não enviam `Origin` e continuam funcionando sem configurar nada.
+- CORS (`OPTIONS` e respostas) só para as origens autorizadas, devolvendo a origem exata, nunca `*`.
+- Cabeçalho de sessão `Mcp-Session-Id`: quem chega sem ele recebe um identificador novo e aleatório; quem o envia recebe o mesmo de volta.
 - Suporte a pool interno de sockets com encerramento gracioso via cancel events.
+
+Para liberar um cliente MCP que roda dentro do navegador:
+
+```pascal
+LServer.AllowedOrigins := 'https://app.minhaempresa.com.br; http://localhost:6274';
+```
+
+A comparação é pela origem inteira (esquema, domínio e porta). `*` libera qualquer site e só deve ser usado em desenvolvimento; a origem `null` é sempre recusada.
+
+> **Mudança de comportamento:** até a versão anterior, qualquer página aberta no navegador podia chamar o servidor. Se você tem um cliente web, informe a origem dele em `AllowedOrigins`.
 
 ---
 
@@ -526,6 +539,11 @@ Existe um casamento perfeito entre a definição do parâmetro e a leitura do co
 | `AsDateTime(AName)` | `TDateTime` | Converte string ISO 8601 completa para `TDateTime` |
 | `AsObject(AName)` | `TJSONObject` | Retorna o nó como objeto JSON |
 | `AsArray(AName)` | `TJSONArray` | Retorna o nó como array JSON |
+
+#### Quem Está Chamando
+
+- `GetPrincipal: string`: o nome que o seu `OnAuthenticate` devolveu em `APrincipal`. Sem esse evento, vale `bearer`, `apikey` ou `anonymous`. Nunca vem de um cabeçalho do cliente.
+- `GetSessionId: string`: o `Mcp-Session-Id` da chamada; vazio em chamadas dentro do próprio processo (`ProcessFrame`).
 
 #### Variantes com Fallback (`XxxOr`)
 
@@ -783,7 +801,7 @@ end;
 
 No evento `OnRequestPermission`, sua interface pode exibir um diálogo e definir:
 - `mpdAllowOnce`: Autoriza somente a execução atual.
-- `mpdAllowSession`: Autoriza esta ferramenta para todas as invocações da sessão atual do agente.
+- `mpdAllowSession`: Autoriza esta ferramenta para as próximas chamadas do mesmo cliente: mesma sessão (`Mcp-Session-Id`) e mesmo usuário autenticado. Outro cliente conectado é perguntado de novo.
 - `mpdDeny`: Bloqueia a execução.
 
 ---

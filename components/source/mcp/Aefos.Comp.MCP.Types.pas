@@ -90,6 +90,7 @@ type
     Success: Boolean;
     ErrorMessage: string;
     DurationMs: Int64;
+    Principal: string;
   end;
 
   TAefosMCPRequestContext = record
@@ -97,6 +98,9 @@ type
     ApiKey: string;
     RemoteAddress: string;
     Path: string;
+    Origin: string;
+    SessionId: string;
+    Principal: string;
   end;
 
   IAefosMCPToolContext = interface
@@ -124,6 +128,8 @@ type
 
     function Has(const AName: string): Boolean;
     function RawParams: TJSONObject;
+    function GetSessionId: string;
+    function GetPrincipal: string;
   end;
 
   TAefosMCPToolContext = class(TInterfacedObject, IAefosMCPToolContext)
@@ -132,6 +138,8 @@ type
     FCallerToken: string;
     FRemoteAddress: string;
     FServerName: string;
+    FPrincipal: string;
+    FSessionId: string;
     FMarshalCallback: TAefosMCPMarshalCallback;
     function FindParam(const AName: string): TJSONValue;
   public
@@ -141,10 +149,16 @@ type
       const AMarshalCallback: TAefosMCPMarshalCallback = nil); overload;
     constructor Create(const ACallerToken, ARemoteAddress, AServerName: string;
       const AMarshalCallback: TAefosMCPMarshalCallback = nil); overload;
+    constructor Create(const AParams: TJSONObject;
+      const ACallerToken, ARemoteAddress, AServerName,
+      APrincipal, ASessionId: string;
+      const AMarshalCallback: TAefosMCPMarshalCallback = nil); overload;
 
     function GetCallerToken: string;
     function GetRemoteAddress: string;
     function GetServerName: string;
+    function GetSessionId: string;
+    function GetPrincipal: string;
     procedure MarshalToMainThread(const AProc: TAefosMCPMainThreadProc);
 
     function AsString(const AName: string): string;
@@ -609,6 +623,8 @@ begin
   FCallerToken := '';
   FRemoteAddress := '';
   FServerName := '';
+  FPrincipal := '';
+  FSessionId := '';
   FMarshalCallback := nil;
 end;
 
@@ -621,6 +637,8 @@ begin
   FCallerToken := ACallerToken;
   FRemoteAddress := ARemoteAddress;
   FServerName := AServerName;
+  FPrincipal := '';
+  FSessionId := '';
   FMarshalCallback := AMarshalCallback;
 end;
 
@@ -632,6 +650,23 @@ begin
   FCallerToken := ACallerToken;
   FRemoteAddress := ARemoteAddress;
   FServerName := AServerName;
+  FPrincipal := '';
+  FSessionId := '';
+  FMarshalCallback := AMarshalCallback;
+end;
+
+constructor TAefosMCPToolContext.Create(const AParams: TJSONObject;
+  const ACallerToken, ARemoteAddress, AServerName,
+  APrincipal, ASessionId: string;
+  const AMarshalCallback: TAefosMCPMarshalCallback);
+begin
+  inherited Create;
+  FParams := AParams;
+  FCallerToken := ACallerToken;
+  FRemoteAddress := ARemoteAddress;
+  FServerName := AServerName;
+  FPrincipal := APrincipal;
+  FSessionId := ASessionId;
   FMarshalCallback := AMarshalCallback;
 end;
 
@@ -648,6 +683,16 @@ end;
 function TAefosMCPToolContext.GetServerName: string;
 begin
   Result := FServerName;
+end;
+
+function TAefosMCPToolContext.GetSessionId: string;
+begin
+  Result := FSessionId;
+end;
+
+function TAefosMCPToolContext.GetPrincipal: string;
+begin
+  Result := FPrincipal;
 end;
 
 procedure TAefosMCPToolContext.MarshalToMainThread(const AProc: TAefosMCPMainThreadProc);

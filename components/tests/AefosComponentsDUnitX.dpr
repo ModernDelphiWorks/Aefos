@@ -42,6 +42,7 @@ type
     [Test] procedure Case25_MCPFluentRegistration;
     [Test] procedure Case26_FluentJsonBuilder;
     [Test] procedure Case27_ConversationLayerAndAttachments;
+    [Test] procedure Case28_OriginSessionPrincipal;
   end;
 
 procedure TAefosComponentsFixture.RunCase(const AIndex: Integer);
@@ -183,6 +184,11 @@ end;
 procedure TAefosComponentsFixture.Case27_ConversationLayerAndAttachments;
 begin
   RunCase(24);
+end;
+
+procedure TAefosComponentsFixture.Case28_OriginSessionPrincipal;
+begin
+  RunCase(25);
 end;
 
 var

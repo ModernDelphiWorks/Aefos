@@ -608,7 +608,8 @@ begin
   end;
 
   Result := TAefosMCPToolContext.Create(
-    AParams, LToken, ARequest.RemoteAddress, LServerName, LMarshal);
+    AParams, LToken, ARequest.RemoteAddress, LServerName,
+    ARequest.Principal, ARequest.SessionId, LMarshal);
 end;
 
 procedure TAefosMCPEngine.RecordAudit(const ASink: IAefosMCPAuditSink;
@@ -628,11 +629,13 @@ begin
   begin
     LEntry.CallerToken := AContext.GetCallerToken;
     LEntry.RemoteAddress := AContext.GetRemoteAddress;
+    LEntry.Principal := AContext.GetPrincipal;
   end
   else
   begin
     LEntry.CallerToken := '';
     LEntry.RemoteAddress := '';
+    LEntry.Principal := '';
   end;
   LEntry.ArgumentsJson := AArgsJson;
   LEntry.Success := ASuccess;

@@ -36,6 +36,7 @@ type
     FHost: string;
     FPort: Word;
     FEndpointPath: string;
+    FAllowedOrigins: string;
     FAuthToken: string;
     FActive: Boolean;
     FStreamedActive: Boolean;
@@ -96,6 +97,7 @@ type
     property Host: string read FHost write SetHost;
     property Port: Word read FPort write SetPort default 8765;
     property EndpointPath: string read FEndpointPath write SetEndpointPath;
+    property AllowedOrigins: string read FAllowedOrigins write FAllowedOrigins;
     property AuthToken: string read FAuthToken write FAuthToken;
     property Active: Boolean read GetActive write SetActive default False;
     property MarshalToMainThread: Boolean read FMarshalToMainThread write FMarshalToMainThread default True;
@@ -212,6 +214,7 @@ begin
   FHost := '127.0.0.1';
   FPort := 8765;
   FEndpointPath := '/mcp';
+  FAllowedOrigins := '';
   FAuthToken := '';
   FActive := False;
   FStreamedActive := False;
@@ -381,6 +384,7 @@ begin
     LHttp.Host := FHost;
     LHttp.Port := FPort;
     LHttp.EndpointPath := FEndpointPath;
+    LHttp.AllowedOrigins := FAllowedOrigins;
     LTransport := LHttp;
   end;
 
@@ -529,6 +533,9 @@ begin
   LEmptyReq.ApiKey := '';
   LEmptyReq.RemoteAddress := '';
   LEmptyReq.Path := FEndpointPath;
+  LEmptyReq.Origin := '';
+  LEmptyReq.SessionId := '';
+  LEmptyReq.Principal := '';
   Result := FEngine.ProcessFrame(AFrame, LEmptyReq);
 end;
 

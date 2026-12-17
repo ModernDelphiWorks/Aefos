@@ -571,6 +571,29 @@ begin
   Result := TAefosMCPGuardResult.Allow;
 end;
 
+function BuildApprovalKey(const AToolName: string;
+  const AContext: IAefosMCPToolContext): string;
+var
+  LTool: string;
+  LPrincipal: string;
+  LSessionId: string;
+begin
+  LTool := LowerCase(Trim(AToolName));
+  if Assigned(AContext) then
+  begin
+    LPrincipal := AContext.GetPrincipal;
+    LSessionId := AContext.GetSessionId;
+  end
+  else
+  begin
+    LPrincipal := '';
+    LSessionId := '';
+  end;
+  Result := IntToStr(Length(LTool)) + ':' + LTool + '|' +
+    IntToStr(Length(LPrincipal)) + ':' + LPrincipal + '|' +
+    IntToStr(Length(LSessionId)) + ':' + LSessionId;
+end;
+
 { TAefosMCPPermissionGuard }
 
 constructor TAefosMCPPermissionGuard.Create(ASender: TObject;
@@ -761,7 +784,7 @@ begin
   if not LNeedsPrompt then
     Exit(TAefosMCPGuardResult.Allow);
 
-  LKey := LowerCase(Trim(AToolName));
+  LKey := BuildApprovalKey(AToolName, AContext);
   FLock.Enter;
   try
     if FSessionApprovals.TryGetValue(LKey, LApproved) and LApproved then

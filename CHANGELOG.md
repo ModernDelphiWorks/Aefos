@@ -37,6 +37,11 @@ that relied on that must set a token, or set `AllowUnauthenticatedNetwork`.**
 
 ### Added
 
+- Components Suite: **stdio transport**. With `TransportKind = mtkStdio` the AI
+  client launches the program and talks through stdin/stdout: no port, no
+  firewall. Stray `WriteLn` output goes to stderr instead of breaking the
+  protocol, and `InstallClientConfig` writes the command entry. A configured
+  `AuthToken` must come from the client in `AEFOS_MCP_TOKEN`.
 - Components Suite: `IAefosMCPToolContext.GetPrincipal` and `GetSessionId`, and
   `TAefosMCPAuditEntry.Principal`. The name returned by `OnAuthenticate` used to be
   discarded, so a tool could not tell who was calling. Code that implements
@@ -48,6 +53,8 @@ that relied on that must set a token, or set `AllowUnauthenticatedNetwork`.**
   did not compile. It now shows the fluent registration.
 - Components Suite: on Delphi 12 a number was accepted where a tool requires a
   string, because its `TJSONNumber` descends from `TJSONString`.
+- Components Suite: reinstalling a Codex entry that had `env` or `http_headers` as
+  a sub-table produced an invalid `config.toml`.
 
 ## [1.6.2] - 2026-12-16
 

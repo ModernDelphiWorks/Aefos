@@ -145,26 +145,35 @@ var
   GHost: TDemoHost;
   LRes: TAefosMCPResourceItem;
   LPort: Word;
+  LStdioMode: Boolean;
 begin
   {$IFNDEF FPC}
   ReportMemoryLeaksOnShutdown := True;
   {$ENDIF}
+  LStdioMode := SameText(ParamStr(1), '--stdio');
   GServer := TAefosMCPServer.Create(nil);
   GToolSet := TAefosMCPToolSet.Create(nil);
   GResSet := TAefosMCPResourceSet.Create(nil);
   GBackend := TErpBackend.Create;
   GHost := TDemoHost.Create;
   try
-    LPort := TAefosMCPHttpTransport.FindFreePort('127.0.0.1');
-    if LPort = 0 then
-      LPort := 8765;
-
     GServer.ServerName := 'Acme-ERP-MCP';
     GServer.ServerVersion := '1.0.0';
-    GServer.Host := '127.0.0.1';
-    GServer.Port := LPort;
-    GServer.EndpointPath := '/mcp';
-    GServer.AuthToken := 'demo-erp-token';
+    if LStdioMode then
+    begin
+      GServer.TransportKind := mtkStdio;
+      GServer.AuthToken := '';
+    end
+    else
+    begin
+      LPort := TAefosMCPHttpTransport.FindFreePort('127.0.0.1');
+      if LPort = 0 then
+        LPort := 8765;
+      GServer.Host := '127.0.0.1';
+      GServer.Port := LPort;
+      GServer.EndpointPath := '/mcp';
+      GServer.AuthToken := 'demo-erp-token';
+    end;
     GServer.OnAuthorizeTool := GHost.OnAuthorizeTool;
     GServer.OnAudit := GHost.OnAudit;
 
@@ -201,31 +210,40 @@ begin
     LRes.MimeType := 'application/json';
     LRes.OnRead := GBackend.ReadCatalogSummary;
 
-    WriteLn('Aefos ERP-MCP Demo');
-    WriteLn(Format('  Endpoint : http://%s:%d%s', [GServer.Host, GServer.Port, GServer.EndpointPath]));
-    WriteLn(Format('  Token    : %s', [GServer.AuthToken]));
-    WriteLn(Format('  Tools    : %d registered', [GToolSet.Tools.Count]));
-    WriteLn(Format('  Resources: %d registered', [GResSet.Resources.Count]));
-    WriteLn('');
-    WriteLn('Sample initialize response:');
-    WriteLn(GServer.ProcessFrame('{"jsonrpc":"2.0","id":1,"method":"initialize"}'));
-    WriteLn('');
-    WriteLn('Sample tools/call (inventory_ping):');
-    WriteLn(GServer.ProcessFrame(
-      '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"inventory_ping","arguments":{"warehouse":"SP-01"}}}'));
-    WriteLn('');
-    WriteLn('Sample tools/call (create_quote with typed AsInteger and AsDate):');
-    WriteLn(GServer.ProcessFrame(
-      '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"create_quote","arguments":{"customer_id":10,"sku":"SKU-100","qty":5,"issued_at":"2026-11-26"}}}'));
-
-    if SameText(ParamStr(1), '--serve') then
+    if LStdioMode then
     begin
       GServer.Start;
-      WriteLn('');
-      WriteLn('HTTP server listening. Press ENTER to stop...');
-      while not EnterPressedOnConsole do
-        CheckSynchronize(50);
+      GServer.RunUntilClosed;
       GServer.Stop;
+    end
+    else
+    begin
+      WriteLn('Aefos ERP-MCP Demo');
+      WriteLn(Format('  Endpoint : http://%s:%d%s', [GServer.Host, GServer.Port, GServer.EndpointPath]));
+      WriteLn(Format('  Token    : %s', [GServer.AuthToken]));
+      WriteLn(Format('  Tools    : %d registered', [GToolSet.Tools.Count]));
+      WriteLn(Format('  Resources: %d registered', [GResSet.Resources.Count]));
+      WriteLn('');
+      WriteLn('Sample initialize response:');
+      WriteLn(GServer.ProcessFrame('{"jsonrpc":"2.0","id":1,"method":"initialize"}'));
+      WriteLn('');
+      WriteLn('Sample tools/call (inventory_ping):');
+      WriteLn(GServer.ProcessFrame(
+        '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"inventory_ping","arguments":{"warehouse":"SP-01"}}}'));
+      WriteLn('');
+      WriteLn('Sample tools/call (create_quote with typed AsInteger and AsDate):');
+      WriteLn(GServer.ProcessFrame(
+        '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"create_quote","arguments":{"customer_id":10,"sku":"SKU-100","qty":5,"issued_at":"2026-11-26"}}}'));
+
+      if SameText(ParamStr(1), '--serve') then
+      begin
+        GServer.Start;
+        WriteLn('');
+        WriteLn('HTTP server listening. Press ENTER to stop...');
+        while not EnterPressedOnConsole do
+          CheckSynchronize(50);
+        GServer.Stop;
+      end;
     end;
   finally
     GHost.Free;

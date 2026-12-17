@@ -34,7 +34,7 @@
 7. [Demos e Testes Unitários](#7-demos-e-testes-unitários)
    - [ErpMcpDemo (Console)](#erpmcpdemo-console)
    - [ErpMcpVisualDemo (VCL)](#erpmcpvisualdemo-vcl)
-   - [AefosComponentsTests (Suite com 27 Cenários)](#aefoscomponentstests-suite-com-27-cenários)
+   - [AefosComponentsTests (Suite com 28 Cenários)](#aefoscomponentstests-suite-com-28-cenários)
    - [Comandos de Compilação e Execução via Linha de Comando](#comandos-de-compilação-e-execução-via-linha-de-comando)
 8. [Licença — Incorporação em Produtos Comerciais e Fechados](#8-licença--incorporação-em-produtos-comerciais-e-fechados)
    - [O que a exceção cobre (o "Components Runtime")](#81-o-que-a-exceção-cobre-o-components-runtime)
@@ -275,6 +275,8 @@ Componente central do servidor. Gerencia o transporte HTTP, autenticação, desp
 | `AuthToken` | `string` | `''` | Token Bearer opcional exigido nas requisições HTTP |
 | `AllowedOrigins` | `string` | `''` | Sites que podem chamar o servidor pelo navegador, separados por vírgula ou ponto e vírgula. Vazio = nenhum |
 | `AllowUnauthenticatedNetwork` | `Boolean` | `False` | Permite escutar fora de `127.0.0.1` sem nenhuma autenticação. Ligue só se a rede já for protegida de outra forma |
+| `TransportKind` | `TAefosMCPTransportKind` | `mtkHttp` | `mtkHttp` escuta em uma porta; `mtkStdio` conversa pela entrada e saída padrão do processo |
+| `StdioArguments` | `TStrings` | vazio | Argumentos que o cliente de IA deve passar ao abrir o programa em modo stdio |
 | `Active` | `Boolean` | `False` | Ativa (`Start`) ou encerra (`Stop`) o listener HTTP |
 | `MarshalToMainThread` | `Boolean` | `True` | Se `True`, executa `OnExecute`, `OnRead` e os handlers das tools na Main Thread |
 | `PermissionPolicy` | `TAefosMCPPermissionPolicy` | `mppAllowAll` | Política de permissão interativa do servidor |
@@ -302,6 +304,27 @@ Componente central do servidor. Gerencia o transporte HTTP, autenticação, desp
 #### Servidor Aberto para a Rede
 
 Com `Host` fora de `127.0.0.1` / `localhost`, o servidor só inicia se houver autenticação: `AuthToken` preenchido ou `OnAuthenticate` atribuído. Sem nenhum dos dois, `Start` levanta `EAefosMCPInsecureBinding`. Para assumir o risco de propósito, ligue `AllowUnauthenticatedNetwork`.
+
+#### Transporte Stdio
+
+No modo stdio é o cliente de IA que abre o seu programa e conversa pela entrada e saída padrão: não há porta, endereço nem firewall. Quando o cliente fecha, o programa termina.
+
+```pascal
+LServer.TransportKind := mtkStdio;
+LServer.StdioArguments.Add('--stdio');   // como o cliente deve abrir este programa
+LServer.Start;
+LServer.RunUntilClosed;                  // volta quando o cliente desconecta
+LServer.Stop;
+```
+
+- **Quando usar cada um:** o stdio abre uma instância nova do programa a cada cliente. Para expor o ERP que o usuário já tem aberto na tela, use o HTTP.
+- **`WriteLn` não quebra o protocolo:** a partir do `Start`, o que a aplicação escreve na saída padrão é desviado para a saída de erro. Antes do `Start`, não escreva nada.
+- **Configuração do cliente:** `BuildClientConfig` e `InstallClientConfig` já geram a entrada com comando e argumentos quando `TransportKind = mtkStdio`.
+- **Autenticação:** é opcional. Se `AuthToken` estiver preenchido, o cliente precisa trazer o mesmo valor na variável de ambiente `AEFOS_MCP_TOKEN`, que a configuração gerada já inclui.
+- **Programa aberto sem entrada e saída redirecionadas** (dois cliques, por exemplo): `Start` levanta `EAefosMCPStdioUnavailable`.
+- As chamadas são atendidas uma por vez, na ordem em que chegam.
+
+Exemplo pronto: `demos\ERP-MCP\ErpMcpDemo.exe --stdio`.
 
 #### Transporte HTTP Streamable (2025-06-18)
 
@@ -1240,11 +1263,11 @@ Demonstração interativa e visual rica para Delphi VCL:
   - Sem provedor de IA instalado o demo **continua abrindo e servindo MCP**: o chat
     avisa o que falta em uma linha, sem diálogo modal e sem exceção na tela.
 
-### AefosComponentsTests (Suite com 27 Cenários)
+### AefosComponentsTests (Suite com 28 Cenários)
 
 Suite completa de testes automatizados com cobertura rigorosa de regressão:
 - Localização: `components\tests\AefosComponentsTests.dpr`
-- 27 Cenários de teste integrados:
+- 28 Cenários de teste integrados:
   1. `Test 1`: Handshake, ping, unknown method, parse error...
   2. `Test 2`: TAefosMCPToolSet + validation + exceptions...
   3. `Test 3`: Component lifecycle safety (both destruction orders)...
@@ -1272,11 +1295,12 @@ Suite completa de testes automatizados com cobertura rigorosa de regressão:
   25. `Test 27`: Conversation layer (Ask fluent builder, attachments, multimodality, FromDataSet)...
   26. `Test 28`: Origin allowlist, per-session permissions, and Principal propagation...
   27. `Test 29`: JSON string vs number, caller-scoped RequirePriorTool, and network binding guard...
+  28. `Test 30`: Stdio transport (framing, UTF-8, auth, stop, real child process, provisioning)...
 
 #### Totais Provados e Medidos em Teste
 
-- **Delphi 13 e Delphi 12 (Win32)**: **822/822** asserções aprovadas.
-- **FPC 3.2.2 i386 e x86_64**: **822/822** asserções aprovadas.
+- **Delphi 13 e Delphi 12 (Win32)**: **940/940** asserções aprovadas.
+- **FPC 3.2.2 i386 e x86_64**: **940/940** asserções aprovadas.
 
 ---
 

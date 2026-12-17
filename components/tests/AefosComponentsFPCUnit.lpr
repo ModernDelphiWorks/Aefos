@@ -43,6 +43,7 @@ type
     procedure Case27_ConversationLayerAndAttachments;
     procedure Case28_OriginSessionPrincipal;
     procedure Case29_CallerScopeAndExposure;
+    procedure Case30_StdioTransport;
   end;
 
 procedure TAefosComponentsTestCase.RunCase(const AIndex: Integer);
@@ -196,9 +197,16 @@ begin
   RunCase(26);
 end;
 
+procedure TAefosComponentsTestCase.Case30_StdioTransport;
+begin
+  RunCase(27);
+end;
+
 var
   LApp: TTestRunner;
 begin
+  if RunStdioChildIfRequested then
+    Exit;
   RegisterTest(TAefosComponentsTestCase);
   LApp := TTestRunner.Create(nil);
   try

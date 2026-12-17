@@ -57,16 +57,23 @@ type
   TAefosMCPToolItem = class(TCollectionItem)
   private
     FName: string;
+    FTitle: string;
     FDescription: string;
     FParams: TAefosMCPParamCollection;
+    FOutputParams: TAefosMCPParamCollection;
     FEnabled: Boolean;
     FRiskLevel: TAefosMCPRiskLevel;
+    FRiskDeclared: Boolean;
+    FIdempotent: Boolean;
+    FOpenWorld: Boolean;
     FOnExecute: TAefosMCPToolExecuteEvent;
     FFluent: Boolean;
     procedure SetName(const AValue: string);
     procedure SetEnabled(AValue: Boolean);
     procedure SetRiskLevel(AValue: TAefosMCPRiskLevel);
     procedure SetParams(const AValue: TAefosMCPParamCollection);
+    procedure SetOutputParams(const AValue: TAefosMCPParamCollection);
+    function BuildSchemaFromParams(const AParams: TAefosMCPParamCollection): TJSONObject;
   protected
     // See Aefos.Comp.MCP.Guards.pas for why.
     {$IFDEF FPC}
@@ -79,13 +86,19 @@ type
     destructor Destroy; override;
     procedure Assign(Source: TPersistent); override;
     function BuildInputSchema: TJSONObject;
+    function BuildOutputSchema: TJSONObject;
     property Fluent: Boolean read FFluent write FFluent;
+    property RiskDeclared: Boolean read FRiskDeclared;
   published
     property Name: string read FName write SetName;
+    property Title: string read FTitle write FTitle;
     property Description: string read FDescription write FDescription;
     property Params: TAefosMCPParamCollection read FParams write SetParams;
+    property OutputParams: TAefosMCPParamCollection read FOutputParams write SetOutputParams;
     property Enabled: Boolean read FEnabled write SetEnabled default True;
-    property RiskLevel: TAefosMCPRiskLevel read FRiskLevel write SetRiskLevel default mrlReadOnly;
+    property RiskLevel: TAefosMCPRiskLevel read FRiskLevel write SetRiskLevel stored FRiskDeclared;
+    property Idempotent: Boolean read FIdempotent write FIdempotent default False;
+    property OpenWorld: Boolean read FOpenWorld write FOpenWorld default True;
     property OnExecute: TAefosMCPToolExecuteEvent read FOnExecute write FOnExecute;
   end;
 
@@ -145,7 +158,7 @@ type
     procedure InvokeOnMainThread;
   end;
 
-  TAefosMCPToolItemAdapter = class(TInterfacedObject, IAefosMCPTool, IAefosMCPToolValidator)
+  TAefosMCPToolItemAdapter = class(TInterfacedObject, IAefosMCPTool, IAefosMCPToolValidator, IAefosMCPToolMetadata)
   private
     FOwnerSet: TAefosMCPToolSet;
     FItem: TAefosMCPToolItem;
@@ -158,6 +171,11 @@ type
       const AContext: IAefosMCPToolContext): TAefosMCPToolResult;
     function HasExecuteHandler: Boolean;
     function IsEnabled: Boolean;
+    function GetTitle: string;
+    function BuildOutputSchema: TJSONObject;
+    function RiskDeclared: Boolean;
+    function IsIdempotent: Boolean;
+    function IsOpenWorld: Boolean;
   end;
 
 { TToolExecuteCarrier }
@@ -264,6 +282,31 @@ begin
   Result := Assigned(FItem) and FItem.Enabled;
 end;
 
+function TAefosMCPToolItemAdapter.GetTitle: string;
+begin
+  Result := FItem.Title;
+end;
+
+function TAefosMCPToolItemAdapter.BuildOutputSchema: TJSONObject;
+begin
+  Result := FItem.BuildOutputSchema;
+end;
+
+function TAefosMCPToolItemAdapter.RiskDeclared: Boolean;
+begin
+  Result := FItem.RiskDeclared;
+end;
+
+function TAefosMCPToolItemAdapter.IsIdempotent: Boolean;
+begin
+  Result := FItem.Idempotent;
+end;
+
+function TAefosMCPToolItemAdapter.IsOpenWorld: Boolean;
+begin
+  Result := FItem.OpenWorld;
+end;
+
 { TAefosMCPParamItem }
 
 constructor TAefosMCPParamItem.Create(Collection: TCollection);
@@ -341,13 +384,18 @@ constructor TAefosMCPToolItem.Create(Collection: TCollection);
 begin
   inherited Create(Collection);
   FParams := TAefosMCPParamCollection.Create(Self);
+  FOutputParams := TAefosMCPParamCollection.Create(Self);
   FEnabled := True;
   FRiskLevel := mrlReadOnly;
+  FRiskDeclared := False;
+  FIdempotent := False;
+  FOpenWorld := True;
   FFluent := False;
 end;
 
 destructor TAefosMCPToolItem.Destroy;
 begin
+  FreeAndNil(FOutputParams);
   FreeAndNil(FParams);
   inherited Destroy;
 end;
@@ -360,10 +408,15 @@ begin
   begin
     LSrc := TAefosMCPToolItem(Source);
     FName := LSrc.Name;
+    FTitle := LSrc.Title;
     FDescription := LSrc.Description;
     FParams.Assign(LSrc.Params);
+    FOutputParams.Assign(LSrc.OutputParams);
     FEnabled := LSrc.Enabled;
     FRiskLevel := LSrc.RiskLevel;
+    FRiskDeclared := LSrc.RiskDeclared;
+    FIdempotent := LSrc.Idempotent;
+    FOpenWorld := LSrc.OpenWorld;
     FOnExecute := LSrc.OnExecute;
     FFluent := LSrc.Fluent;
     Changed(False);
@@ -404,6 +457,7 @@ end;
 
 procedure TAefosMCPToolItem.SetRiskLevel(AValue: TAefosMCPRiskLevel);
 begin
+  FRiskDeclared := True;
   if FRiskLevel <> AValue then
   begin
     FRiskLevel := AValue;
@@ -417,7 +471,13 @@ begin
   Changed(False);
 end;
 
-function TAefosMCPToolItem.BuildInputSchema: TJSONObject;
+procedure TAefosMCPToolItem.SetOutputParams(const AValue: TAefosMCPParamCollection);
+begin
+  FOutputParams.Assign(AValue);
+  Changed(False);
+end;
+
+function TAefosMCPToolItem.BuildSchemaFromParams(const AParams: TAefosMCPParamCollection): TJSONObject;
 var
   LProps: TJSONObject;
   LRequired: TJSONArray;
@@ -431,9 +491,9 @@ begin
   LProps := TJSONObject.Create;
   LRequired := TJSONArray.Create;
 
-  for LIdx := 0 to FParams.Count - 1 do
+  for LIdx := 0 to AParams.Count - 1 do
   begin
-    LParam := FParams[LIdx];
+    LParam := AParams[LIdx];
     if Trim(LParam.Name) = '' then
       Continue;
     LPropObj := TJSONObject.Create;
@@ -452,6 +512,30 @@ begin
 
   Result.AddPair('properties', LProps);
   Result.AddPair('required', LRequired);
+end;
+
+function TAefosMCPToolItem.BuildInputSchema: TJSONObject;
+begin
+  Result := BuildSchemaFromParams(FParams);
+end;
+
+function TAefosMCPToolItem.BuildOutputSchema: TJSONObject;
+var
+  LIdx: Integer;
+  LHasNamed: Boolean;
+begin
+  LHasNamed := False;
+  for LIdx := 0 to FOutputParams.Count - 1 do
+  begin
+    if Trim(FOutputParams[LIdx].Name) <> '' then
+    begin
+      LHasNamed := True;
+      Break;
+    end;
+  end;
+  if not LHasNamed then
+    Exit(nil);
+  Result := BuildSchemaFromParams(FOutputParams);
 end;
 
 { TAefosMCPToolCollection }

@@ -35,6 +35,7 @@ type
     function AsJson: string;
     function AsObject: TJSONObject;
     function Done: TAefosMCPToolResult;
+    function DoneStructured: TAefosMCPToolResult;
   end;
 
   IAefosMCPJsonRowsBuilder = interface
@@ -138,6 +139,7 @@ type
     function AsJson: string;
     function AsObject: TJSONObject;
     function Done: TAefosMCPToolResult;
+    function DoneStructured: TAefosMCPToolResult;
   end;
 
   TAefosMCPJsonRowsBuilder = class(TInterfacedObject, IAefosMCPJsonRowsBuilder)
@@ -341,6 +343,11 @@ end;
 function TAefosMCPJsonBuilder.Done: TAefosMCPToolResult;
 begin
   Result := TAefosMCPToolResult.Json(AsJson);
+end;
+
+function TAefosMCPJsonBuilder.DoneStructured: TAefosMCPToolResult;
+begin
+  Result := TAefosMCPToolResult.Structured(AsJson);
 end;
 
 { TAefosMCPJsonRowsBuilder }

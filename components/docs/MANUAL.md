@@ -19,6 +19,7 @@
    - [Validação em Tempo de Registro](#validação-em-tempo-de-registro)
    - [Acessores Tipados do Contexto (IAefosMCPToolContext)](#acessores-tipados-do-contexto-iaefosmcptoolcontext)
    - [Construtor Fluente de Resultado (TAefosMCPJson)](#construtor-fluente-de-resultado-taefosmcpjson)
+   - [Tipos de resposta](#tipos-de-resposta)
    - [Provisionamento Zero-Config (TAefosMCPProvision)](#provisionamento-zero-config-taefosmcpprovision)
 5. [Guardiões e Níveis de Permissão (Regra #1 no ERP)](#5-guardiões-e-níveis-de-permissão-regra-1-no-erp)
    - [TAefosMCPGuardSet e IAefosMCPToolGuard](#taefosmcpguardset-e-iaefosmcptoolguard)
@@ -34,7 +35,7 @@
 7. [Demos e Testes Unitários](#7-demos-e-testes-unitários)
    - [ErpMcpDemo (Console)](#erpmcpdemo-console)
    - [ErpMcpVisualDemo (VCL)](#erpmcpvisualdemo-vcl)
-   - [AefosComponentsTests (Suite com 28 Cenários)](#aefoscomponentstests-suite-com-28-cenários)
+   - [AefosComponentsTests (Suite com 29 Cenários)](#aefoscomponentstests-suite-com-29-cenários)
    - [Comandos de Compilação e Execução via Linha de Comando](#comandos-de-compilação-e-execução-via-linha-de-comando)
 8. [Licença — Incorporação em Produtos Comerciais e Fechados](#8-licença--incorporação-em-produtos-comerciais-e-fechados)
    - [O que a exceção cobre (o "Components Runtime")](#81-o-que-a-exceção-cobre-o-components-runtime)
@@ -381,6 +382,21 @@ begin
 end;
 ```
 
+#### Propriedades Publicadas de `TAefosMCPToolItem`
+
+| Propriedade | Tipo | Valor Padrão | Descrição |
+|---|---|---|---|
+| `Name` | `string` | `''` | Identificador da ferramenta (`^[a-zA-Z0-9_-]{1,64}$`) |
+| `Title` | `string` | `''` | Título legível para exibição em clientes MCP (opcional) |
+| `Description` | `string` | `''` | Descrição apresentada ao modelo |
+| `Params` | `TAefosMCPParamCollection` | vazia | Parâmetros de entrada (`inputSchema`) |
+| `OutputParams` | `TAefosMCPParamCollection` | vazia | Campos esperados na saída estruturada (`outputSchema`) |
+| `Enabled` | `Boolean` | `True` | Habilita ou oculta a ferramenta |
+| `RiskLevel` | `TAefosMCPRiskLevel` | `mrlReadOnly` (não gravado se não declarado) | Nível de risco da ferramenta; só é salvo no DFM/LFM e anunciado em `annotations` quando atribuído explicitamente |
+| `Idempotent` | `Boolean` | `False` | Indica em `annotations.idempotentHint` que repetir a chamada não altera o efeito |
+| `OpenWorld` | `Boolean` | `True` | Quando `False`, anuncia `annotations.openWorldHint: false` |
+| `OnExecute` | `TAefosMCPToolExecuteEvent` | `nil` | Manipulador executado em `tools/call` |
+
 #### Tipos de Parâmetros Suportados (`TAefosMCPParamType`)
 
 - `mptString`: Texto UTF-8 (`string`).
@@ -477,8 +493,12 @@ ToolSet.Fluent
 #### Encadeamento e Métodos do Builder (`IAefosMCPToolBuilder`)
 
 - **`.Add(const AName: string; const ADescription: string = ''): IAefosMCPToolBuilder`**: Inicia a declaração de uma nova ferramenta no conjunto.
+- **`.Title(const ATitle: string): IAefosMCPToolBuilder`**: Define o título amigável (`title`) da ferramenta anunciado em `tools/list`.
 - **`.Param(const AName: string; const ADescription: string = ''): IAefosMCPParamBuilder`**: Adiciona um parâmetro à ferramenta e transiciona para o configurador fluente de parâmetros.
-- **`.Risk(ARiskLevel: TAefosMCPRiskLevel): IAefosMCPToolBuilder`**: Define o nível de risco de segurança da ferramenta para governança e Human-in-the-Loop.
+- **`.Output(const AName: string; const ADescription: string = ''): IAefosMCPParamBuilder`**: Adiciona um campo ao esquema de saída (`outputSchema` / `OutputParams`), aceitando os mesmos modificadores de tipo e obrigatoriedade (`AsInteger`, `Optional`, etc.).
+- **`.Risk(ARiskLevel: TAefosMCPRiskLevel): IAefosMCPToolBuilder`**: Define o nível de risco de segurança da ferramenta para governança, Human-in-the-Loop e `annotations`.
+- **`.Idempotent(AIdempotent: Boolean = True): IAefosMCPToolBuilder`**: Marca a ferramenta como idempotente (`idempotentHint: true`).
+- **`.OpenWorld(AOpenWorld: Boolean = True): IAefosMCPToolBuilder`**: Define se a ferramenta interage com mundo aberto (`openWorldHint: false` quando `False`).
 - **`.Guard(const AGuard: IAefosMCPToolGuard): IAefosMCPToolBuilder`** / **`.Guard(const AName, AInstruction: string; const AOnCheck: TAefosMCPGuardCheckEvent; const ARecoveryHint: string = ''; const ASuggestedTool: string = ''): IAefosMCPToolBuilder`**: Acopla um guardião de pré-condição declarativo ou com callback de verificação à ferramenta.
 - **`.Enabled(AEnabled: Boolean = True): IAefosMCPToolBuilder`**: Habilita ou desabilita a ferramenta na exposição MCP.
 - **`.Execute(AHandler: TAefosMCPToolExecuteEvent): IAefosMCPToolBuilder`**: Registra o procedimento responsável pela execução da regra de negócio.
@@ -670,6 +690,24 @@ A unit também fornece funções utilitárias diretas:
 
 ---
 
+### Tipos de resposta
+
+Além dos construtores clássicos (`TAefosMCPToolResult.Text`, `Json`, `Error`, `Image`), o registro `TAefosMCPToolResult` suporta múltiplos itens de conteúdo (`Items: TAefosMCPContentItems`) e conteúdo estruturado (`StructuredJson: string`), conforme a especificação MCP `2025-06-18`:
+
+- **Múltiplos conteúdos no mesmo resultado**:
+  - `AddText(AText)`
+  - `AddImage(ABase64Data, AMimeType)` / `AddImage(ABytes, AMimeType)`
+  - `AddAudio(ABase64Data, AMimeType = 'audio/wav')` / `AddAudio(ABytes, AMimeType = 'audio/wav')` (ou `TAefosMCPToolResult.Audio(...)`)
+  - `AddResourceLink(AUri, AName, ADescription = '', AMimeType = '')`
+  - `AddEmbeddedText(AUri, AText, AMimeType = 'text/plain')`
+  - `AddEmbeddedBlob(AUri, ABase64Data, AMimeType = 'application/octet-stream')` / `AddEmbeddedBlob(AUri, ABytes, AMimeType)`
+  A função `AefosMCPBytesToBase64(ABytes)` converte `TBytes` em Base64 de linha única (sem quebras de linha).
+- **Saída estruturada (`structuredContent`)**:
+  - `TAefosMCPToolResult.Structured(AJson)` / `Structured(AValue: TJSONObject; AOwnsValue: Boolean = False)` e `TAefosMCPJson.Build...DoneStructured` preenchem `Content` (cópia textual) e `StructuredJson` com o mesmo objeto JSON.
+  - Quando a ferramenta declara `outputSchema` (via `OutputParams` ou `.Output(...)`), um retorno `TAefosMCPToolResult.Json(...)` também é promovido automaticamente para `structuredContent` e validado (campos obrigatórios e tipos). Em caso de divergência, o servidor registra a execução na auditoria com `Success = False` e responde erro JSON-RPC `-32603`.
+
+---
+
 ### Provisionamento Zero-Config (TAefosMCPProvision)
 
 A suite inclui um motor de auto-configuração de clientes de IA para eliminar o trabalho manual de editar arquivos JSON/TOML de configuração de MCP.
@@ -819,6 +857,16 @@ end;
 - `mrlWrite`: Operações seguras de inserção ou alteração (ex: `criar_contato`).
 - `mrlDestructive`: Operações críticas com impacto financeiro ou exclusão (ex: `cancelar_pedido`, `estornar_titulo`).
 - `mrlAdmin`: Operações administrativas do sistema (ex: `reiniciar_servidor`).
+
+#### Como o Risco Vira `annotations` no `tools/list`
+
+Quando o risco é declarado explicitamente (`.Risk(...)` ou atribuição a `TAefosMCPToolItem.RiskLevel`, ou `Server.SetToolRiskLevel` em ferramentas customizadas), o `tools/list` anuncia o objeto `annotations`:
+- `readOnlyHint`: `True` para `mrlReadOnly`; `False` para os demais níveis.
+- `destructiveHint`: `True` para `mrlDestructive` e `mrlAdmin`; `False` para `mrlReadOnly` e `mrlWrite`.
+- `idempotentHint: true` quando `Idempotent = True`.
+- `openWorldHint: false` quando `OpenWorld = False`.
+
+Ferramentas cujo risco **não** foi declarado não recebem dicas de risco em `annotations` (evitando anunciar uma ferramenta de escrita como somente leitura por omissão).
 
 #### Políticas de Permissão do Servidor (`TAefosMCPPermissionPolicy`)
 
@@ -1263,11 +1311,11 @@ Demonstração interativa e visual rica para Delphi VCL:
   - Sem provedor de IA instalado o demo **continua abrindo e servindo MCP**: o chat
     avisa o que falta em uma linha, sem diálogo modal e sem exceção na tela.
 
-### AefosComponentsTests (Suite com 28 Cenários)
+### AefosComponentsTests (Suite com 29 Cenários)
 
 Suite completa de testes automatizados com cobertura rigorosa de regressão:
 - Localização: `components\tests\AefosComponentsTests.dpr`
-- 28 Cenários de teste integrados:
+- 29 Cenários de teste integrados:
   1. `Test 1`: Handshake, ping, unknown method, parse error...
   2. `Test 2`: TAefosMCPToolSet + validation + exceptions...
   3. `Test 3`: Component lifecycle safety (both destruction orders)...
@@ -1296,11 +1344,12 @@ Suite completa de testes automatizados com cobertura rigorosa de regressão:
   26. `Test 28`: Origin allowlist, per-session permissions, and Principal propagation...
   27. `Test 29`: JSON string vs number, caller-scoped RequirePriorTool, and network binding guard...
   28. `Test 30`: Stdio transport (framing, UTF-8, auth, stop, real child process, provisioning)...
+  29. `Test 31`: Tool results (multiple contents, audio, links, structured content, output schema, annotations)...
 
 #### Totais Provados e Medidos em Teste
 
-- **Delphi 13 e Delphi 12 (Win32)**: **940/940** asserções aprovadas.
-- **FPC 3.2.2 i386 e x86_64**: **940/940** asserções aprovadas.
+- **Delphi 13 e Delphi 12 (Win32)**: **1058/1058** asserções aprovadas.
+- **FPC 3.2.2 i386 e x86_64**: **1058/1058** asserções aprovadas.
 
 ---
 

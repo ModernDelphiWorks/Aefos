@@ -13,11 +13,13 @@ uses
   WinSock2,
   db,
   bufdataset,
+  base64,
   {$ELSE}
   Winapi.Windows,
   Winapi.WinSock2,
   Data.DB,
   FireDAC.Comp.Client,
+  System.NetEncoding,
   {$ENDIF}
   Aefos.Compat.Json,
   Aefos.Comp.MCP.Types,
@@ -7758,9 +7760,668 @@ begin
   end;
 end;
 
+type
+  TTest31PlainTool = class(TInterfacedObject, IAefosMCPTool)
+  private
+    FName: string;
+  public
+    constructor Create(const AName: string);
+    function GetName: string;
+    function GetDescription: string;
+    function BuildInputSchema: TJSONObject;
+    function Execute(const AParams: TJSONObject;
+      const AContext: IAefosMCPToolContext): TAefosMCPToolResult;
+  end;
+
+  TTest31Host = class
+  public
+    Mode: string;
+    procedure OnTool(Sender: TObject; const AParams: TJSONObject;
+      const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+  end;
+
+constructor TTest31PlainTool.Create(const AName: string);
+begin
+  inherited Create;
+  FName := AName;
+end;
+
+function TTest31PlainTool.GetName: string;
+begin
+  Result := FName;
+end;
+
+function TTest31PlainTool.GetDescription: string;
+begin
+  Result := 'Plain custom tool';
+end;
+
+function TTest31PlainTool.BuildInputSchema: TJSONObject;
+begin
+  Result := TJSONObject.Create;
+  Result.AddPair('type', 'object');
+  Result.AddPair('properties', TJSONObject.Create);
+end;
+
+function TTest31PlainTool.Execute(const AParams: TJSONObject;
+  const AContext: IAefosMCPToolContext): TAefosMCPToolResult;
+begin
+  Result := TAefosMCPToolResult.Text('ok');
+end;
+
+procedure TTest31Host.OnTool(Sender: TObject; const AParams: TJSONObject;
+  const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+var
+  LBytes200: TBytes;
+  LIdx: Integer;
+begin
+  if Mode = 'text' then
+    AResult := TAefosMCPToolResult.Text('hello')
+  else if Mode = 'json' then
+    AResult := TAefosMCPToolResult.Json('{"a":1}')
+  else if Mode = 'error' then
+    AResult := TAefosMCPToolResult.Error('boom')
+  else if Mode = 'image_only' then
+    AResult := TAefosMCPToolResult.Image('AAAA', 'image/jpeg')
+  else if Mode = 'image_and_text' then
+  begin
+    AResult := TAefosMCPToolResult.Image('BBBB');
+    AResult.Content := 'caption';
+  end
+  else if Mode = 'empty' then
+    AResult := TAefosMCPToolResult.Text('')
+  else if Mode = 'hand_filled' then
+  begin
+    AResult.Content := 'manual';
+    AResult.IsError := True;
+  end
+  else if Mode = 'rich' then
+  begin
+    SetLength(LBytes200, 200);
+    for LIdx := 0 to 199 do
+      LBytes200[LIdx] := Byte((LIdx * 7 + 13) and $FF);
+    AResult := TAefosMCPToolResult.Text('header');
+    AResult.AddImage(LBytes200, 'image/png');
+    AResult.AddAudio('UklGRg==');
+    AResult.AddResourceLink('erp://doc/1', 'Doc1');
+    AResult.AddEmbeddedText('erp://note/1', 'note body');
+    AResult.AddEmbeddedBlob('erp://bin/1', 'AQID', 'application/pdf');
+  end
+  else if Mode = 'structured' then
+    AResult := TAefosMCPToolResult.Structured('{"city":"S' + #$00E3 + 'o Paulo","nested":{"ok":true}}')
+  else if Mode = 'done_structured' then
+    AResult := TAefosMCPJson.Build
+      .Add('city', 'S' + #$00E3 + 'o Paulo')
+      .BeginObject('nested').Add('ok', True).EndObject
+      .DoneStructured
+  else if Mode = 'error_structured' then
+  begin
+    AResult := TAefosMCPToolResult.Error('partial failure');
+    AResult.StructuredJson := '{"code":42}';
+  end
+  else if Mode = 'hand_array' then
+  begin
+    AResult := TAefosMCPToolResult.Text('x');
+    AResult.StructuredJson := '[1]';
+  end
+  else if Mode = 'out_valid_plain_json' then
+    AResult := TAefosMCPToolResult.Json('{"id":10}')
+  else if Mode = 'out_missing_req' then
+    AResult := TAefosMCPToolResult.Json('{"note":"only optional"}')
+  else if Mode = 'out_wrong_type' then
+    AResult := TAefosMCPToolResult.Json('{"id":"not-an-int"}')
+  else if Mode = 'out_plain_text' then
+    AResult := TAefosMCPToolResult.Text('not json')
+  else if Mode = 'out_is_error_text_item' then
+  begin
+    AResult := TAefosMCPToolResult.Text('');
+    AResult.IsError := True;
+    AResult.AddText('error from item');
+  end;
+end;
+
+function DecodeBase64ToBytes(const AB64: string): TBytes;
+{$IFDEF FPC}
+var
+  LRaw: RawByteString;
+begin
+  if AB64 = '' then
+  begin
+    SetLength(Result, 0);
+    Exit;
+  end;
+  LRaw := DecodeStringBase64(AnsiString(AB64));
+  SetLength(Result, Length(LRaw));
+  if Length(LRaw) > 0 then
+    Move(LRaw[1], Result[0], Length(LRaw));
+end;
+{$ELSE}
+begin
+  Result := TNetEncoding.Base64.DecodeStringToBytes(AB64);
+end;
+{$ENDIF}
+
+procedure Test31_ToolResults;
+var
+  LServer: TAefosMCPServer;
+  LToolSet: TAefosMCPToolSet;
+  LHarness: TTestHarness;
+  LHost: TTest31Host;
+  LRespStr: string;
+  LResp: TJSONValue;
+  LResultObj: TJSONObject;
+  LContentArr: TJSONArray;
+  LItemObj: TJSONObject;
+  LToolsArr: TJSONArray;
+  LToolObj: TJSONObject;
+  LAnnObj: TJSONObject;
+  LOutSchema: TJSONObject;
+  LInSchema: TJSONObject;
+  LRes1, LRes2: TAefosMCPToolResult;
+  LBytes200, LDecoded: TBytes;
+  LB64: string;
+  LIdx: Integer;
+  LRaised: Boolean;
+  LObjVal: TJSONObject;
+  LParsedText: TJSONValue;
+  LItemSrc, LItemDst: TAefosMCPToolItem;
+  LOutParam: TAefosMCPParamItem;
+  LOutSet, LInSet: TAefosMCPToolSet;
+  LStream: TMemoryStream;
+  LPlainTool: IAefosMCPTool;
+
+  function CallTool(const AName: string): TJSONValue;
+  var
+    LFrame: string;
+  begin
+    LFrame := Format('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"%s","arguments":{}}}', [AName]);
+    LRespStr := LServer.ProcessFrame(LFrame);
+    Result := TJSONObject.ParseJSONValue(LRespStr);
+  end;
+
+  function FindListedTool(const ATools: TJSONArray; const AName: string): TJSONObject;
+  var
+    J: Integer;
+    LO: TJSONObject;
+  begin
+    Result := nil;
+    for J := 0 to ATools.Count - 1 do
+    begin
+      if ATools.Items[J] is TJSONObject then
+      begin
+        LO := TJSONObject(ATools.Items[J]);
+        if LO.GetString('name', '') = AName then
+          Exit(LO);
+      end;
+    end;
+  end;
+
+begin
+  WriteLn('Running Test 31: Tool results, structured content, output schema, annotations...');
+  LHost := TTest31Host.Create;
+  LHarness := TTestHarness.Create;
+  LServer := TAefosMCPServer.Create(nil);
+  LToolSet := TAefosMCPToolSet.Create(nil);
+  try
+    LServer.OnAudit := LHarness.OnAudit;
+    LToolSet.Server := LServer;
+    LToolSet.Fluent
+      .Add('t_legacy', 'Legacy tool')
+        .Execute(LHost.OnTool)
+      .Add('t_out', 'Output schema tool')
+        .Title('Output Tool')
+        .Param('q', 'Query').Optional
+        .Output('id', 'Record id').AsInteger
+        .Output('note', 'Optional note').Optional
+        .Risk(mrlReadOnly)
+        .Idempotent
+        .OpenWorld(False)
+        .Execute(LHost.OnTool)
+      .Add('t_write', 'Write tool')
+        .Risk(mrlWrite)
+        .Execute(LHost.OnTool)
+      .Add('t_destr', 'Destructive tool')
+        .Risk(mrlDestructive)
+        .Execute(LHost.OnTool)
+      .Add('t_admin', 'Admin tool')
+        .Risk(mrlAdmin)
+        .Execute(LHost.OnTool);
+
+    // 31a: Old fields
+    LHost.Mode := 'text';
+    LResp := CallTool('t_legacy');
+    try
+      LResultObj := LResp.GetObject('result');
+      AssertTrue(Assigned(LResultObj), '31a: text result object');
+      AssertTrue(not Assigned(LResultObj.GetValue('structuredContent')), '31a: no structuredContent for Text');
+      AssertEquals('hello', LResp.GetString('result.content[0].text', ''), '31a: text content');
+      AssertEquals('text', LResp.GetString('result.content[0].type', ''), '31a: text type');
+      AssertTrue(not LResp.GetBoolean('result.isError', True), '31a: isError false');
+    finally
+      LResp.Free;
+    end;
+
+    LHost.Mode := 'json';
+    LResp := CallTool('t_legacy');
+    try
+      AssertTrue(not Assigned(LResp.GetObject('result').GetValue('structuredContent')),
+        '31a: no structuredContent for Json without schema');
+      AssertEquals('{"a":1}', LResp.GetString('result.content[0].text', ''), '31a: json text');
+    finally
+      LResp.Free;
+    end;
+
+    LHost.Mode := 'error';
+    LResp := CallTool('t_legacy');
+    try
+      AssertTrue(LResp.GetBoolean('result.isError', False), '31a: error isError true');
+      AssertEquals('boom', LResp.GetString('result.content[0].text', ''), '31a: error text');
+    finally
+      LResp.Free;
+    end;
+
+    LHost.Mode := 'image_only';
+    LResp := CallTool('t_legacy');
+    try
+      LContentArr := LResp.GetArray('result.content');
+      AssertEqualsInt(1, LContentArr.Count, '31a: image alone count=1');
+      AssertEquals('image', LResp.GetString('result.content[0].type', ''), '31a: image type');
+      AssertEquals('AAAA', LResp.GetString('result.content[0].data', ''), '31a: image data');
+      AssertEquals('image/jpeg', LResp.GetString('result.content[0].mimeType', ''), '31a: image mime');
+    finally
+      LResp.Free;
+    end;
+
+    LHost.Mode := 'image_and_text';
+    LResp := CallTool('t_legacy');
+    try
+      LContentArr := LResp.GetArray('result.content');
+      AssertEqualsInt(2, LContentArr.Count, '31a: image+text count=2');
+      AssertEquals('image', LResp.GetString('result.content[0].type', ''), '31a: image first');
+      AssertEquals('text', LResp.GetString('result.content[1].type', ''), '31a: text second');
+      AssertEquals('caption', LResp.GetString('result.content[1].text', ''), '31a: caption text');
+    finally
+      LResp.Free;
+    end;
+
+    LHost.Mode := 'empty';
+    LResp := CallTool('t_legacy');
+    try
+      LContentArr := LResp.GetArray('result.content');
+      AssertEqualsInt(1, LContentArr.Count, '31a: empty result has 1 text item');
+      AssertEquals('text', LResp.GetString('result.content[0].type', ''), '31a: empty item type');
+      AssertEquals('', LResp.GetString('result.content[0].text', 'x'), '31a: empty item text');
+    finally
+      LResp.Free;
+    end;
+
+    LHost.Mode := 'hand_filled';
+    LResp := CallTool('t_legacy');
+    try
+      AssertTrue(LResp.GetBoolean('result.isError', False), '31a: hand filled isError');
+      AssertEquals('manual', LResp.GetString('result.content[0].text', ''), '31a: hand filled content');
+    finally
+      LResp.Free;
+    end;
+
+    // 31b: Rich multi-content + base64 200 bytes + record copy isolation
+    LHost.Mode := 'rich';
+    LResp := CallTool('t_legacy');
+    try
+      LContentArr := LResp.GetArray('result.content');
+      AssertEqualsInt(6, LContentArr.Count, '31b: 6 content items');
+      AssertEquals('text', LResp.GetString('result.content[0].type', ''), '31b: [0] text');
+      AssertEquals('header', LResp.GetString('result.content[0].text', ''), '31b: [0] text value');
+
+      AssertEquals('image', LResp.GetString('result.content[1].type', ''), '31b: [1] image');
+      AssertEquals('image/png', LResp.GetString('result.content[1].mimeType', ''), '31b: [1] image mime');
+      LB64 := LResp.GetString('result.content[1].data', '');
+      AssertTrue((Pos(#10, LB64) = 0) and (Pos(#13, LB64) = 0), '31b: base64 has no line breaks');
+      SetLength(LBytes200, 200);
+      for LIdx := 0 to 199 do
+        LBytes200[LIdx] := Byte((LIdx * 7 + 13) and $FF);
+      LDecoded := DecodeBase64ToBytes(LB64);
+      AssertEqualsInt(200, Length(LDecoded), '31b: decoded 200 bytes length');
+      for LIdx := 0 to 199 do
+      begin
+        if LDecoded[LIdx] <> LBytes200[LIdx] then
+        begin
+          AssertTrue(False, Format('31b: byte mismatch at %d', [LIdx]));
+          Break;
+        end;
+      end;
+
+      AssertEquals('audio', LResp.GetString('result.content[2].type', ''), '31b: [2] audio');
+      AssertEquals('UklGRg==', LResp.GetString('result.content[2].data', ''), '31b: [2] audio data');
+      AssertEquals('audio/wav', LResp.GetString('result.content[2].mimeType', ''), '31b: [2] audio default mime');
+
+      LItemObj := TJSONObject(LContentArr.Items[3]);
+      AssertEquals('resource_link', LItemObj.GetString('type', ''), '31b: [3] resource_link');
+      AssertEquals('erp://doc/1', LItemObj.GetString('uri', ''), '31b: [3] uri');
+      AssertEquals('Doc1', LItemObj.GetString('name', ''), '31b: [3] name');
+      AssertTrue(not Assigned(LItemObj.GetValue('title')), '31b: [3] empty title omitted');
+      AssertTrue(not Assigned(LItemObj.GetValue('description')), '31b: [3] empty description omitted');
+      AssertTrue(not Assigned(LItemObj.GetValue('mimeType')), '31b: [3] empty mimeType omitted');
+
+      AssertEquals('resource', LResp.GetString('result.content[4].type', ''), '31b: [4] embedded text');
+      AssertEquals('erp://note/1', LResp.GetString('result.content[4].resource.uri', ''), '31b: [4] uri');
+      AssertEquals('text/plain', LResp.GetString('result.content[4].resource.mimeType', ''), '31b: [4] mime');
+      AssertEquals('note body', LResp.GetString('result.content[4].resource.text', ''), '31b: [4] text');
+
+      AssertEquals('resource', LResp.GetString('result.content[5].type', ''), '31b: [5] embedded blob');
+      AssertEquals('erp://bin/1', LResp.GetString('result.content[5].resource.uri', ''), '31b: [5] uri');
+      AssertEquals('application/pdf', LResp.GetString('result.content[5].resource.mimeType', ''), '31b: [5] mime');
+      AssertEquals('AQID', LResp.GetString('result.content[5].resource.blob', ''), '31b: [5] blob');
+    finally
+      LResp.Free;
+    end;
+
+    LRes1 := TAefosMCPToolResult.Text('a');
+    LRes1.AddText('one');
+    LRes2 := LRes1;
+    LRes2.AddText('two');
+    AssertEqualsInt(1, Length(LRes1.Items), '31b: original record keeps 1 item after copy append');
+    AssertEqualsInt(2, Length(LRes2.Items), '31b: copied record has 2 items');
+
+    // 31c: Validation exceptions
+    LRaised := False;
+    try
+      LRes1.AddResourceLink('', 'n');
+    except
+      on E: EAefosMCPInvalidParams do LRaised := True;
+    end;
+    AssertTrue(LRaised, '31c: empty uri in link raises');
+
+    LRaised := False;
+    try
+      LRes1.AddResourceLink('erp://x', '');
+    except
+      on E: EAefosMCPInvalidParams do LRaised := True;
+    end;
+    AssertTrue(LRaised, '31c: empty name in link raises');
+
+    LRaised := False;
+    try
+      TAefosMCPToolResult.Structured('[1]');
+    except
+      on E: EAefosMCPInvalidParams do LRaised := True;
+    end;
+    AssertTrue(LRaised, '31c: Structured("[1]") raises');
+
+    LRaised := False;
+    try
+      TAefosMCPToolResult.Structured('abc');
+    except
+      on E: EAefosMCPInvalidParams do LRaised := True;
+    end;
+    AssertTrue(LRaised, '31c: Structured("abc") raises');
+
+    LRaised := False;
+    try
+      TAefosMCPToolResult.Structured('');
+    except
+      on E: EAefosMCPInvalidParams do LRaised := True;
+    end;
+    AssertTrue(LRaised, '31c: Structured("") raises');
+
+    LObjVal := nil;
+    LRaised := False;
+    try
+      TAefosMCPToolResult.Structured(LObjVal);
+    except
+      on E: EAefosMCPInvalidParams do LRaised := True;
+    end;
+    AssertTrue(LRaised, '31c: Structured(nil) raises');
+
+    // 31d: Structured, DoneStructured, isError with StructuredJson
+    LHost.Mode := 'structured';
+    LResp := CallTool('t_legacy');
+    try
+      AssertEquals('S' + #$00E3 + 'o Paulo', LResp.GetString('result.structuredContent.city', ''),
+        '31d: structuredContent accent intact');
+      AssertTrue(LResp.GetBoolean('result.structuredContent.nested.ok', False),
+        '31d: structuredContent nested value');
+      LParsedText := TJSONObject.ParseJSONValue(LResp.GetString('result.content[0].text', ''));
+      try
+        AssertTrue(LParsedText is TJSONObject, '31d: text copy is JSON object');
+        AssertEquals('S' + #$00E3 + 'o Paulo', LParsedText.GetString('city', ''),
+          '31d: text copy city matches');
+      finally
+        LParsedText.Free;
+      end;
+    finally
+      LResp.Free;
+    end;
+
+    LHost.Mode := 'done_structured';
+    LResp := CallTool('t_legacy');
+    try
+      AssertEquals('S' + #$00E3 + 'o Paulo', LResp.GetString('result.structuredContent.city', ''),
+        '31d: DoneStructured city');
+      AssertTrue(LResp.GetBoolean('result.structuredContent.nested.ok', False),
+        '31d: DoneStructured nested.ok');
+    finally
+      LResp.Free;
+    end;
+
+    LHost.Mode := 'error_structured';
+    LResp := CallTool('t_legacy');
+    try
+      AssertTrue(LResp.GetBoolean('result.isError', False), '31d: error_structured isError');
+      AssertEqualsInt(42, LResp.GetInteger('result.structuredContent.code', 0),
+        '31d: error_structured still sends structuredContent');
+    finally
+      LResp.Free;
+    end;
+
+    // A hand-filled StructuredJson that is not an object, with and without schema
+    for LIdx := 0 to 1 do
+    begin
+      LHost.Mode := 'hand_array';
+      LHarness.AuditEntries.Clear;
+      if LIdx = 0 then
+        LResp := CallTool('t_legacy')
+      else
+        LResp := CallTool('t_out');
+      try
+        AssertEqualsInt(AEFOS_MCP_ERR_INTERNAL, LResp.GetInteger('error.code', 0),
+          '31d: structured content that is not an object -> -32603');
+        AssertEqualsInt(1, LHarness.AuditEntries.Count,
+          '31d: one audit record for a non-object structured content');
+      finally
+        LResp.Free;
+      end;
+    end;
+
+    // 31e: Output schema validation & audit & execution history
+    LHost.Mode := 'out_valid_plain_json';
+    LResp := CallTool('t_out');
+    try
+      AssertEqualsInt(10, LResp.GetInteger('result.structuredContent.id', 0),
+        '31e: plain Json promoted to structuredContent when schema present, optional absent ok');
+    finally
+      LResp.Free;
+    end;
+
+    LServer.Engine.ResetExecutionHistory;
+    LHarness.AuditEntries.Clear;
+    LHost.Mode := 'out_missing_req';
+    LResp := CallTool('t_out');
+    try
+      AssertEqualsInt(AEFOS_MCP_ERR_INTERNAL, LResp.GetInteger('error.code', 0),
+        '31e: missing required output field -> -32603');
+      AssertTrue((Pos('t_out', LResp.GetString('error.message', '')) > 0) and
+        (Pos('was executed', LResp.GetString('error.message', '')) > 0),
+        '31e: error mentions tool name and was executed');
+      AssertTrue(LServer.Engine.HasToolBeenExecuted('t_out'),
+        '31e: tool execution history recorded');
+      AssertEqualsInt(1, LHarness.AuditEntries.Count, '31e: exactly one audit record');
+      AssertTrue(not LHarness.AuditEntries[0].Success, '31e: audit Success=False');
+    finally
+      LResp.Free;
+    end;
+
+    LHarness.AuditEntries.Clear;
+    LHost.Mode := 'out_wrong_type';
+    LResp := CallTool('t_out');
+    try
+      AssertEqualsInt(AEFOS_MCP_ERR_INTERNAL, LResp.GetInteger('error.code', 0),
+        '31e: wrong type output field -> -32603');
+      AssertEqualsInt(1, LHarness.AuditEntries.Count, '31e: one audit record on wrong type');
+      AssertTrue(not LHarness.AuditEntries[0].Success, '31e: audit Success=False on wrong type');
+    finally
+      LResp.Free;
+    end;
+
+    LHost.Mode := 'out_plain_text';
+    LResp := CallTool('t_out');
+    try
+      AssertEqualsInt(AEFOS_MCP_ERR_INTERNAL, LResp.GetInteger('error.code', 0),
+        '31e: plain text against output schema -> -32603');
+    finally
+      LResp.Free;
+    end;
+
+    LHarness.AuditEntries.Clear;
+    LHost.Mode := 'out_is_error_text_item';
+    LResp := CallTool('t_out');
+    try
+      AssertTrue(LResp.GetBoolean('result.isError', False), '31e: isError bypasses output schema');
+      AssertEqualsInt(1, LHarness.AuditEntries.Count, '31e: one audit record for isError');
+      AssertEquals('error from item', LHarness.AuditEntries[0].ErrorMessage,
+        '31e: audit ErrorMessage from first mckText item');
+    finally
+      LResp.Free;
+    end;
+
+    // 31f & 31g: Annotations, outputSchema in tools/list, inputSchema separation, custom tool, Assign, streaming
+    LPlainTool := TTest31PlainTool.Create('t_plain_custom');
+    LServer.RegisterTool(LPlainTool);
+
+    LRespStr := LServer.ProcessFrame('{"jsonrpc":"2.0","id":2,"method":"tools/list"}');
+    LResp := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      LToolsArr := LResp.GetArray('result.tools');
+      LToolObj := FindListedTool(LToolsArr, 't_legacy');
+      AssertTrue(Assigned(LToolObj), '31f: t_legacy listed');
+      AssertTrue(not Assigned(LToolObj.GetValue('annotations')), '31f: undeclared risk -> no annotations');
+
+      LToolObj := FindListedTool(LToolsArr, 't_out');
+      AssertTrue(Assigned(LToolObj), '31f: t_out listed');
+      AssertEquals('Output Tool', LToolObj.GetString('title', ''), '31f: title present');
+      LOutSchema := LToolObj.GetObject('outputSchema');
+      AssertTrue(Assigned(LOutSchema), '31f: outputSchema present');
+      AssertTrue(Assigned(LOutSchema.GetObject('properties').GetValue('id')), '31f: outputSchema has id');
+      LInSchema := LToolObj.GetObject('inputSchema');
+      AssertTrue(not Assigned(LInSchema.GetObject('properties').GetValue('id')),
+        '31g: inputSchema never contains output fields');
+      AssertTrue(Assigned(LInSchema.GetObject('properties').GetValue('q')),
+        '31g: inputSchema has input param q');
+
+      LAnnObj := LToolObj.GetObject('annotations');
+      AssertTrue(Assigned(LAnnObj), '31f: t_out annotations present');
+      AssertTrue(LAnnObj.GetBoolean('readOnlyHint', False), '31f: mrlReadOnly readOnlyHint=true');
+      AssertTrue(not LAnnObj.GetBoolean('destructiveHint', True), '31f: mrlReadOnly destructiveHint=false');
+      AssertTrue(LAnnObj.GetBoolean('idempotentHint', False), '31f: idempotentHint=true');
+      AssertTrue(not LAnnObj.GetBoolean('openWorldHint', True), '31f: openWorldHint=false');
+
+      LToolObj := FindListedTool(LToolsArr, 't_write');
+      LAnnObj := LToolObj.GetObject('annotations');
+      AssertTrue(not LAnnObj.GetBoolean('readOnlyHint', True), '31f: mrlWrite readOnlyHint=false');
+      AssertTrue(not LAnnObj.GetBoolean('destructiveHint', True), '31f: mrlWrite destructiveHint=false');
+
+      LToolObj := FindListedTool(LToolsArr, 't_destr');
+      LAnnObj := LToolObj.GetObject('annotations');
+      AssertTrue(not LAnnObj.GetBoolean('readOnlyHint', True), '31f: mrlDestructive readOnlyHint=false');
+      AssertTrue(LAnnObj.GetBoolean('destructiveHint', False), '31f: mrlDestructive destructiveHint=true');
+
+      LToolObj := FindListedTool(LToolsArr, 't_admin');
+      LAnnObj := LToolObj.GetObject('annotations');
+      AssertTrue(not LAnnObj.GetBoolean('readOnlyHint', True), '31f: mrlAdmin readOnlyHint=false');
+      AssertTrue(LAnnObj.GetBoolean('destructiveHint', False), '31f: mrlAdmin destructiveHint=true');
+
+      LToolObj := FindListedTool(LToolsArr, 't_plain_custom');
+      AssertTrue(Assigned(LToolObj), '31f: custom tool listed');
+      AssertTrue(not Assigned(LToolObj.GetValue('annotations')), '31f: custom tool without SetToolRiskLevel has no annotations');
+    finally
+      LResp.Free;
+    end;
+
+    LServer.SetToolRiskLevel('t_plain_custom', mrlDestructive);
+    LRespStr := LServer.ProcessFrame('{"jsonrpc":"2.0","id":3,"method":"tools/list"}');
+    LResp := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      LToolObj := FindListedTool(LResp.GetArray('result.tools'), 't_plain_custom');
+      LAnnObj := LToolObj.GetObject('annotations');
+      AssertTrue(Assigned(LAnnObj), '31f: custom tool after SetToolRiskLevel has annotations');
+      AssertTrue(not LAnnObj.GetBoolean('readOnlyHint', True), '31f: custom tool readOnlyHint=false');
+      AssertTrue(LAnnObj.GetBoolean('destructiveHint', False), '31f: custom tool destructiveHint=true');
+    finally
+      LResp.Free;
+    end;
+
+    // Assign preserves metadata
+    LItemSrc := LToolSet.Tools.FindByName('t_out');
+    LItemDst := TAefosMCPToolItem.Create(nil);
+    try
+      LItemDst.Assign(LItemSrc);
+      AssertEquals('Output Tool', LItemDst.Title, '31f: Assign keeps Title');
+      AssertTrue(LItemDst.RiskDeclared, '31f: Assign keeps RiskDeclared');
+      AssertTrue(LItemDst.Idempotent, '31f: Assign keeps Idempotent');
+      AssertTrue(not LItemDst.OpenWorld, '31f: Assign keeps OpenWorld');
+      AssertEqualsInt(2, LItemDst.OutputParams.Count, '31f: Assign keeps OutputParams');
+    finally
+      LItemDst.Free;
+    end;
+
+    // Streaming round trip
+    RegisterClasses([TAefosMCPToolSet, TAefosMCPToolItem, TAefosMCPParamItem]);
+    LStream := TMemoryStream.Create;
+    LOutSet := TAefosMCPToolSet.Create(nil);
+    LInSet := TAefosMCPToolSet.Create(nil);
+    try
+      LItemSrc := LOutSet.Tools.Add;
+      LItemSrc.Name := 'explicit_ro';
+      LItemSrc.RiskLevel := mrlReadOnly;
+      LItemSrc.OpenWorld := False;
+      LOutParam := LItemSrc.OutputParams.Add;
+      LOutParam.Name := 'id';
+      LOutParam.ParamType := mptInteger;
+
+      LItemSrc := LOutSet.Tools.Add;
+      LItemSrc.Name := 'untouched';
+
+      LStream.WriteComponent(LOutSet);
+      LStream.Position := 0;
+      LStream.ReadComponent(LInSet);
+
+      AssertEqualsInt(2, LInSet.Tools.Count, '31f: streamed 2 tools');
+      AssertEquals('explicit_ro', LInSet.Tools[0].Name, '31f: streamed tool 0 name');
+      AssertTrue(LInSet.Tools[0].RiskDeclared, '31f: streamed explicit mrlReadOnly stays declared');
+      AssertTrue(LInSet.Tools[0].RiskLevel = mrlReadOnly, '31f: streamed RiskLevel=mrlReadOnly');
+      AssertTrue(not LInSet.Tools[0].OpenWorld, '31f: streamed OpenWorld=False');
+      AssertEqualsInt(1, LInSet.Tools[0].OutputParams.Count, '31f: streamed OutputParams count');
+      AssertEquals('id', LInSet.Tools[0].OutputParams[0].Name, '31f: streamed OutputParam name');
+      AssertTrue(LInSet.Tools[0].OutputParams[0].ParamType = mptInteger, '31f: streamed OutputParam type');
+
+      AssertEquals('untouched', LInSet.Tools[1].Name, '31f: streamed tool 1 name');
+      AssertTrue(not LInSet.Tools[1].RiskDeclared, '31f: streamed untouched stays undeclared');
+    finally
+      LInSet.Free;
+      LOutSet.Free;
+      LStream.Free;
+    end;
+  finally
+    LToolSet.Free;
+    LServer.Free;
+    LHarness.Free;
+    LHost.Free;
+  end;
+end;
+
 function TestCaseCount: Integer;
 begin
-  Result := 28;
+  Result := 29;
 end;
 
 function TestCaseName(const AIndex: Integer): string;
@@ -7794,6 +8455,7 @@ begin
     25: Result := 'Test 28: Origin allowlist, per-session permissions, and Principal propagation...';
     26: Result := 'Test 29: JSON string vs number, caller-scoped RequirePriorTool, and network binding guard...';
     27: Result := 'Test 30: Stdio transport (framing, UTF-8, auth, lifecycle, marshal, provision, child process)...';
+    28: Result := 'Test 31: Tool results (multiple contents, audio, links, structured content, output schema, annotations)...';
   else
     Result := '';
   end;
@@ -7830,6 +8492,7 @@ begin
     25: Result := Test28_OriginSessionPrincipal;
     26: Result := Test29_CallerScopeAndExposure;
     27: Result := Test30_StdioTransport;
+    28: Result := Test31_ToolResults;
   else
     Result := nil;
   end;

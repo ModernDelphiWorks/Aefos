@@ -10441,6 +10441,7 @@ begin
   Result.Principal := '';
   Result.Transport := ATransport;
   Result.ProtocolVersionHeader := AProtocolVersionHeader;
+  Result.Scopes := '';
 end;
 
 procedure Test35_Protocol2026;
@@ -10916,9 +10917,814 @@ begin
   end;
 end;
 
+type
+  TTestScopesHost = class
+  public
+    AuditEntries: TList<TAefosMCPAuditEntry>;
+    AddAdminForAna: Boolean;
+    GiveSalesToAll: Boolean;
+    constructor Create;
+    destructor Destroy; override;
+    procedure OnSimpleTool(Sender: TObject; const AParams: TJSONObject;
+      const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+    procedure OnContextTool(Sender: TObject; const AParams: TJSONObject;
+      const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+    procedure OnAudit(Sender: TObject; const AEntry: TAefosMCPAuditEntry);
+    procedure OnTplRead(Sender: TObject; const AContext: IAefosMCPToolContext;
+      var AContent: string);
+    procedure OnResolveScopes(Sender: TObject; const ARequest: TAefosMCPRequestContext;
+      const APrincipal: string; var AScopes: string);
+  end;
+
+constructor TTestScopesHost.Create;
+begin
+  inherited Create;
+  AuditEntries := TList<TAefosMCPAuditEntry>.Create;
+  AddAdminForAna := False;
+  GiveSalesToAll := False;
+end;
+
+destructor TTestScopesHost.Destroy;
+begin
+  FreeAndNil(AuditEntries);
+  inherited Destroy;
+end;
+
+procedure TTestScopesHost.OnTplRead(Sender: TObject; const AContext: IAefosMCPToolContext;
+  var AContent: string);
+begin
+  AContent := 'tpl-read';
+end;
+
+procedure TTestScopesHost.OnSimpleTool(Sender: TObject; const AParams: TJSONObject;
+  const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+begin
+  AResult := TAefosMCPToolResult.Text('ok');
+end;
+
+procedure TTestScopesHost.OnContextTool(Sender: TObject; const AParams: TJSONObject;
+  const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+var
+  LScopesIntf: IAefosMCPToolContextScopes;
+  LHasAdmin: Boolean;
+  LHeld: string;
+begin
+  LHeld := '';
+  LHasAdmin := False;
+  if Supports(AContext, IAefosMCPToolContextScopes, LScopesIntf) then
+  begin
+    LHeld := LScopesIntf.GetScopes;
+    LHasAdmin := LScopesIntf.HasScope('admin');
+  end;
+  if LHasAdmin then
+    AResult := TAefosMCPToolResult.Text(LHeld + '|admin=true')
+  else
+    AResult := TAefosMCPToolResult.Text(LHeld + '|admin=false');
+end;
+
+procedure TTestScopesHost.OnAudit(Sender: TObject; const AEntry: TAefosMCPAuditEntry);
+begin
+  AuditEntries.Add(AEntry);
+end;
+
+procedure TTestScopesHost.OnResolveScopes(Sender: TObject;
+  const ARequest: TAefosMCPRequestContext; const APrincipal: string;
+  var AScopes: string);
+begin
+  if GiveSalesToAll then
+  begin
+    if AScopes = '' then
+      AScopes := 'sales'
+    else
+      AScopes := AScopes + ' sales';
+  end;
+  if AddAdminForAna and (APrincipal = 'ana') then
+  begin
+    if AScopes = '' then
+      AScopes := 'admin'
+    else
+      AScopes := AScopes + ' admin';
+  end;
+end;
+
+function ExtractToolNamesCsv(const AResponseJson: string): string;
+var
+  LVal: TJSONValue;
+  LObj: TJSONObject;
+  LRes: TJSONObject;
+  LArr: TJSONArray;
+  LIdx: Integer;
+  LItem: TJSONObject;
+  LName: string;
+begin
+  Result := '';
+  LVal := TJSONObject.ParseJSONValue(AResponseJson);
+  try
+    if not (LVal is TJSONObject) then
+      Exit;
+    LObj := TJSONObject(LVal);
+    if not LObj.TryGetObject('result', LRes) then
+      Exit;
+    if not LRes.TryGetArray('tools', LArr) then
+      Exit;
+    for LIdx := 0 to LArr.Count - 1 do
+    begin
+      if LArr.Items[LIdx] is TJSONObject then
+      begin
+        LItem := TJSONObject(LArr.Items[LIdx]);
+        if LItem.TryGetString('name', LName) then
+        begin
+          if Result <> '' then
+            Result := Result + ',';
+          Result := Result + LName;
+        end;
+      end;
+    end;
+  finally
+    LVal.Free;
+  end;
+end;
+
+procedure ExtractJsonError(const AResponseJson: string; out ACode: Integer;
+  out AMessage: string);
+var
+  LVal: TJSONValue;
+  LObj: TJSONObject;
+  LErr: TJSONObject;
+begin
+  ACode := 0;
+  AMessage := '';
+  LVal := TJSONObject.ParseJSONValue(AResponseJson);
+  try
+    if not (LVal is TJSONObject) then
+      Exit;
+    LObj := TJSONObject(LVal);
+    if LObj.TryGetObject('error', LErr) then
+    begin
+      LErr.TryGetInteger('code', ACode);
+      LErr.TryGetString('message', AMessage);
+    end;
+  finally
+    LVal.Free;
+  end;
+end;
+
+function ExtractFirstTextContent(const AResponseJson: string): string;
+var
+  LVal: TJSONValue;
+  LObj: TJSONObject;
+  LRes: TJSONObject;
+  LArr: TJSONArray;
+  LItem: TJSONObject;
+begin
+  Result := '';
+  LVal := TJSONObject.ParseJSONValue(AResponseJson);
+  try
+    if not (LVal is TJSONObject) then
+      Exit;
+    LObj := TJSONObject(LVal);
+    if not LObj.TryGetObject('result', LRes) then
+      Exit;
+    if LRes.TryGetArray('content', LArr) and (LArr.Count > 0) and
+       (LArr.Items[0] is TJSONObject) then
+    begin
+      LItem := TJSONObject(LArr.Items[0]);
+      LItem.TryGetString('text', Result);
+    end;
+  finally
+    LVal.Free;
+  end;
+end;
+
+function ExtractCacheScope(const AResponseJson: string): string;
+var
+  LVal: TJSONValue;
+  LObj: TJSONObject;
+  LRes: TJSONObject;
+begin
+  Result := '';
+  LVal := TJSONObject.ParseJSONValue(AResponseJson);
+  try
+    if not (LVal is TJSONObject) then
+      Exit;
+    LObj := TJSONObject(LVal);
+    if LObj.TryGetObject('result', LRes) then
+      LRes.TryGetString('cacheScope', Result);
+  finally
+    LVal.Free;
+  end;
+end;
+
+procedure Test36_Scopes;
+var
+  LServer: TAefosMCPServer;
+  LBaseServer: TAefosMCPServer;
+  LToolSet: TAefosMCPToolSet;
+  LBaseToolSet: TAefosMCPToolSet;
+  LPromptSet: TAefosMCPPromptSet;
+  LBasePromptSet: TAefosMCPPromptSet;
+  LResSet: TAefosMCPResourceSet;
+  LBaseResSet: TAefosMCPResourceSet;
+  LHost: TTestScopesHost;
+  LToolItem: TAefosMCPToolItem;
+  LParamItem: TAefosMCPParamItem;
+  LPromptItem: TAefosMCPPromptItem;
+  LArgItem: TAefosMCPPromptArgumentItem;
+  LResItem: TAefosMCPResourceItem;
+  LReqCtx: TAefosMCPRequestContext;
+  LResp1: string;
+  LResp2: string;
+  LErrCode1: Integer;
+  LErrCode2: Integer;
+  LErrMsg1: string;
+  LErrMsg2: string;
+  LJsonVal: TJSONValue;
+  LObj: TJSONObject;
+  LResObj: TJSONObject;
+  LArr: TJSONArray;
+  LItem: TJSONObject;
+  LPort: Word;
+  LUrl: string;
+  LHeaders: TArray<TAefosAIHeader>;
+  LHttpResp: TTestHttpResponse;
+  LUser: TAefosMCPUserItem;
+  LValServer: TAefosMCPServer;
+  LRaised: Boolean;
+  LInRead, LInWrite, LOutRead, LOutWrite: THandle;
+  LStdioTransport: TAefosMCPStdioTransport;
+  LReader: TStdioPipeReader;
+  LLine: string;
+  LWithHandler: Boolean;
+begin
+  WriteLn('Test 36: Per-user scopes...');
+
+  // (a) AefosMCPScopesSatisfied
+  AssertTrue(AefosMCPScopesSatisfied('', ''), '36a: empty required');
+  AssertTrue(AefosMCPScopesSatisfied('sales', ''), '36a: held sales, empty required');
+  AssertTrue(AefosMCPScopesSatisfied('*', 'sales admin'), '36a: wildcard satisfies all');
+  AssertTrue(AefosMCPScopesSatisfied('read *', 'write'), '36a: wildcard token in list');
+  AssertTrue(AefosMCPScopesSatisfied('a b', 'b a'), '36a: order independent');
+  AssertTrue(not AefosMCPScopesSatisfied('a', 'a b'), '36a: missing second token');
+  AssertTrue(not AefosMCPScopesSatisfied('sales', 'sales.write'), '36a: prefix does not match');
+  AssertTrue(not AefosMCPScopesSatisfied('sales.write', 'sales'), '36a: dotted does not match base');
+  AssertTrue(AefosMCPScopesSatisfied('a'#9'b'#13#10'c', 'c'#10'a'), '36a: tab/CR/LF separators');
+  AssertTrue(not AefosMCPScopesSatisfied('Sales', 'sales'), '36a: case sensitive');
+  AssertTrue(AefosMCPScopesSatisfied('  a   b  ', ' b   a '), '36a: extra spaces ignored');
+
+  LServer := TAefosMCPServer.Create(nil);
+  LToolSet := TAefosMCPToolSet.Create(nil);
+  LPromptSet := TAefosMCPPromptSet.Create(nil);
+  LResSet := TAefosMCPResourceSet.Create(nil);
+  LHost := TTestScopesHost.Create;
+  try
+    LServer.OnAudit := LHost.OnAudit;
+    LToolSet.Server := LServer;
+    LPromptSet.Server := LServer;
+    LResSet.Server := LServer;
+
+    LToolItem := LToolSet.Tools.Add;
+    LToolItem.Name := 'pub';
+    LToolItem.OnExecute := LHost.OnSimpleTool;
+
+    LToolItem := LToolSet.Tools.Add;
+    LToolItem.Name := 'sell';
+    LToolItem.RequiredScopes := 'sales';
+    LParamItem := LToolItem.Params.Add;
+    LParamItem.Name := 'qty';
+    LParamItem.ParamType := mptInteger;
+    LParamItem.Required := True;
+    LToolItem.OnExecute := LHost.OnSimpleTool;
+
+    LToolItem := LToolSet.Tools.Add;
+    LToolItem.Name := 'close';
+    LToolItem.RequiredScopes := 'sales admin';
+    LToolItem.OnExecute := LHost.OnContextTool;
+
+    // (b) tools/list filtering legacy and modern
+    LReqCtx := MakeEmptyReqCtx;
+    LReqCtx.Scopes := '';
+    AssertEquals('pub', ExtractToolNamesCsv(LServer.ProcessFrame('{"jsonrpc":"2.0","id":1,"method":"tools/list"}', LReqCtx)), '36b: legacy empty scopes');
+    AssertEquals('pub', ExtractToolNamesCsv(LServer.ProcessFrame(BuildModernFrame(2, 'tools/list'), LReqCtx)), '36b: modern empty scopes');
+
+    LReqCtx.Scopes := 'sales';
+    AssertEquals('pub,sell', ExtractToolNamesCsv(LServer.ProcessFrame('{"jsonrpc":"2.0","id":3,"method":"tools/list"}', LReqCtx)), '36b: legacy sales');
+    AssertEquals('pub,sell', ExtractToolNamesCsv(LServer.ProcessFrame(BuildModernFrame(4, 'tools/list'), LReqCtx)), '36b: modern sales');
+
+    LReqCtx.Scopes := 'admin sales';
+    AssertEquals('pub,sell,close', ExtractToolNamesCsv(LServer.ProcessFrame('{"jsonrpc":"2.0","id":5,"method":"tools/list"}', LReqCtx)), '36b: legacy admin sales');
+    AssertEquals('pub,sell,close', ExtractToolNamesCsv(LServer.ProcessFrame(BuildModernFrame(6, 'tools/list'), LReqCtx)), '36b: modern admin sales');
+
+    LReqCtx.Scopes := '*';
+    AssertEquals('pub,sell,close', ExtractToolNamesCsv(LServer.ProcessFrame('{"jsonrpc":"2.0","id":7,"method":"tools/list"}', LReqCtx)), '36b: legacy wildcard');
+    AssertEquals('pub,sell,close', ExtractToolNamesCsv(LServer.ProcessFrame(BuildModernFrame(8, 'tools/list'), LReqCtx)), '36b: modern wildcard');
+
+    // (c) tools/call of hidden tool: same code & message as unknown, before validation, audit recorded
+    LReqCtx.Scopes := '';
+    LHost.AuditEntries.Clear;
+    LResp1 := LServer.ProcessFrame('{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"sell","arguments":{"qty":"not_an_int"}}}', LReqCtx);
+    LResp2 := LServer.ProcessFrame('{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"sell_unknown","arguments":{}}}', LReqCtx);
+    ExtractJsonError(LResp1, LErrCode1, LErrMsg1);
+    ExtractJsonError(LResp2, LErrCode2, LErrMsg2);
+    AssertEqualsInt(LErrCode2, LErrCode1, '36c: legacy hidden tool same error code');
+    AssertEquals('Unknown tool: sell', LErrMsg1, '36c: legacy hidden tool message (no validation leak)');
+    AssertEqualsInt(1, LHost.AuditEntries.Count, '36c: audit recorded for hidden tool');
+    AssertTrue(not LHost.AuditEntries[0].Success, '36c: audit Success=False');
+    AssertEquals('Insufficient scope', LHost.AuditEntries[0].ErrorMessage, '36c: audit ErrorMessage');
+
+    LResp1 := LServer.ProcessFrame(BuildModernFrame(10, 'tools/call', '{"name":"sell","arguments":{}}'), LReqCtx);
+    LResp2 := LServer.ProcessFrame(BuildModernFrame(10, 'tools/call', '{"name":"sell_unknown","arguments":{}}'), LReqCtx);
+    ExtractJsonError(LResp1, LErrCode1, LErrMsg1);
+    ExtractJsonError(LResp2, LErrCode2, LErrMsg2);
+    AssertEqualsInt(LErrCode2, LErrCode1, '36c: modern hidden tool same error code');
+    AssertEquals('Unknown tool: sell', LErrMsg1, '36c: modern hidden tool message');
+
+    LReqCtx.Scopes := 'sales';
+    LResp1 := LServer.ProcessFrame('{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"sell","arguments":{"qty":5}}}', LReqCtx);
+    AssertEquals('ok', ExtractFirstTextContent(LResp1), '36c: sell succeeds with sales scope');
+
+    // (d) IAefosMCPToolContextScopes inside tool
+    LReqCtx.Scopes := 'sales admin';
+    LResp1 := LServer.ProcessFrame('{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"close","arguments":{}}}', LReqCtx);
+    AssertEquals('sales admin|admin=true', ExtractFirstTextContent(LResp1), '36d: tool reads GetScopes and HasScope');
+
+    // (e) Prompts & Resources
+    LPromptItem := LPromptSet.Prompts.Add;
+    LPromptItem.Name := 'vip_prompt';
+    LPromptItem.RequiredScopes := 'vip';
+    LPromptItem.Template := 'Hello {{who}}';
+    LArgItem := LPromptItem.Arguments.Add;
+    LArgItem.Name := 'who';
+    LArgItem.Required := True;
+
+    LResItem := LResSet.Resources.Add;
+    LResItem.Uri := 'erp://secret';
+    LResItem.Name := 'Secret';
+    LResItem.StaticContent := 'top-secret';
+    LResItem.RequiredScopes := 'sec';
+
+    LResItem := LResSet.Resources.Add;
+    // The set registers a template when Uri changes, so the read handler goes first.
+    LResItem.OnRead := LHost.OnTplRead;
+    LResItem.Uri := 'erp://tpl/{id}';
+    LResItem.Name := 'Tpl';
+    LResItem.StaticContent := 'tpl-ok';
+    LResItem.RequiredScopes := 'tpl';
+
+    LReqCtx.Scopes := '';
+    LResp1 := LServer.ProcessFrame('{"jsonrpc":"2.0","id":13,"method":"prompts/list"}', LReqCtx);
+    LJsonVal := TJSONObject.ParseJSONValue(LResp1);
+    try
+      AssertTrue((LJsonVal is TJSONObject) and TJSONObject(LJsonVal).TryGetObject('result', LResObj) and
+        LResObj.TryGetArray('prompts', LArr) and (LArr.Count = 0), '36e: hidden prompt absent from prompts/list');
+    finally
+      LJsonVal.Free;
+    end;
+
+    LResp1 := LServer.ProcessFrame('{"jsonrpc":"2.0","id":14,"method":"prompts/get","params":{"name":"vip_prompt","arguments":{}}}', LReqCtx);
+    LResp2 := LServer.ProcessFrame('{"jsonrpc":"2.0","id":14,"method":"prompts/get","params":{"name":"unknown_p","arguments":{}}}', LReqCtx);
+    ExtractJsonError(LResp1, LErrCode1, LErrMsg1);
+    ExtractJsonError(LResp2, LErrCode2, LErrMsg2);
+    AssertEqualsInt(LErrCode2, LErrCode1, '36e: hidden prompt same error code');
+    AssertEquals('Unknown prompt: vip_prompt', LErrMsg1, '36e: hidden prompt same message');
+
+    LResp1 := LServer.ProcessFrame('{"jsonrpc":"2.0","id":15,"method":"resources/list"}', LReqCtx);
+    LJsonVal := TJSONObject.ParseJSONValue(LResp1);
+    try
+      AssertTrue((LJsonVal is TJSONObject) and TJSONObject(LJsonVal).TryGetObject('result', LResObj) and
+        LResObj.TryGetArray('resources', LArr) and (LArr.Count = 0), '36e: hidden resource absent from resources/list');
+    finally
+      LJsonVal.Free;
+    end;
+
+    LResp1 := LServer.ProcessFrame('{"jsonrpc":"2.0","id":16,"method":"resources/templates/list"}', LReqCtx);
+    LJsonVal := TJSONObject.ParseJSONValue(LResp1);
+    try
+      AssertTrue((LJsonVal is TJSONObject) and TJSONObject(LJsonVal).TryGetObject('result', LResObj) and
+        LResObj.TryGetArray('resourceTemplates', LArr) and (LArr.Count = 0), '36e: hidden template absent from resources/templates/list');
+    finally
+      LJsonVal.Free;
+    end;
+
+    LResp1 := LServer.ProcessFrame('{"jsonrpc":"2.0","id":17,"method":"resources/read","params":{"uri":"erp://secret"}}', LReqCtx);
+    ExtractJsonError(LResp1, LErrCode1, LErrMsg1);
+    AssertEqualsInt(AEFOS_MCP_ERR_RESOURCE_NOT_FOUND, LErrCode1, '36e: legacy hidden resource -32003');
+    AssertEquals('Resource not found: erp://secret', LErrMsg1, '36e: hidden resource message');
+
+    LResp1 := LServer.ProcessFrame(BuildModernFrame(18, 'resources/read', '{"uri":"erp://secret"}'), LReqCtx);
+    ExtractJsonError(LResp1, LErrCode1, LErrMsg1);
+    AssertEqualsInt(AEFOS_MCP_ERR_INVALID_PARAMS, LErrCode1, '36e: modern hidden resource -32602');
+
+    LResp1 := LServer.ProcessFrame('{"jsonrpc":"2.0","id":19,"method":"resources/read","params":{"uri":"erp://tpl/42"}}', LReqCtx);
+    ExtractJsonError(LResp1, LErrCode1, LErrMsg1);
+    AssertEqualsInt(AEFOS_MCP_ERR_RESOURCE_NOT_FOUND, LErrCode1, '36e: legacy hidden template -32003');
+
+    LReqCtx.Scopes := 'vip sec tpl';
+    LResp1 := LServer.ProcessFrame('{"jsonrpc":"2.0","id":20,"method":"prompts/get","params":{"name":"vip_prompt","arguments":{"who":"World"}}}', LReqCtx);
+    LJsonVal := TJSONObject.ParseJSONValue(LResp1);
+    try
+      AssertTrue((LJsonVal is TJSONObject) and TJSONObject(LJsonVal).TryGetObject('result', LResObj) and
+        LResObj.TryGetArray('messages', LArr) and (LArr.Count = 1), '36e: prompt served with vip scope');
+    finally
+      LJsonVal.Free;
+    end;
+
+    LResp1 := LServer.ProcessFrame('{"jsonrpc":"2.0","id":21,"method":"resources/read","params":{"uri":"erp://secret"}}', LReqCtx);
+    LJsonVal := TJSONObject.ParseJSONValue(LResp1);
+    try
+      AssertTrue((LJsonVal is TJSONObject) and TJSONObject(LJsonVal).TryGetObject('result', LResObj) and
+        LResObj.TryGetArray('contents', LArr) and (LArr.Count = 1), '36e: static resource served with sec scope');
+    finally
+      LJsonVal.Free;
+    end;
+
+    LResp1 := LServer.ProcessFrame('{"jsonrpc":"2.0","id":22,"method":"resources/read","params":{"uri":"erp://tpl/42"}}', LReqCtx);
+    LJsonVal := TJSONObject.ParseJSONValue(LResp1);
+    try
+      AssertTrue((LJsonVal is TJSONObject) and TJSONObject(LJsonVal).TryGetObject('result', LResObj) and
+        LResObj.TryGetArray('contents', LArr) and (LArr.Count = 1), '36e: template resource served with tpl scope');
+    finally
+      LJsonVal.Free;
+    end;
+
+    // (f) Cache: CachePublic True with no scoped item => public; with scoped item => private
+    LBaseServer := TAefosMCPServer.Create(nil);
+    LBaseToolSet := TAefosMCPToolSet.Create(nil);
+    try
+      LBaseServer.CachePublic := True;
+      LBaseToolSet.Server := LBaseServer;
+      LToolItem := LBaseToolSet.Tools.Add;
+      LToolItem.Name := 'pub_only';
+      LToolItem.OnExecute := LHost.OnSimpleTool;
+
+      AssertEquals('public', ExtractCacheScope(LBaseServer.ProcessFrame(BuildModernFrame(23, 'tools/list'))),
+        '36f: unscoped CachePublic -> public');
+
+      LToolItem := LBaseToolSet.Tools.Add;
+      LToolItem.Name := 'scoped_one';
+      LToolItem.RequiredScopes := 's1';
+      LToolItem.OnExecute := LHost.OnSimpleTool;
+
+      AssertEquals('private', ExtractCacheScope(LBaseServer.ProcessFrame(BuildModernFrame(24, 'tools/list'))),
+        '36f: scoped tools/list -> private');
+      AssertEquals('private', ExtractCacheScope(LBaseServer.ProcessFrame(BuildModernFrame(25, 'server/discover'))),
+        '36f: scoped server/discover -> private');
+      AssertEquals('private', ExtractCacheScope(LBaseServer.ProcessFrame(BuildModernFrame(26, 'resources/list'))),
+        '36f: scoped resources/list -> private');
+    finally
+      LBaseToolSet.Free;
+      LBaseServer.Free;
+    end;
+
+    // (g) Fluent .Scopes('x y')
+    LToolSet.Fluent
+      .Add('fl_tool', 'Fluent scoped tool')
+      .Scopes('x y')
+      .Execute(LHost.OnSimpleTool);
+    AssertEquals('x y', LToolSet.Tools.FindByName('fl_tool').RequiredScopes, '36g: fluent tool RequiredScopes');
+
+    LPromptSet.Fluent
+      .Add('fl_prompt', 'Fluent scoped prompt')
+      .Template('hi')
+      .Scopes('x y');
+    AssertEquals('x y', LPromptSet.Prompts.FindByName('fl_prompt').RequiredScopes, '36g: fluent prompt RequiredScopes');
+
+    // (h) Real HTTP round trip with Users, AuthToken, disabled user, OnResolveScopes
+    LServer.AuthToken := 'owner';
+    LUser := LServer.Users.Add;
+    LUser.Name := 'ana';
+    LUser.Token := 'tok-ana';
+    LUser.Scopes := 'sales';
+    LUser := LServer.Users.Add;
+    LUser.Name := 'bob';
+    LUser.Token := 'tok-bob';
+    LUser.Scopes := '';
+    LUser := LServer.Users.Add;
+    LUser.Name := 'carol';
+    LUser.Token := 'tok-carol';
+    LUser.Scopes := 'sales';
+    LUser.Enabled := False;
+    LServer.OnResolveScopes := LHost.OnResolveScopes;
+
+    LPort := TAefosMCPHttpTransport.FindFreePort('127.0.0.1');
+    AssertTrue(LPort <> 0, '36h: free port found');
+    LServer.Host := '127.0.0.1';
+    LServer.Port := LPort;
+    LServer.EndpointPath := '/mcp';
+    LServer.Start;
+    try
+      LUrl := Format('http://127.0.0.1:%d/mcp', [LPort]);
+
+      SetLength(LHeaders, 2);
+      LHeaders[0] := TAefosAIHeader.Create('Content-Type', 'application/json');
+      LHeaders[1] := TAefosAIHeader.Create('Authorization', 'Bearer tok-ana');
+      LHttpResp := TTestHttpClient.Post(LUrl, '{"jsonrpc":"2.0","id":30,"method":"tools/list"}', LHeaders);
+      AssertEqualsInt(200, LHttpResp.StatusCode, '36h: ana 200');
+      AssertEquals('pub,sell', ExtractToolNamesCsv(LHttpResp.Body), '36h: ana sees pub,sell');
+
+      LHeaders[1] := TAefosAIHeader.Create('Authorization', 'Bearer tok-bob');
+      LHttpResp := TTestHttpClient.Post(LUrl, '{"jsonrpc":"2.0","id":31,"method":"tools/list"}', LHeaders);
+      AssertEqualsInt(200, LHttpResp.StatusCode, '36h: bob 200');
+      AssertEquals('pub', ExtractToolNamesCsv(LHttpResp.Body), '36h: bob sees pub');
+
+      LHeaders[1] := TAefosAIHeader.Create('Authorization', 'Bearer owner');
+      LHttpResp := TTestHttpClient.Post(LUrl, '{"jsonrpc":"2.0","id":32,"method":"tools/list"}', LHeaders);
+      AssertEqualsInt(200, LHttpResp.StatusCode, '36h: owner 200');
+      AssertEquals('pub,sell,close,fl_tool', ExtractToolNamesCsv(LHttpResp.Body), '36h: owner sees every tool');
+
+      LHeaders[1] := TAefosAIHeader.Create('Authorization', 'Bearer wrong');
+      LHttpResp := TTestHttpClient.Post(LUrl, '{"jsonrpc":"2.0","id":33,"method":"tools/list"}', LHeaders);
+      AssertEqualsInt(401, LHttpResp.StatusCode, '36h: wrong token 401');
+
+      LHeaders[1] := TAefosAIHeader.Create('Authorization', 'Bearer tok-carol');
+      LHttpResp := TTestHttpClient.Post(LUrl, '{"jsonrpc":"2.0","id":34,"method":"tools/list"}', LHeaders);
+      AssertEqualsInt(401, LHttpResp.StatusCode, '36h: disabled user 401');
+
+      LHost.AddAdminForAna := True;
+      LHeaders[1] := TAefosAIHeader.Create('Authorization', 'Bearer tok-ana');
+      LHttpResp := TTestHttpClient.Post(LUrl, '{"jsonrpc":"2.0","id":35,"method":"tools/list"}', LHeaders);
+      AssertEqualsInt(200, LHttpResp.StatusCode, '36h: ana with OnResolveScopes 200');
+      AssertEquals('pub,sell,close', ExtractToolNamesCsv(LHttpResp.Body), '36h: ana now sees close');
+
+      // Disable ana without ReloadUsers => snapshot still allows ana
+      LServer.Users[0].Enabled := False;
+      LHeaders[1] := TAefosAIHeader.Create('Authorization', 'Bearer tok-ana');
+      LHttpResp := TTestHttpClient.Post(LUrl, '{"jsonrpc":"2.0","id":36,"method":"tools/list"}', LHeaders);
+      AssertEqualsInt(200, LHttpResp.StatusCode, '36h: disabled ana without ReloadUsers still 200');
+
+      // ReloadUsers => ana is now rejected with 401
+      LServer.ReloadUsers;
+      LHeaders[1] := TAefosAIHeader.Create('Authorization', 'Bearer tok-ana');
+      LHttpResp := TTestHttpClient.Post(LUrl, '{"jsonrpc":"2.0","id":37,"method":"tools/list"}', LHeaders);
+      AssertEqualsInt(401, LHttpResp.StatusCode, '36h: disabled ana after ReloadUsers 401');
+
+      // ReloadUsers with invalid list raises AND keeps previous snapshot (bob still 200)
+      LUser := LServer.Users.Add;
+      LUser.Name := 'Anonymous';
+      LUser.Token := 'tok-invalid';
+      LRaised := False;
+      try
+        LServer.ReloadUsers;
+      except
+        on E: EAefosMCPError do
+          LRaised := True;
+      end;
+      AssertTrue(LRaised, '36h: ReloadUsers with invalid list raises EAefosMCPError');
+      LServer.Users.Delete(LServer.Users.Count - 1);
+      LHeaders[1] := TAefosAIHeader.Create('Authorization', 'Bearer tok-bob');
+      LHttpResp := TTestHttpClient.Post(LUrl, '{"jsonrpc":"2.0","id":38,"method":"tools/list"}', LHeaders);
+      AssertEqualsInt(200, LHttpResp.StatusCode, '36h: bob still 200 after failed ReloadUsers');
+
+      // Add new user carl and ReloadUsers => carl sees pub,sell
+      LUser := LServer.Users.Add;
+      LUser.Name := 'carl';
+      LUser.Token := 'tok-carl';
+      LUser.Scopes := 'sales';
+      LServer.ReloadUsers;
+      LHeaders[1] := TAefosAIHeader.Create('Authorization', 'Bearer tok-carl');
+      LHttpResp := TTestHttpClient.Post(LUrl, '{"jsonrpc":"2.0","id":39,"method":"tools/list"}', LHeaders);
+      AssertEqualsInt(200, LHttpResp.StatusCode, '36h: carl after ReloadUsers 200');
+      AssertEquals('pub,sell', ExtractToolNamesCsv(LHttpResp.Body), '36h: carl sees sell');
+    finally
+      LServer.Stop;
+    end;
+
+    // (i) Start validation & non-loopback host with enabled user
+    LValServer := TAefosMCPServer.Create(nil);
+    try
+      // Empty Name
+      LUser := LValServer.Users.Add;
+      LUser.Name := '';
+      LUser.Token := 't1';
+      LRaised := False;
+      try
+        LValServer.Start;
+      except
+        on E: EAefosMCPError do
+          LRaised := True;
+      end;
+      AssertTrue(LRaised, '36i: empty Name raises EAefosMCPError');
+
+      // Empty Token
+      LValServer.Users.Clear;
+      LUser := LValServer.Users.Add;
+      LUser.Name := 'u1';
+      LUser.Token := '';
+      LRaised := False;
+      try
+        LValServer.Start;
+      except
+        on E: EAefosMCPError do
+          LRaised := True;
+      end;
+      AssertTrue(LRaised, '36i: empty Token raises EAefosMCPError');
+
+      // Duplicate Token
+      LValServer.Users.Clear;
+      LUser := LValServer.Users.Add;
+      LUser.Name := 'u1';
+      LUser.Token := 'same';
+      LUser := LValServer.Users.Add;
+      LUser.Name := 'u2';
+      LUser.Token := 'same';
+      LRaised := False;
+      try
+        LValServer.Start;
+      except
+        on E: EAefosMCPError do
+          LRaised := True;
+      end;
+      AssertTrue(LRaised, '36i: duplicate Token raises EAefosMCPError');
+
+      // Duplicate Name (case-insensitive)
+      LValServer.Users.Clear;
+      LUser := LValServer.Users.Add;
+      LUser.Name := 'Ana';
+      LUser.Token := 't1';
+      LUser := LValServer.Users.Add;
+      LUser.Name := 'ana';
+      LUser.Token := 't2';
+      LRaised := False;
+      try
+        LValServer.Start;
+      except
+        on E: EAefosMCPError do
+          LRaised := True;
+      end;
+      AssertTrue(LRaised, '36i: duplicate Name raises EAefosMCPError');
+
+      // Reserved Name ('Anonymous')
+      LValServer.Users.Clear;
+      LUser := LValServer.Users.Add;
+      LUser.Name := 'Anonymous';
+      LUser.Token := 't1';
+      LRaised := False;
+      try
+        LValServer.Start;
+      except
+        on E: EAefosMCPError do
+          LRaised := True;
+      end;
+      AssertTrue(LRaised, '36i: reserved Name raises EAefosMCPError');
+
+      // Non-loopback host with enabled user is allowed
+      LValServer.Users.Clear;
+      LUser := LValServer.Users.Add;
+      LUser.Name := 'u1';
+      LUser.Token := 'tok1';
+      LValServer.Host := '0.0.0.0';
+      LValServer.Port := 0;
+      LValServer.Start;
+      try
+        AssertTrue(LValServer.Active, '36i: non-loopback with enabled user starts');
+      finally
+        LValServer.Stop;
+      end;
+    finally
+      LValServer.Free;
+    end;
+
+    // (j) Legacy freeze: no scoped item => byte-for-byte identical tools/list and server/discover
+    LServer.Users.Clear;
+    LServer.AuthToken := '';
+    LServer.OnResolveScopes := nil;
+    LBaseServer := TAefosMCPServer.Create(nil);
+    LBaseToolSet := TAefosMCPToolSet.Create(nil);
+    LBasePromptSet := TAefosMCPPromptSet.Create(nil);
+    LBaseResSet := TAefosMCPResourceSet.Create(nil);
+    try
+      LBaseToolSet.Server := LBaseServer;
+      LBasePromptSet.Server := LBaseServer;
+      LBaseResSet.Server := LBaseServer;
+
+      LToolItem := LBaseToolSet.Tools.Add;
+      LToolItem.Name := 't1';
+      LToolItem.Description := 'Tool 1';
+      LToolItem.OnExecute := LHost.OnSimpleTool;
+
+      LPromptItem := LBasePromptSet.Prompts.Add;
+      LPromptItem.Name := 'p1';
+      LPromptItem.Template := 'Prompt 1';
+
+      LResItem := LBaseResSet.Resources.Add;
+      LResItem.Uri := 'erp://r1';
+      LResItem.Name := 'R1';
+      LResItem.StaticContent := 'data';
+
+      LResp1 := LBaseServer.ProcessFrame('{"jsonrpc":"2.0","id":40,"method":"tools/list"}');
+      LResp2 := LBaseServer.ProcessFrame('{"jsonrpc":"2.0","id":40,"method":"tools/list"}', MakeEmptyReqCtx);
+      AssertEquals(LResp1, LResp2, '36j: tools/list byte-for-byte freeze');
+
+      LResp1 := LBaseServer.ProcessFrame(BuildModernFrame(41, 'server/discover'));
+      LResp2 := LBaseServer.ProcessFrame(BuildModernFrame(41, 'server/discover'), MakeEmptyReqCtx);
+      AssertEquals(LResp1, LResp2, '36j: server/discover byte-for-byte freeze');
+    finally
+      LBaseResSet.Free;
+      LBasePromptSet.Free;
+      LBaseToolSet.Free;
+      LBaseServer.Free;
+    end;
+
+    // (k) Users configured without AuthToken or OnAuthenticate: wrong/missing token => 401, ana => 200
+    // (l) Same server: ana authenticates via X-API-Key (no Authorization header) => 200 and tools/list contains 'sell'
+    LUser := LServer.Users.Add;
+    LUser.Name := 'ana';
+    LUser.Token := 'tok-ana';
+    LUser.Scopes := 'sales';
+    LServer.AuthToken := '';
+    LServer.OnAuthenticate := nil;
+    LServer.OnResolveScopes := nil;
+
+    LPort := TAefosMCPHttpTransport.FindFreePort('127.0.0.1');
+    AssertTrue(LPort <> 0, '36k: free port found');
+    LServer.Host := '127.0.0.1';
+    LServer.Port := LPort;
+    LServer.EndpointPath := '/mcp';
+    LServer.Start;
+    try
+      LUrl := Format('http://127.0.0.1:%d/mcp', [LPort]);
+
+      SetLength(LHeaders, 2);
+      LHeaders[0] := TAefosAIHeader.Create('Content-Type', 'application/json');
+      LHeaders[1] := TAefosAIHeader.Create('Authorization', 'Bearer wrong');
+      LHttpResp := TTestHttpClient.Post(LUrl, '{"jsonrpc":"2.0","id":50,"method":"tools/list"}', LHeaders);
+      AssertEqualsInt(401, LHttpResp.StatusCode, '36k: wrong bearer token 401');
+
+      SetLength(LHeaders, 1);
+      LHeaders[0] := TAefosAIHeader.Create('Content-Type', 'application/json');
+      LHttpResp := TTestHttpClient.Post(LUrl, '{"jsonrpc":"2.0","id":51,"method":"tools/list"}', LHeaders);
+      AssertEqualsInt(401, LHttpResp.StatusCode, '36k: missing token 401');
+
+      SetLength(LHeaders, 2);
+      LHeaders[0] := TAefosAIHeader.Create('Content-Type', 'application/json');
+      LHeaders[1] := TAefosAIHeader.Create('Authorization', 'Bearer tok-ana');
+      LHttpResp := TTestHttpClient.Post(LUrl, '{"jsonrpc":"2.0","id":52,"method":"tools/list"}', LHeaders);
+      AssertEqualsInt(200, LHttpResp.StatusCode, '36k: ana bearer token 200');
+
+      SetLength(LHeaders, 2);
+      LHeaders[0] := TAefosAIHeader.Create('Content-Type', 'application/json');
+      LHeaders[1] := TAefosAIHeader.Create('X-API-Key', 'tok-ana');
+      LHttpResp := TTestHttpClient.Post(LUrl, '{"jsonrpc":"2.0","id":53,"method":"tools/list"}', LHeaders);
+      AssertEqualsInt(200, LHttpResp.StatusCode, '36l: ana X-API-Key 200');
+      AssertTrue(Pos('sell', ExtractToolNamesCsv(LHttpResp.Body)) > 0, '36l: X-API-Key tools/list contains sell');
+    finally
+      LServer.Stop;
+    end;
+
+    // (m) Stdio transport carries scopes: OnResolveScopes gives 'sales' => tools/list contains 'sell'; without handler it does not
+    LServer.Users.Clear;
+    LServer.AuthToken := '';
+    LServer.OnAuthenticate := nil;
+    for LWithHandler := False to True do
+    begin
+      if LWithHandler then
+      begin
+        LHost.GiveSalesToAll := True;
+        LServer.OnResolveScopes := LHost.OnResolveScopes;
+      end
+      else
+      begin
+        LHost.GiveSalesToAll := False;
+        LServer.OnResolveScopes := nil;
+      end;
+      CreateTestPipes(LInRead, LInWrite, LOutRead, LOutWrite);
+      LReader := TStdioPipeReader.Create(LOutRead);
+      try
+        LStdioTransport := TAefosMCPStdioTransport.Create(LInRead, LOutWrite);
+        LServer.SetCustomTransport(LStdioTransport);
+        LServer.Start;
+        try
+          WriteUtf8PipeLine(LInWrite, '{"jsonrpc":"2.0","id":60,"method":"tools/list"}');
+          if LWithHandler then
+          begin
+            AssertTrue(LReader.ReadLine(LLine, 3000), '36m: stdio tools/list with handler received');
+            AssertTrue(Pos('sell', ExtractToolNamesCsv(LLine)) > 0, '36m: stdio with handler contains sell');
+          end
+          else
+          begin
+            AssertTrue(LReader.ReadLine(LLine, 3000), '36m: stdio tools/list without handler received');
+            AssertTrue(Pos('sell', ExtractToolNamesCsv(LLine)) = 0, '36m: stdio without handler excludes sell');
+          end;
+        finally
+          LServer.Stop;
+          LServer.SetCustomTransport(nil);
+        end;
+      finally
+        LReader.Free;
+        CloseTestPipes(LInRead, LInWrite, LOutRead, LOutWrite);
+      end;
+    end;
+  finally
+    LHost.Free;
+    LResSet.Free;
+    LPromptSet.Free;
+    LToolSet.Free;
+    LServer.Free;
+  end;
+end;
+
 function TestCaseCount: Integer;
 begin
-  Result := 33;
+  Result := 34;
 end;
 
 function TestCaseName(const AIndex: Integer): string;
@@ -10957,6 +11763,7 @@ begin
     30: Result := 'Test 33: Prompts (list, get, template, arguments, errors, fluent)...';
     31: Result := 'Test 34: Resource templates, binary and file resources...';
     32: Result := 'Test 35: Protocol 2026-07-28...';
+    33: Result := 'Test 36: Per-user scopes...';
   else
     Result := '';
   end;
@@ -10998,6 +11805,7 @@ begin
     30: Result := Test33_Prompts;
     31: Result := Test34_ResourceTemplatesAndFiles;
     32: Result := Test35_Protocol2026;
+    33: Result := Test36_Scopes;
   else
     Result := nil;
   end;

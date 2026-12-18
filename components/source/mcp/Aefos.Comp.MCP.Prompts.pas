@@ -60,6 +60,7 @@ type
     FArguments: TAefosMCPPromptArgumentCollection;
     FTemplate: string;
     FEnabled: Boolean;
+    FRequiredScopes: string;
     FOnGet: TAefosMCPPromptGetEvent;
     FFluent: Boolean;
     procedure SetName(const AValue: string);
@@ -86,6 +87,7 @@ type
     property Arguments: TAefosMCPPromptArgumentCollection read FArguments write SetArguments;
     property Template: string read FTemplate write SetTemplate;
     property Enabled: Boolean read FEnabled write SetEnabled default True;
+    property RequiredScopes: string read FRequiredScopes write FRequiredScopes;
     property OnGet: TAefosMCPPromptGetEvent read FOnGet write SetOnGet;
   end;
 
@@ -111,6 +113,7 @@ type
     function Template(const AText: string): IAefosMCPPromptBuilder;
     function OnGet(AHandler: TAefosMCPPromptGetEvent): IAefosMCPPromptBuilder;
     function Prompt: TCollectionItem;
+    function Scopes(const AScopes: string): IAefosMCPPromptBuilder;
   end;
 
   TAefosMCPPromptSet = class(TComponent)
@@ -157,7 +160,7 @@ type
     procedure InvokeOnMainThread;
   end;
 
-  TAefosMCPPromptItemAdapter = class(TInterfacedObject, IAefosMCPPrompt)
+  TAefosMCPPromptItemAdapter = class(TInterfacedObject, IAefosMCPPrompt, IAefosMCPScoped)
   private
     FOwnerSet: TAefosMCPPromptSet;
     FItem: TAefosMCPPromptItem;
@@ -169,6 +172,7 @@ type
     function GetArguments: TAefosMCPPromptArguments;
     function Get(const AArguments: TJSONObject;
       const AContext: IAefosMCPToolContext): TAefosMCPPromptResult;
+    function GetRequiredScopes: string;
   end;
 
   TAefosMCPPromptBuilder = class(TInterfacedObject, IAefosMCPPromptBuilder)
@@ -184,6 +188,7 @@ type
     function Template(const AText: string): IAefosMCPPromptBuilder;
     function OnGet(AHandler: TAefosMCPPromptGetEvent): IAefosMCPPromptBuilder;
     function Prompt: TCollectionItem;
+    function Scopes(const AScopes: string): IAefosMCPPromptBuilder;
   end;
 
 function BuildPromptArgumentsArray(const AItem: TAefosMCPPromptItem): TAefosMCPPromptArguments;
@@ -327,6 +332,11 @@ begin
   Result := BuildPromptArgumentsArray(FItem);
 end;
 
+function TAefosMCPPromptItemAdapter.GetRequiredScopes: string;
+begin
+  Result := FItem.RequiredScopes;
+end;
+
 function TAefosMCPPromptItemAdapter.Get(const AArguments: TJSONObject;
   const AContext: IAefosMCPToolContext): TAefosMCPPromptResult;
 var
@@ -452,6 +462,14 @@ begin
   Result := FCurrentPrompt;
 end;
 
+function TAefosMCPPromptBuilder.Scopes(const AScopes: string): IAefosMCPPromptBuilder;
+begin
+  if not Assigned(FCurrentPrompt) then
+    raise EAefosMCPFluentError.Create('Cannot set Scopes: no prompt has been added yet. Call Add first.');
+  FCurrentPrompt.RequiredScopes := AScopes;
+  Result := Self;
+end;
+
 { TAefosMCPPromptArgumentItem }
 
 constructor TAefosMCPPromptArgumentItem.Create(Collection: TCollection);
@@ -569,6 +587,7 @@ begin
     FArguments.Assign(LSrc.Arguments);
     FTemplate := LSrc.Template;
     FEnabled := LSrc.Enabled;
+    FRequiredScopes := LSrc.RequiredScopes;
     FOnGet := LSrc.OnGet;
     FFluent := LSrc.Fluent;
     Changed(False);

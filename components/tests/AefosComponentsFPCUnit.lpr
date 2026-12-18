@@ -49,6 +49,7 @@ type
     procedure Case33_Prompts;
     procedure Case34_ResourceTemplatesAndFiles;
     procedure Case35_Protocol2026;
+    procedure Case36_Scopes;
   end;
 
 procedure TAefosComponentsTestCase.RunCase(const AIndex: Integer);
@@ -230,6 +231,11 @@ end;
 procedure TAefosComponentsTestCase.Case35_Protocol2026;
 begin
   RunCase(32);
+end;
+
+procedure TAefosComponentsTestCase.Case36_Scopes;
+begin
+  RunCase(33);
 end;
 
 var

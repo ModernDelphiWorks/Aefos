@@ -42,6 +42,22 @@ resources too.** Refused static or template resource reads return `-32002`
 
 ### Added
 
+- Components Suite: **per-user scopes in the embedded MCP server**.
+  `Aefos.Comp.MCP.Types` adds `TAefosMCPRequestContext.Scopes`,
+  `AefosMCPScopesSatisfied`, `IAefosMCPAuthenticatorEx`, `IAefosMCPScoped`, and
+  `IAefosMCPToolContextScopes` (implemented by `TAefosMCPToolContext`);
+  `TAefosMCPToolItem`, `TAefosMCPPromptItem`, `TAefosMCPResourceItem`, and
+  their adapters add `RequiredScopes` and `IAefosMCPScoped`, with fluent
+  `.Scopes(...)` on `IAefosMCPToolBuilder` and `IAefosMCPPromptBuilder`;
+  `TAefosMCPEngine` filters `tools/list`, `prompts/list`, `resources/list`,
+  and `resources/templates/list` by caller scopes, treats unauthorized items as
+  unknown/not found before argument validation (recording `'Insufficient scope'`
+  in `tools/call` audit), and forces modern `cacheScope` to `"private"` when
+  any scoped item is registered; `TAefosMCPServer` adds `Users`
+  (`TAefosMCPUserCollection` / `TAefosMCPUserItem`), `ReloadUsers` (thread-safe
+  user snapshot), `OnResolveScopes`, user validation (rejecting empty,
+  duplicate, or reserved names/tokens), and `IAefosMCPAuthenticatorEx` on its
+  bridge, propagated by both HTTP and stdio transports.
 - Components Suite: **MCP 2026-07-28 protocol support** alongside `2025-06-18`
   legacy behavior. `Aefos.Comp.MCP.Types` adds `AEFOS_MCP_PROTOCOL_VERSION_2026`,
   `-32010` (`AEFOS_MCP_ERR_ACCESS_DENIED`), `-32020`, `-32021`, `-32022`, and

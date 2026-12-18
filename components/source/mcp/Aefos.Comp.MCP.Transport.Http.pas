@@ -709,6 +709,7 @@ begin
   ARequest.Principal := '';
   ARequest.Transport := 'http';
   ARequest.ProtocolVersionHeader := '';
+  ARequest.Scopes := '';
 
   FillChar(LPeerAddr, SizeOf(LPeerAddr), 0);
   LPeerLen := SizeOf(LPeerAddr);
@@ -876,6 +877,9 @@ var
   LReqCtx: TAefosMCPRequestContext;
   LExpectedPath: string;
   LPrincipal: string;
+  LScopes: string;
+  LAuthEx: IAefosMCPAuthenticatorEx;
+  LAuthOk: Boolean;
   LResponse: string;
   LRespSessionId: string;
   LCorsHeaders: string;
@@ -925,7 +929,12 @@ begin
   if Assigned(FAuthenticator) then
   begin
     LPrincipal := '';
-    if not FAuthenticator.Authenticate(LReqCtx, LPrincipal) then
+    LScopes := '';
+    if Supports(FAuthenticator, IAefosMCPAuthenticatorEx, LAuthEx) then
+      LAuthOk := LAuthEx.AuthenticateWithScopes(LReqCtx, LPrincipal, LScopes)
+    else
+      LAuthOk := FAuthenticator.Authenticate(LReqCtx, LPrincipal);
+    if not LAuthOk then
     begin
       SendHttpResponse(ASock, '401 Unauthorized', 'application/json',
         '{"error":"Unauthorized"}',
@@ -933,6 +942,7 @@ begin
       Exit;
     end;
     LReqCtx.Principal := LPrincipal;
+    LReqCtx.Scopes := LScopes;
   end;
 
   if Trim(LBody) = '' then

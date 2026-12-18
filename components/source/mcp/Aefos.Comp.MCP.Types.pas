@@ -187,6 +187,7 @@ type
     Principal: string;
     Transport: string;
     ProtocolVersionHeader: string;
+    Scopes: string;
   end;
 
   IAefosMCPToolContext = interface
@@ -218,7 +219,13 @@ type
     function GetPrincipal: string;
   end;
 
-  TAefosMCPToolContext = class(TInterfacedObject, IAefosMCPToolContext)
+  IAefosMCPToolContextScopes = interface
+    ['{7F43E321-3C1A-4A5E-9B9D-1A7D2A3F4015}']
+    function GetScopes: string;
+    function HasScope(const AScope: string): Boolean;
+  end;
+
+  TAefosMCPToolContext = class(TInterfacedObject, IAefosMCPToolContext, IAefosMCPToolContextScopes)
   private
     FParams: TJSONObject;
     FCallerToken: string;
@@ -226,6 +233,7 @@ type
     FServerName: string;
     FPrincipal: string;
     FSessionId: string;
+    FScopes: string;
     FMarshalCallback: TAefosMCPMarshalCallback;
     function FindParam(const AName: string): TJSONValue;
   public
@@ -239,12 +247,18 @@ type
       const ACallerToken, ARemoteAddress, AServerName,
       APrincipal, ASessionId: string;
       const AMarshalCallback: TAefosMCPMarshalCallback = nil); overload;
+    constructor Create(const AParams: TJSONObject;
+      const ACallerToken, ARemoteAddress, AServerName,
+      APrincipal, ASessionId, AScopes: string;
+      const AMarshalCallback: TAefosMCPMarshalCallback = nil); overload;
 
     function GetCallerToken: string;
     function GetRemoteAddress: string;
     function GetServerName: string;
     function GetSessionId: string;
     function GetPrincipal: string;
+    function GetScopes: string;
+    function HasScope(const AScope: string): Boolean;
     procedure MarshalToMainThread(const AProc: TAefosMCPMainThreadProc);
 
     function AsString(const AName: string): string;
@@ -327,6 +341,17 @@ type
   IAefosMCPAuthenticator = interface
     ['{7F43E321-3C1A-4A5E-9B9D-1A7D2A3F4004}']
     function Authenticate(const ARequest: TAefosMCPRequestContext; out APrincipal: string): Boolean;
+  end;
+
+  IAefosMCPAuthenticatorEx = interface(IAefosMCPAuthenticator)
+    ['{7F43E321-3C1A-4A5E-9B9D-1A7D2A3F4013}']
+    function AuthenticateWithScopes(const ARequest: TAefosMCPRequestContext;
+      out APrincipal, AScopes: string): Boolean;
+  end;
+
+  IAefosMCPScoped = interface
+    ['{7F43E321-3C1A-4A5E-9B9D-1A7D2A3F4014}']
+    function GetRequiredScopes: string;
   end;
 
   IAefosMCPAuthorizer = interface
@@ -467,6 +492,7 @@ function AefosMCPValidateUriTemplate(const ATemplate: string; out AError: string
 function AefosMCPMatchUriTemplate(const ATemplate, AUri: string; const AVariables: TJSONObject): Boolean;
 function AefosMCPIsJsonString(const AValue: TJSONValue): Boolean;
 function AefosMCPCallerKey(const AContext: IAefosMCPToolContext): string;
+function AefosMCPScopesSatisfied(const AHeld, ARequired: string): Boolean;
 function MCPParamTypeToJsonType(AType: TAefosMCPParamType): string;
 function MCPParamTypeToJsonFormat(AType: TAefosMCPParamType): string;
 function TryParseIsoDateTime(const AText: string; out ADateTime: TDateTime): Boolean;
@@ -532,6 +558,67 @@ begin
   end;
   Result := IntToStr(Length(LPrincipal)) + ':' + LPrincipal + '|' +
     IntToStr(Length(LSessionId)) + ':' + LSessionId;
+end;
+
+function IsScopeWhitespace(ACh: Char): Boolean;
+begin
+  Result := (ACh = ' ') or (ACh = #9) or (ACh = #13) or (ACh = #10);
+end;
+
+procedure ParseScopeTokens(const AText: string; const AList: TStringList);
+var
+  LI: Integer;
+  LLen: Integer;
+  LStart: Integer;
+begin
+  AList.Clear;
+  LLen := Length(AText);
+  LI := 1;
+  while LI <= LLen do
+  begin
+    while (LI <= LLen) and IsScopeWhitespace(AText[LI]) do
+      Inc(LI);
+    if LI > LLen then
+      Break;
+    LStart := LI;
+    while (LI <= LLen) and (not IsScopeWhitespace(AText[LI])) do
+      Inc(LI);
+    AList.Add(Copy(AText, LStart, LI - LStart));
+  end;
+end;
+
+function AefosMCPScopesSatisfied(const AHeld, ARequired: string): Boolean;
+var
+  LReqList: TStringList;
+  LHeldList: TStringList;
+  LI: Integer;
+begin
+  if Trim(ARequired) = '' then
+    Exit(True);
+
+  LReqList := TStringList.Create;
+  LHeldList := TStringList.Create;
+  try
+    LReqList.CaseSensitive := True;
+    LHeldList.CaseSensitive := True;
+    ParseScopeTokens(ARequired, LReqList);
+    if LReqList.Count = 0 then
+      Exit(True);
+
+    ParseScopeTokens(AHeld, LHeldList);
+    if LHeldList.IndexOf('*') >= 0 then
+      Exit(True);
+
+    for LI := 0 to LReqList.Count - 1 do
+    begin
+      if LHeldList.IndexOf(LReqList[LI]) < 0 then
+        Exit(False);
+    end;
+    Result := True;
+  finally
+    LHeldList.Free;
+    LReqList.Free;
+  end;
 end;
 
 function MCPParamTypeToJsonType(AType: TAefosMCPParamType): string;
@@ -1048,6 +1135,7 @@ begin
   FServerName := '';
   FPrincipal := '';
   FSessionId := '';
+  FScopes := '';
   FMarshalCallback := nil;
 end;
 
@@ -1062,6 +1150,7 @@ begin
   FServerName := AServerName;
   FPrincipal := '';
   FSessionId := '';
+  FScopes := '';
   FMarshalCallback := AMarshalCallback;
 end;
 
@@ -1075,6 +1164,7 @@ begin
   FServerName := AServerName;
   FPrincipal := '';
   FSessionId := '';
+  FScopes := '';
   FMarshalCallback := AMarshalCallback;
 end;
 
@@ -1090,6 +1180,23 @@ begin
   FServerName := AServerName;
   FPrincipal := APrincipal;
   FSessionId := ASessionId;
+  FScopes := '';
+  FMarshalCallback := AMarshalCallback;
+end;
+
+constructor TAefosMCPToolContext.Create(const AParams: TJSONObject;
+  const ACallerToken, ARemoteAddress, AServerName,
+  APrincipal, ASessionId, AScopes: string;
+  const AMarshalCallback: TAefosMCPMarshalCallback);
+begin
+  inherited Create;
+  FParams := AParams;
+  FCallerToken := ACallerToken;
+  FRemoteAddress := ARemoteAddress;
+  FServerName := AServerName;
+  FPrincipal := APrincipal;
+  FSessionId := ASessionId;
+  FScopes := AScopes;
   FMarshalCallback := AMarshalCallback;
 end;
 
@@ -1116,6 +1223,16 @@ end;
 function TAefosMCPToolContext.GetPrincipal: string;
 begin
   Result := FPrincipal;
+end;
+
+function TAefosMCPToolContext.GetScopes: string;
+begin
+  Result := FScopes;
+end;
+
+function TAefosMCPToolContext.HasScope(const AScope: string): Boolean;
+begin
+  Result := AefosMCPScopesSatisfied(FScopes, AScope);
 end;
 
 procedure TAefosMCPToolContext.MarshalToMainThread(const AProc: TAefosMCPMainThreadProc);

@@ -13,6 +13,7 @@
 3. [Início Rápido — Expondo um ERP via MCP em 3 Linhas (registro fluente)](#3-início-rápido--expondo-um-erp-via-mcp-em-3-linhas-registro-fluente)
 4. [Lado Servidor MCP](#4-lado-servidor-mcp)
    - [TAefosMCPServer](#taefosmcpserver)
+   - [Escopos por usuário](#escopos-por-usuário)
    - [TAefosMCPToolSet](#taefosmcptoolset)
    - [TAefosMCPResourceSet](#taefosmcpresourceset)
    - [TAefosMCPPromptSet](#taefosmcppromptset)
@@ -36,7 +37,7 @@
 7. [Demos e Testes Unitários](#7-demos-e-testes-unitários)
    - [ErpMcpDemo (Console)](#erpmcpdemo-console)
    - [ErpMcpVisualDemo (VCL)](#erpmcpvisualdemo-vcl)
-   - [AefosComponentsTests (Suite com 33 Cenários)](#aefoscomponentstests-suite-com-33-cenários)
+   - [AefosComponentsTests (Suite com 34 Cenários)](#aefoscomponentstests-suite-com-34-cenários)
    - [Comandos de Compilação e Execução via Linha de Comando](#comandos-de-compilação-e-execução-via-linha-de-comando)
 8. [Licença — Incorporação em Produtos Comerciais e Fechados](#8-licença--incorporação-em-produtos-comerciais-e-fechados)
    - [O que a exceção cobre (o "Components Runtime")](#81-o-que-a-exceção-cobre-o-components-runtime)
@@ -805,6 +806,50 @@ Além dos construtores clássicos (`TAefosMCPToolResult.Text`, `Json`, `Error`, 
 
 ---
 
+### Escopos por usuário
+
+O servidor MCP suporta **escopos por usuário** no estilo OAuth (`scope`), controlando quem enxerga e quem pode invocar cada tool, prompt, resource ou resource template.
+
+#### Modelo de escopos
+
+- Um chamador possui um conjunto de escopos (`TAefosMCPRequestContext.Scopes`): uma string com tokens separados por espaço em branco (espaço, tab, CR ou LF).
+- Os tokens são **sensíveis a maiúsculas e minúsculas** (*case-sensitive*) e comparados por token inteiro (`sales` não satisfaz `sales.write`, nem o contrário).
+- O token `*` concede acesso a **todos** os escopos.
+- Um item sem escopo exigido (`RequiredScopes = ''`) é visível para **todos**, mantendo o comportamento anterior. Quando há escopos exigidos, o chamador precisa possuir **todos** os tokens declarados (ou `*`).
+
+#### Declarando `RequiredScopes` e `.Scopes(...)`
+
+- **Declarativo**: `TAefosMCPToolItem`, `TAefosMCPPromptItem` e `TAefosMCPResourceItem` possuem a propriedade publicada `RequiredScopes: string` (padrão vazio). Em um resource template, o `RequiredScopes` vale para toda URI que casar com o template.
+- **Fluente**: `IAefosMCPToolBuilder` e `IAefosMCPPromptBuilder` oferecem `.Scopes('sales admin')`.
+
+#### Coleção `Users`, `AuthToken`, anônimo e `OnResolveScopes`
+
+- `TAefosMCPServer.Users` (`TAefosMCPUserCollection` de `TAefosMCPUserItem`) define usuários com `Name`, `Token`, `Scopes` e `Enabled` (padrão `True`).
+  > [!WARNING]
+  > Tokens gravados no `.dfm` / `.lfm` são legíveis por qualquer pessoa com acesso ao código-fonte. Prefira preencher `Users` em tempo de execução a partir da sua configuração segura.
+- **Atualização em tempo de execução (`ReloadUsers`)**: o servidor lê um snapshot interno dos usuários habilitados criado em `Start`. Para adicionar, remover, alterar ou desabilitar usuários em `Users` enquanto o servidor estiver ativo, altere `Users` em tempo de execução e chame `ReloadUsers`. Se a lista estiver inválida, `ReloadUsers` levanta `EAefosMCPError` e mantém o snapshot anterior.
+- **Validação de `Users`**: em `Start` e `ReloadUsers`, usuários habilitados não podem ter `Name` ou `Token` vazios, `Token` repetido, `Name` duplicado (comparação sem distinção de maiúsculas/minúsculas) nem usar os nomes reservados `'bearer'`, `'apikey'` ou `'anonymous'`.
+- **Ordem de autenticação** (`IAefosMCPAuthenticatorEx.AuthenticateWithScopes`):
+  1. `OnAuthenticate` atribuído: autentica como antes, iniciando `Scopes` vazio (`''`).
+  2. Caso contrário, havendo ao menos um usuário habilitado em `Users`: bearer token ou `X-API-Key` igual ao `Token` de um usuário habilitado define `Principal = Name` e `Scopes` do usuário.
+  3. Se `AuthToken` não estiver vazio e corresponder ao token enviado: `Principal` é `'bearer'` ou `'apikey'` e `Scopes = '*'` (acesso total do proprietário).
+  4. Sem correspondência quando há usuário habilitado ou `AuthToken` configurado: recusa (`401 Unauthorized`).
+  5. Sem autenticação configurada: `Principal = 'anonymous'` e `Scopes = ''`.
+- `OnResolveScopes` (quando atribuído) é chamado após a autenticação bem-sucedida e tem a palavra final sobre `AScopes`.
+
+#### Inspecionando escopos na tool (`IAefosMCPToolContextScopes`)
+
+Dentro de uma tool, recurso ou prompt, você pode consultar os escopos do chamador via `Supports(AContext, IAefosMCPToolContextScopes, LScopes)`:
+- `LScopes.GetScopes`: retorna a string de escopos do chamador.
+- `LScopes.HasScope('admin')`: verifica se o chamador possui o(s) escopo(s) informado(s).
+
+#### Invisibilidade e cache
+
+- **Invisibilidade**: itens que o chamador não pode usar são omitidos de `tools/list`, `prompts/list`, `resources/list` e `resources/templates/list`. Chamadas diretas (`tools/call`, `prompts/get`, `resources/read`) respondem **exatamente** como se o item não existisse (`Unknown tool: X`, `Unknown prompt: X`, `Resource not found: X`), **antes** da validação de argumentos (evitando vazamento de schema). No `tools/call`, é registrado um evento de auditoria com `Success = False` e mensagem `'Insufficient scope'`.
+- **Cache**: quando qualquer item registrado declara um escopo não vazio, respostas cacheáveis do protocolo moderno (`server/discover`, as quatro listas e `resources/read`) passam a usar `cacheScope = "private"`, mesmo que `CachePublic` seja `True`.
+
+---
+
 ### Provisionamento Zero-Config (TAefosMCPProvision)
 
 A suite inclui um motor de auto-configuração de clientes de IA para eliminar o trabalho manual de editar arquivos JSON/TOML de configuração de MCP.
@@ -1408,11 +1453,11 @@ Demonstração interativa e visual rica para Delphi VCL:
   - Sem provedor de IA instalado o demo **continua abrindo e servindo MCP**: o chat
     avisa o que falta em uma linha, sem diálogo modal e sem exceção na tela.
 
-### AefosComponentsTests (Suite com 33 Cenários)
+### AefosComponentsTests (Suite com 34 Cenários)
 
 Suite completa de testes automatizados com cobertura rigorosa de regressão:
 - Localização: `components\tests\AefosComponentsTests.dpr`
-- 33 Cenários de teste integrados:
+- 34 Cenários de teste integrados:
   1. `Test 1`: Handshake, ping, unknown method, parse error...
   2. `Test 2`: TAefosMCPToolSet + validation + exceptions...
   3. `Test 3`: Component lifecycle safety (both destruction orders)...
@@ -1446,6 +1491,7 @@ Suite completa de testes automatizados com cobertura rigorosa de regressão:
   31. `Test 33`: Prompts (list, get, template, arguments, errors, fluent)...
   32. `Test 34`: Resource templates, binary and file resources...
   33. `Test 35`: Protocol 2026-07-28...
+  34. `Test 36`: Per-user scopes...
 
 #### Totais Provados e Medidos em Teste
 

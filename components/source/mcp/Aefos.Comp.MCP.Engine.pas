@@ -73,6 +73,8 @@ type
     function UtcNow: TDateTime;
     function CloneJsonId(const AIdValue: TJSONValue): TJSONValue;
     function BuildCapabilitiesJson: TJSONObject;
+    function HasAnyScopedItemLocked: Boolean;
+    function ItemAllowedByScopes(const AItem: IInterface; const AHeldScopes: string): Boolean;
     function BuildResultResponse(const AIdValue: TJSONValue; const AResult: TJSONObject;
       AIsModern: Boolean = False; ACacheable: Boolean = False): string;
     function BuildErrorResponse(const AIdValue: TJSONValue; ACode: Integer;
@@ -103,16 +105,20 @@ type
     function HandleInitialize(const AIdValue: TJSONValue; const AParams: TJSONObject): string;
     function HandleServerDiscover(const AIdValue: TJSONValue): string;
     function HandlePing(const AIdValue: TJSONValue): string;
-    function HandleToolsList(const AIdValue: TJSONValue; AIsModern: Boolean = False): string;
+    function HandleToolsList(const AIdValue: TJSONValue;
+      const ARequest: TAefosMCPRequestContext; AIsModern: Boolean = False): string;
     function HandleToolsCall(const AIdValue: TJSONValue; const AParams: TJSONObject;
       const ARequest: TAefosMCPRequestContext; AIsModern: Boolean;
       out AErrorCode: Integer): string;
-    function HandleResourcesList(const AIdValue: TJSONValue; AIsModern: Boolean = False): string;
-    function HandleResourcesTemplatesList(const AIdValue: TJSONValue; AIsModern: Boolean = False): string;
+    function HandleResourcesList(const AIdValue: TJSONValue;
+      const ARequest: TAefosMCPRequestContext; AIsModern: Boolean = False): string;
+    function HandleResourcesTemplatesList(const AIdValue: TJSONValue;
+      const ARequest: TAefosMCPRequestContext; AIsModern: Boolean = False): string;
     function HandleResourcesRead(const AIdValue: TJSONValue; const AParams: TJSONObject;
       const ARequest: TAefosMCPRequestContext; AIsModern: Boolean;
       out AErrorCode: Integer): string;
-    function HandlePromptsList(const AIdValue: TJSONValue; AIsModern: Boolean = False): string;
+    function HandlePromptsList(const AIdValue: TJSONValue;
+      const ARequest: TAefosMCPRequestContext; AIsModern: Boolean = False): string;
     function HandlePromptsGet(const AIdValue: TJSONValue; const AParams: TJSONObject;
       const ARequest: TAefosMCPRequestContext; AIsModern: Boolean;
       out AErrorCode: Integer): string;
@@ -632,6 +638,48 @@ begin
   Result.AddPair('prompts', LPromptsCap);
 end;
 
+function TAefosMCPEngine.HasAnyScopedItemLocked: Boolean;
+var
+  LTool: IAefosMCPTool;
+  LRes: IAefosMCPResource;
+  LTpl: IAefosMCPResourceTemplate;
+  LPrompt: IAefosMCPPrompt;
+  LScoped: IAefosMCPScoped;
+begin
+  for LTool in FTools.Values do
+  begin
+    if Supports(LTool, IAefosMCPScoped, LScoped) and (Trim(LScoped.GetRequiredScopes) <> '') then
+      Exit(True);
+  end;
+  for LRes in FResources.Values do
+  begin
+    if Supports(LRes, IAefosMCPScoped, LScoped) and (Trim(LScoped.GetRequiredScopes) <> '') then
+      Exit(True);
+  end;
+  for LTpl in FResourceTemplates.Values do
+  begin
+    if Supports(LTpl, IAefosMCPScoped, LScoped) and (Trim(LScoped.GetRequiredScopes) <> '') then
+      Exit(True);
+  end;
+  for LPrompt in FPrompts.Values do
+  begin
+    if Supports(LPrompt, IAefosMCPScoped, LScoped) and (Trim(LScoped.GetRequiredScopes) <> '') then
+      Exit(True);
+  end;
+  Result := False;
+end;
+
+function TAefosMCPEngine.ItemAllowedByScopes(const AItem: IInterface;
+  const AHeldScopes: string): Boolean;
+var
+  LScoped: IAefosMCPScoped;
+begin
+  if Supports(AItem, IAefosMCPScoped, LScoped) then
+    Result := AefosMCPScopesSatisfied(AHeldScopes, LScoped.GetRequiredScopes)
+  else
+    Result := True;
+end;
+
 function TAefosMCPEngine.BuildResultResponse(const AIdValue: TJSONValue;
   const AResult: TJSONObject; AIsModern: Boolean; ACacheable: Boolean): string;
 var
@@ -641,6 +689,7 @@ var
   LVersion: string;
   LCacheTtl: Integer;
   LCachePublic: Boolean;
+  LHasScoped: Boolean;
   LServerInfo: TJSONObject;
   LMetaVal: TJSONValue;
   LMetaObj: TJSONObject;
@@ -652,12 +701,15 @@ begin
 
   if AIsModern then
   begin
+    LHasScoped := False;
     FLock.Enter;
     try
       LName := FServerName;
       LVersion := FServerVersion;
       LCacheTtl := FCacheTtlMs;
       LCachePublic := FCachePublic;
+      if ACacheable and LCachePublic then
+        LHasScoped := HasAnyScopedItemLocked;
     finally
       FLock.Leave;
     end;
@@ -668,7 +720,7 @@ begin
       if LCacheTtl < 0 then
         LCacheTtl := 0;
       LResultObj.AddPair('ttlMs', TJSONNumber.Create(LCacheTtl));
-      if LCachePublic then
+      if LCachePublic and (not LHasScoped) then
         LResultObj.AddPair('cacheScope', 'public')
       else
         LResultObj.AddPair('cacheScope', 'private');
@@ -1115,7 +1167,7 @@ begin
 
   Result := TAefosMCPToolContext.Create(
     AParams, LToken, ARequest.RemoteAddress, LServerName,
-    ARequest.Principal, ARequest.SessionId, LMarshal);
+    ARequest.Principal, ARequest.SessionId, ARequest.Scopes, LMarshal);
 end;
 
 procedure TAefosMCPEngine.RecordAudit(const ASink: IAefosMCPAuditSink;
@@ -1432,7 +1484,7 @@ begin
 end;
 
 function TAefosMCPEngine.HandleToolsList(const AIdValue: TJSONValue;
-  AIsModern: Boolean): string;
+  const ARequest: TAefosMCPRequestContext; AIsModern: Boolean): string;
 var
   LSnapshot: TList<IAefosMCPTool>;
   LGuardsSnapshot: TList<IAefosMCPToolGuard>;
@@ -1477,6 +1529,8 @@ begin
     for LIdx := 0 to LSnapshot.Count - 1 do
     begin
       LTool := LSnapshot[LIdx];
+      if not ItemAllowedByScopes(LTool, ARequest.Scopes) then
+        Continue;
       LToolName := LTool.GetName;
       LDesc := LTool.GetDescription;
       for LGIdx := 0 to LGuardsSnapshot.Count - 1 do
@@ -1637,6 +1691,13 @@ begin
     LContext := BuildToolContext(ARequest, LArgs);
     LStartTick := GetTickCount64;
 
+    if not ItemAllowedByScopes(LTool, ARequest.Scopes) then
+    begin
+      RecordAudit(LAuditSink, LToolName, LContext, LArgsJson, False, 'Insufficient scope', LStartTick);
+      Exit(BuildErrorResponseEx(AIdValue, AEFOS_MCP_ERR_INVALID_PARAMS,
+        Format('Unknown tool: %s', [LToolName]), nil, AIsModern, AErrorCode));
+    end;
+
     LSchema := LTool.BuildInputSchema;
     try
       if not ValidateArguments(LArgs, LSchema, LValidationMsg) then
@@ -1793,7 +1854,7 @@ begin
 end;
 
 function TAefosMCPEngine.HandleResourcesList(const AIdValue: TJSONValue;
-  AIsModern: Boolean): string;
+  const ARequest: TAefosMCPRequestContext; AIsModern: Boolean): string;
 var
   LSnapshot: TList<IAefosMCPResource>;
   LIdx: Integer;
@@ -1824,6 +1885,8 @@ begin
     for LIdx := 0 to LSnapshot.Count - 1 do
     begin
       LRes := LSnapshot[LIdx];
+      if not ItemAllowedByScopes(LRes, ARequest.Scopes) then
+        Continue;
       LResObj := TJSONObject.Create;
       LResObj.AddPair('uri', LRes.GetUri);
       LResObj.AddPair('name', LRes.GetName);
@@ -1854,7 +1917,7 @@ begin
 end;
 
 function TAefosMCPEngine.HandleResourcesTemplatesList(const AIdValue: TJSONValue;
-  AIsModern: Boolean): string;
+  const ARequest: TAefosMCPRequestContext; AIsModern: Boolean): string;
 var
   LSnapshot: TList<IAefosMCPResourceTemplate>;
   LIdx: Integer;
@@ -1885,6 +1948,8 @@ begin
     for LIdx := 0 to LSnapshot.Count - 1 do
     begin
       LTpl := LSnapshot[LIdx];
+      if not ItemAllowedByScopes(LTpl, ARequest.Scopes) then
+        Continue;
       LTplObj := TJSONObject.Create;
       LTplObj.AddPair('uriTemplate', LTpl.GetUriTemplate);
       LTplObj.AddPair('name', LTpl.GetName);
@@ -1943,7 +2008,8 @@ begin
   FLock.Enter;
   try
     LAuthorizer := FAuthorizer;
-    if not FResources.TryGetValue(LUri, LRes) then
+    if (not FResources.TryGetValue(LUri, LRes)) or
+       (not ItemAllowedByScopes(LRes, ARequest.Scopes)) then
     begin
       LRes := nil;
       if FResourceTemplateOrder.Count > 0 then
@@ -1968,6 +2034,8 @@ begin
         for LIdx := 0 to LTplSnapshot.Count - 1 do
         begin
           LTpl := LTplSnapshot[LIdx];
+          if not ItemAllowedByScopes(LTpl, ARequest.Scopes) then
+            Continue;
           if AefosMCPMatchUriTemplate(LTpl.GetUriTemplate, LUri, LVars) then
           begin
             LMatchedTpl := LTpl;
@@ -2053,7 +2121,7 @@ begin
 end;
 
 function TAefosMCPEngine.HandlePromptsList(const AIdValue: TJSONValue;
-  AIsModern: Boolean): string;
+  const ARequest: TAefosMCPRequestContext; AIsModern: Boolean): string;
 var
   LSnapshot: TList<IAefosMCPPrompt>;
   LIdx: Integer;
@@ -2087,6 +2155,8 @@ begin
     for LIdx := 0 to LSnapshot.Count - 1 do
     begin
       LPrompt := LSnapshot[LIdx];
+      if not ItemAllowedByScopes(LPrompt, ARequest.Scopes) then
+        Continue;
       LPromptObj := TJSONObject.Create;
       LPromptObj.AddPair('name', LPrompt.GetName);
       LTitle := LPrompt.GetTitle;
@@ -2173,7 +2243,7 @@ begin
       FLock.Leave;
     end;
 
-    if not Assigned(LPrompt) then
+    if (not Assigned(LPrompt)) or (not ItemAllowedByScopes(LPrompt, ARequest.Scopes)) then
       Exit(BuildErrorResponseEx(AIdValue, AEFOS_MCP_ERR_INVALID_PARAMS,
         Format('Unknown prompt: %s', [LName]), nil, AIsModern, AErrorCode));
 
@@ -2359,17 +2429,17 @@ begin
       else if LMethod = 'ping' then
         Result := HandlePing(LIdVal)
       else if LMethod = 'tools/list' then
-        Result := HandleToolsList(LIdVal)
+        Result := HandleToolsList(LIdVal, ARequest)
       else if LMethod = 'tools/call' then
         Result := HandleToolsCall(LIdVal, LParamsObj, ARequest, False, LErrorCode)
       else if LMethod = 'resources/list' then
-        Result := HandleResourcesList(LIdVal)
+        Result := HandleResourcesList(LIdVal, ARequest)
       else if LMethod = 'resources/templates/list' then
-        Result := HandleResourcesTemplatesList(LIdVal)
+        Result := HandleResourcesTemplatesList(LIdVal, ARequest)
       else if LMethod = 'resources/read' then
         Result := HandleResourcesRead(LIdVal, LParamsObj, ARequest, False, LErrorCode)
       else if LMethod = 'prompts/list' then
-        Result := HandlePromptsList(LIdVal)
+        Result := HandlePromptsList(LIdVal, ARequest)
       else if LMethod = 'prompts/get' then
         Result := HandlePromptsGet(LIdVal, LParamsObj, ARequest, False, LErrorCode)
       else
@@ -2431,17 +2501,17 @@ begin
           if LMethod = 'server/discover' then
             Result := HandleServerDiscover(LIdVal)
           else if LMethod = 'tools/list' then
-            Result := HandleToolsList(LIdVal, True)
+            Result := HandleToolsList(LIdVal, ARequest, True)
           else if LMethod = 'tools/call' then
             Result := HandleToolsCall(LIdVal, LParamsObj, ARequest, True, LErrorCode)
           else if LMethod = 'resources/list' then
-            Result := HandleResourcesList(LIdVal, True)
+            Result := HandleResourcesList(LIdVal, ARequest, True)
           else if LMethod = 'resources/templates/list' then
-            Result := HandleResourcesTemplatesList(LIdVal, True)
+            Result := HandleResourcesTemplatesList(LIdVal, ARequest, True)
           else if LMethod = 'resources/read' then
             Result := HandleResourcesRead(LIdVal, LParamsObj, ARequest, True, LErrorCode)
           else if LMethod = 'prompts/list' then
-            Result := HandlePromptsList(LIdVal, True)
+            Result := HandlePromptsList(LIdVal, ARequest, True)
           else if LMethod = 'prompts/get' then
             Result := HandlePromptsGet(LIdVal, LParamsObj, ARequest, True, LErrorCode)
           else

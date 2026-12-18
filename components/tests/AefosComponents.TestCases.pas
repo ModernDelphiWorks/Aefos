@@ -10355,9 +10355,570 @@ begin
   end;
 end;
 
+type
+  TTestProto2026Host = class
+  public
+    DenyAuth: Boolean;
+    procedure OnEchoTool(Sender: TObject; const AParams: TJSONObject;
+      const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+    procedure OnForbiddenErrTool(Sender: TObject; const AParams: TJSONObject;
+      const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+    procedure OnAuthorize(Sender: TObject; const AToolName: string;
+      const AContext: IAefosMCPToolContext; var AAllowed: Boolean; var AReason: string);
+  end;
+
+procedure TTestProto2026Host.OnEchoTool(Sender: TObject; const AParams: TJSONObject;
+  const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+begin
+  AResult := TAefosMCPToolResult.Text('ok:' + AContext.StringOr('msg', ''));
+end;
+
+procedure TTestProto2026Host.OnForbiddenErrTool(Sender: TObject; const AParams: TJSONObject;
+  const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+begin
+  raise EAefosMCPError.Create(AEFOS_MCP_ERR_FORBIDDEN, 'tool forbidden');
+end;
+
+procedure TTestProto2026Host.OnAuthorize(Sender: TObject; const AToolName: string;
+  const AContext: IAefosMCPToolContext; var AAllowed: Boolean; var AReason: string);
+begin
+  if DenyAuth then
+  begin
+    AAllowed := False;
+    AReason := 'denied by policy';
+  end
+  else
+    AAllowed := True;
+end;
+
+function BuildModernFrame(AId: Integer; const AMethod: string;
+  const AExtraParamsJson: string = ''): string;
+var
+  LRoot: TJSONObject;
+  LParamsVal: TJSONValue;
+  LParams: TJSONObject;
+  LMeta: TJSONObject;
+begin
+  LRoot := TJSONObject.Create;
+  try
+    LRoot.AddPair('jsonrpc', '2.0');
+    LRoot.AddPair('id', TJSONNumber.Create(AId));
+    LRoot.AddPair('method', AMethod);
+    if AExtraParamsJson <> '' then
+    begin
+      LParamsVal := TJSONObject.ParseJSONValue(AExtraParamsJson);
+      if LParamsVal is TJSONObject then
+        LParams := TJSONObject(LParamsVal)
+      else
+      begin
+        LParamsVal.Free;
+        LParams := TJSONObject.Create;
+      end;
+    end
+    else
+      LParams := TJSONObject.Create;
+
+    LMeta := TJSONObject.Create;
+    LMeta.AddPair('io.modelcontextprotocol/protocolVersion', AEFOS_MCP_PROTOCOL_VERSION_2026);
+    LMeta.AddPair('io.modelcontextprotocol/clientCapabilities', TJSONObject.Create);
+    LParams.AddPair('_meta', LMeta);
+    LRoot.AddPair('params', LParams);
+    Result := LRoot.ToJSON;
+  finally
+    LRoot.Free;
+  end;
+end;
+
+function MakeEmptyReqCtx(const ATransport: string = '';
+  const AProtocolVersionHeader: string = ''): TAefosMCPRequestContext;
+begin
+  Result.BearerToken := '';
+  Result.ApiKey := '';
+  Result.RemoteAddress := '';
+  Result.Path := '/mcp';
+  Result.Origin := '';
+  Result.SessionId := '';
+  Result.Principal := '';
+  Result.Transport := ATransport;
+  Result.ProtocolVersionHeader := AProtocolVersionHeader;
+end;
+
+procedure Test35_Protocol2026;
+var
+  LServer: TAefosMCPServer;
+  LToolSet: TAefosMCPToolSet;
+  LResSet: TAefosMCPResourceSet;
+  LPromptSet: TAefosMCPPromptSet;
+  LHost: TTestProto2026Host;
+  LToolItem: TAefosMCPToolItem;
+  LParamItem: TAefosMCPParamItem;
+  LResItem: TAefosMCPResourceItem;
+  LPromptItem: TAefosMCPPromptItem;
+  LRespStr: string;
+  LJson: TJSONValue;
+  LResObj: TJSONObject;
+  LSuppArr: TJSONArray;
+  LTtl: Integer;
+  LCacheScope: string;
+  LResultType: string;
+  LSrvName: string;
+  LSrvVer: string;
+  LInstr: string;
+  LProtoVer: string;
+  LErrCode: Integer;
+  LReqStr: string;
+  LHttpStatus: Integer;
+  LReqCtx: TAefosMCPRequestContext;
+  LMethods: array[0..7] of string;
+  LFrames: array[0..7] of string;
+  LCacheable: array[0..7] of Boolean;
+  LIdx: Integer;
+  LPort: Word;
+  LUrl: string;
+  LHeaders: TArray<TAefosAIHeader>;
+  LHttpResp: TTestHttpResponse;
+  LSessHdr: string;
+begin
+  WriteLn('Test 35: Protocol 2026-07-28...');
+  LServer := TAefosMCPServer.Create(nil);
+  LToolSet := TAefosMCPToolSet.Create(nil);
+  LResSet := TAefosMCPResourceSet.Create(nil);
+  LPromptSet := TAefosMCPPromptSet.Create(nil);
+  LHost := TTestProto2026Host.Create;
+  try
+    LServer.ServerName := 'Proto2026-Server';
+    LServer.ServerVersion := '2.6.0';
+    LServer.OnAuthorizeTool := LHost.OnAuthorize;
+    LToolSet.Server := LServer;
+    LResSet.Server := LServer;
+    LPromptSet.Server := LServer;
+
+    LToolItem := LToolSet.Tools.Add;
+    LToolItem.Name := 'echo';
+    LToolItem.Description := 'Echo message';
+    LParamItem := LToolItem.Params.Add;
+    LParamItem.Name := 'msg';
+    LParamItem.ParamType := mptString;
+    LToolItem.OnExecute := LHost.OnEchoTool;
+
+    LToolItem := LToolSet.Tools.Add;
+    LToolItem.Name := 'forbid_err';
+    LToolItem.Description := 'Raises -32002';
+    LToolItem.OnExecute := LHost.OnForbiddenErrTool;
+
+    LResItem := LResSet.Resources.Add;
+    LResItem.Uri := 'erp://doc';
+    LResItem.Name := 'Doc';
+    LResItem.StaticContent := 'hello doc';
+
+    LPromptItem := LPromptSet.Prompts.Add;
+    LPromptItem.Name := 'greet';
+    LPromptItem.Template := 'Hello!';
+
+    // (a) server/discover defaults & CacheTtlMs / CachePublic / Instructions
+    LRespStr := LServer.ProcessFrame(BuildModernFrame(1, 'server/discover'));
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      AssertTrue(TJSONObject(LJson).TryGetObject('result', LResObj), '35a: discover result object');
+      AssertTrue(LResObj.TryGetString('resultType', LResultType) and (LResultType = 'complete'), '35a: resultType complete');
+      AssertTrue(LResObj.TryGetArray('supportedVersions', LSuppArr) and (LSuppArr.Count = 2), '35a: supportedVersions count 2');
+      AssertEquals('2026-07-28', TJSONString(LSuppArr.Items[0]).Value, '35a: supported[0]');
+      AssertEquals('2025-06-18', TJSONString(LSuppArr.Items[1]).Value, '35a: supported[1]');
+      AssertTrue(Assigned(LResObj.GetValue('capabilities')), '35a: capabilities present');
+      AssertTrue(LResObj.TryGetInteger('ttlMs', LTtl) and (LTtl = 0), '35a: default ttlMs 0');
+      AssertTrue(LResObj.TryGetString('cacheScope', LCacheScope) and (LCacheScope = 'private'), '35a: default cacheScope private');
+      AssertTrue(not Assigned(LResObj.GetValue('instructions')), '35a: instructions absent when empty');
+      AssertTrue(Assigned(LResObj.GetValue('_meta')) and
+                 (LResObj.GetValue('_meta') is TJSONObject) and
+                 Assigned(TJSONObject(LResObj.GetValue('_meta')).GetValue('io.modelcontextprotocol/serverInfo')) and
+                 (TJSONObject(LResObj.GetValue('_meta')).GetValue('io.modelcontextprotocol/serverInfo') is TJSONObject),
+                 '35a: serverInfo object');
+      LResObj := TJSONObject(TJSONObject(LResObj.GetValue('_meta')).GetValue('io.modelcontextprotocol/serverInfo'));
+      AssertTrue(LResObj.TryGetString('name', LSrvName), '35a: serverInfo.name');
+      AssertEquals('Proto2026-Server', LSrvName, '35a: serverInfo.name value');
+      AssertTrue(LResObj.TryGetString('version', LSrvVer), '35a: serverInfo.version');
+      AssertEquals('2.6.0', LSrvVer, '35a: serverInfo.version value');
+    finally
+      LJson.Free;
+    end;
+
+    LServer.CacheTtlMs := 60000;
+    LServer.CachePublic := True;
+    LServer.Instructions := 'Use read-only tools first.';
+    LRespStr := LServer.ProcessFrame(BuildModernFrame(2, 'server/discover'));
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      AssertTrue(TJSONObject(LJson).TryGetObject('result', LResObj), '35a2: discover result');
+      AssertTrue(LResObj.TryGetInteger('ttlMs', LTtl) and (LTtl = 60000), '35a2: ttlMs 60000');
+      AssertTrue(LResObj.TryGetString('cacheScope', LCacheScope) and (LCacheScope = 'public'), '35a2: cacheScope public');
+      AssertTrue(LResObj.TryGetString('instructions', LInstr) and (LInstr = 'Use read-only tools first.'), '35a2: instructions present');
+    finally
+      LJson.Free;
+    end;
+
+    LServer.CacheTtlMs := -5;
+    LRespStr := LServer.ProcessFrame(BuildModernFrame(3, 'server/discover'));
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      AssertTrue(TJSONObject(LJson).TryGetInteger('result.ttlMs', LTtl) and (LTtl = 0), '35a3: negative CacheTtlMs clamped to 0');
+    finally
+      LJson.Free;
+    end;
+
+    LServer.CacheTtlMs := 0;
+    LServer.CachePublic := False;
+    LServer.Instructions := '';
+
+    // (b) All 8 modern methods
+    LMethods[0] := 'server/discover';          LFrames[0] := BuildModernFrame(10, 'server/discover');          LCacheable[0] := True;
+    LMethods[1] := 'tools/list';               LFrames[1] := BuildModernFrame(11, 'tools/list');               LCacheable[1] := True;
+    LMethods[2] := 'tools/call';               LFrames[2] := BuildModernFrame(12, 'tools/call', '{"name":"echo","arguments":{"msg":"hi"}}'); LCacheable[2] := False;
+    LMethods[3] := 'resources/list';           LFrames[3] := BuildModernFrame(13, 'resources/list');           LCacheable[3] := True;
+    LMethods[4] := 'resources/templates/list'; LFrames[4] := BuildModernFrame(14, 'resources/templates/list'); LCacheable[4] := True;
+    LMethods[5] := 'resources/read';           LFrames[5] := BuildModernFrame(15, 'resources/read', '{"uri":"erp://doc"}'); LCacheable[5] := True;
+    LMethods[6] := 'prompts/list';             LFrames[6] := BuildModernFrame(16, 'prompts/list');             LCacheable[6] := True;
+    LMethods[7] := 'prompts/get';              LFrames[7] := BuildModernFrame(17, 'prompts/get', '{"name":"greet"}'); LCacheable[7] := False;
+
+    for LIdx := 0 to 7 do
+    begin
+      LRespStr := LServer.ProcessFrame(LFrames[LIdx]);
+      LJson := TJSONObject.ParseJSONValue(LRespStr);
+      try
+        AssertTrue(TJSONObject(LJson).TryGetObject('result', LResObj), '35b ' + LMethods[LIdx] + ': result');
+        AssertTrue(LResObj.TryGetString('resultType', LResultType) and (LResultType = 'complete'),
+          '35b ' + LMethods[LIdx] + ': resultType complete');
+        AssertTrue(Assigned(LResObj.GetValue('_meta')) and
+                   (LResObj.GetValue('_meta') is TJSONObject) and
+                   (TJSONObject(LResObj.GetValue('_meta')).GetValue('io.modelcontextprotocol/serverInfo') is TJSONObject) and
+                   TJSONObject(TJSONObject(LResObj.GetValue('_meta')).GetValue('io.modelcontextprotocol/serverInfo')).TryGetString('name', LSrvName),
+          '35b ' + LMethods[LIdx] + ': serverInfo');
+        AssertTrue(TJSONObject(LJson).TryGetObject('result', LResObj), '35b ' + LMethods[LIdx] + ': re-fetch result');
+        if LCacheable[LIdx] then
+        begin
+          AssertTrue(Assigned(LResObj.GetValue('ttlMs')), '35b ' + LMethods[LIdx] + ': has ttlMs');
+          AssertTrue(Assigned(LResObj.GetValue('cacheScope')), '35b ' + LMethods[LIdx] + ': has cacheScope');
+        end
+        else
+        begin
+          AssertTrue(not Assigned(LResObj.GetValue('ttlMs')), '35b ' + LMethods[LIdx] + ': no ttlMs');
+          AssertTrue(not Assigned(LResObj.GetValue('cacheScope')), '35b ' + LMethods[LIdx] + ': no cacheScope');
+        end;
+      finally
+        LJson.Free;
+      end;
+    end;
+
+    // (c) Legacy unchanged
+    LRespStr := LServer.ProcessFrame('{"jsonrpc":"2.0","id":20,"method":"initialize"}');
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      AssertTrue(TJSONObject(LJson).TryGetObject('result', LResObj), '35c: legacy initialize result');
+      AssertTrue(LResObj.TryGetString('protocolVersion', LProtoVer) and (LProtoVer = '2025-06-18'),
+        '35c: legacy initialize protocolVersion');
+      AssertTrue(not Assigned(LResObj.GetValue('resultType')), '35c: legacy initialize no resultType');
+      AssertTrue(not Assigned(LResObj.GetValue('instructions')), '35c: legacy initialize no instructions when empty');
+    finally
+      LJson.Free;
+    end;
+
+    LServer.Instructions := 'Legacy hint';
+    LRespStr := LServer.ProcessFrame(BuildModernFrame(21, 'initialize'));
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      AssertTrue(TJSONObject(LJson).TryGetObject('result', LResObj), '35c: initialize with modern _meta result');
+      AssertTrue(LResObj.TryGetString('protocolVersion', LProtoVer) and (LProtoVer = '2025-06-18'),
+        '35c: initialize with modern _meta still legacy');
+      AssertTrue(not Assigned(LResObj.GetValue('resultType')), '35c: initialize with modern _meta no resultType');
+      AssertTrue(LResObj.TryGetString('instructions', LInstr) and (LInstr = 'Legacy hint'),
+        '35c: initialize includes instructions when set');
+    finally
+      LJson.Free;
+    end;
+    LServer.Instructions := '';
+
+    LRespStr := LServer.ProcessFrame('{"jsonrpc":"2.0","id":22,"method":"ping"}');
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      AssertTrue(TJSONObject(LJson).TryGetObject('result', LResObj), '35c: legacy ping succeeds');
+    finally
+      LJson.Free;
+    end;
+
+    LRespStr := LServer.ProcessFrame('{"jsonrpc":"2.0","id":23,"method":"tools/list"}');
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      AssertTrue(TJSONObject(LJson).TryGetObject('result', LResObj), '35c: legacy tools/list succeeds');
+      AssertTrue(not Assigned(LResObj.GetValue('resultType')), '35c: legacy tools/list no resultType');
+      AssertTrue(not Assigned(LResObj.GetValue('ttlMs')), '35c: legacy tools/list no ttlMs');
+    finally
+      LJson.Free;
+    end;
+
+    // (d) Errors
+    // version "2025-06-18" in _meta => -32022 with data.supported (2 items) and data.requested
+    LRespStr := LServer.ProcessFrame(
+      '{"jsonrpc":"2.0","id":30,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2025-06-18","io.modelcontextprotocol/clientCapabilities":{}}}}');
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      AssertTrue(TJSONObject(LJson).TryGetInteger('error.code', LErrCode), '35d: version 2025-06-18 code');
+      AssertEqualsInt(AEFOS_MCP_ERR_UNSUPPORTED_VERSION, LErrCode, '35d: -32022');
+      AssertTrue(TJSONObject(LJson).TryGetArray('error.data.supported', LSuppArr) and (LSuppArr.Count = 2), '35d: data.supported count 2');
+      AssertTrue(TJSONObject(LJson).TryGetString('error.data.requested', LReqStr) and (LReqStr = '2025-06-18'), '35d: data.requested');
+    finally
+      LJson.Free;
+    end;
+
+    // version as a number => -32022 requested ""
+    LRespStr := LServer.ProcessFrame(
+      '{"jsonrpc":"2.0","id":31,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":123,"io.modelcontextprotocol/clientCapabilities":{}}}}');
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      AssertTrue(TJSONObject(LJson).TryGetInteger('error.code', LErrCode), '35d: numeric version code');
+      AssertEqualsInt(AEFOS_MCP_ERR_UNSUPPORTED_VERSION, LErrCode, '35d: numeric version -32022');
+      AssertTrue(TJSONObject(LJson).TryGetString('error.data.requested', LReqStr) and (LReqStr = ''), '35d: numeric version requested empty');
+    finally
+      LJson.Free;
+    end;
+
+    // missing clientCapabilities => -32602
+    LRespStr := LServer.ProcessFrame(
+      '{"jsonrpc":"2.0","id":32,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}');
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      AssertTrue(TJSONObject(LJson).TryGetInteger('error.code', LErrCode), '35d: missing clientCapabilities');
+      AssertEqualsInt(AEFOS_MCP_ERR_INVALID_PARAMS, LErrCode, '35d: missing clientCapabilities -32602');
+    finally
+      LJson.Free;
+    end;
+
+    // clientCapabilities as a string => -32602
+    LRespStr := LServer.ProcessFrame(
+      '{"jsonrpc":"2.0","id":33,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":"bad"}}}');
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      AssertTrue(TJSONObject(LJson).TryGetInteger('error.code', LErrCode), '35d: string clientCapabilities');
+      AssertEqualsInt(AEFOS_MCP_ERR_INVALID_PARAMS, LErrCode, '35d: string clientCapabilities -32602');
+    finally
+      LJson.Free;
+    end;
+
+    // cursor => -32602
+    LRespStr := LServer.ProcessFrame(BuildModernFrame(34, 'tools/list', '{"cursor":"abc"}'));
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      AssertTrue(TJSONObject(LJson).TryGetInteger('error.code', LErrCode), '35d: cursor');
+      AssertEqualsInt(AEFOS_MCP_ERR_INVALID_PARAMS, LErrCode, '35d: cursor -32602');
+    finally
+      LJson.Free;
+    end;
+
+    // ping modern => -32601
+    LRespStr := LServer.ProcessFrame(BuildModernFrame(35, 'ping'));
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      AssertTrue(TJSONObject(LJson).TryGetInteger('error.code', LErrCode), '35d: modern ping');
+      AssertEqualsInt(AEFOS_MCP_ERR_METHOD_NOT_FOUND, LErrCode, '35d: modern ping -32601');
+    finally
+      LJson.Free;
+    end;
+
+    // unknown resource modern => -32602, legacy => -32003
+    LRespStr := LServer.ProcessFrame(BuildModernFrame(36, 'resources/read', '{"uri":"erp://nope"}'));
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      AssertTrue(TJSONObject(LJson).TryGetInteger('error.code', LErrCode), '35d: modern unknown resource');
+      AssertEqualsInt(AEFOS_MCP_ERR_INVALID_PARAMS, LErrCode, '35d: modern unknown resource -32602');
+    finally
+      LJson.Free;
+    end;
+
+    LRespStr := LServer.ProcessFrame('{"jsonrpc":"2.0","id":37,"method":"resources/read","params":{"uri":"erp://nope"}}');
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      AssertTrue(TJSONObject(LJson).TryGetInteger('error.code', LErrCode), '35d: legacy unknown resource');
+      AssertEqualsInt(AEFOS_MCP_ERR_RESOURCE_NOT_FOUND, LErrCode, '35d: legacy unknown resource -32003');
+    finally
+      LJson.Free;
+    end;
+
+    // authorizer refusal modern => -32010, legacy => -32002
+    LHost.DenyAuth := True;
+    LRespStr := LServer.ProcessFrame(BuildModernFrame(38, 'tools/call', '{"name":"echo","arguments":{"msg":"x"}}'));
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      AssertTrue(TJSONObject(LJson).TryGetInteger('error.code', LErrCode), '35d: modern auth deny');
+      AssertEqualsInt(AEFOS_MCP_ERR_ACCESS_DENIED, LErrCode, '35d: modern auth deny -32010');
+    finally
+      LJson.Free;
+    end;
+
+    LRespStr := LServer.ProcessFrame('{"jsonrpc":"2.0","id":39,"method":"tools/call","params":{"name":"echo","arguments":{"msg":"x"}}}');
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      AssertTrue(TJSONObject(LJson).TryGetInteger('error.code', LErrCode), '35d: legacy auth deny');
+      AssertEqualsInt(AEFOS_MCP_ERR_FORBIDDEN, LErrCode, '35d: legacy auth deny -32002');
+    finally
+      LJson.Free;
+    end;
+    LHost.DenyAuth := False;
+
+    // tool's own EAefosMCPError(-32002) in modern call => -32010
+    LRespStr := LServer.ProcessFrame(BuildModernFrame(40, 'tools/call', '{"name":"forbid_err","arguments":{}}'));
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      AssertTrue(TJSONObject(LJson).TryGetInteger('error.code', LErrCode), '35d: modern tool EAefosMCPError(-32002)');
+      AssertEqualsInt(AEFOS_MCP_ERR_ACCESS_DENIED, LErrCode, '35d: modern tool -32002 mapped to -32010');
+    finally
+      LJson.Free;
+    end;
+
+    // (e) ProcessFrameStatus
+    LReqCtx := MakeEmptyReqCtx('', '');
+    LServer.Engine.ProcessFrameStatus('{"jsonrpc":"2.0","id":50,"method":"unknown_method"}', LReqCtx, LHttpStatus);
+    AssertEqualsInt(200, LHttpStatus, '35e: legacy error status 200');
+
+    LServer.Engine.ProcessFrameStatus(
+      '{"jsonrpc":"2.0","id":51,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}',
+      LReqCtx, LHttpStatus);
+    AssertEqualsInt(400, LHttpStatus, '35e: modern -32602 status 400');
+
+    LServer.Engine.ProcessFrameStatus(
+      '{"jsonrpc":"2.0","id":52,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2025-06-18","io.modelcontextprotocol/clientCapabilities":{}}}}',
+      LReqCtx, LHttpStatus);
+    AssertEqualsInt(400, LHttpStatus, '35e: modern -32022 status 400');
+
+    LServer.Engine.ProcessFrameStatus(BuildModernFrame(53, 'ping'), LReqCtx, LHttpStatus);
+    AssertEqualsInt(404, LHttpStatus, '35e: modern -32601 status 404');
+
+    LRespStr := LServer.Engine.ProcessFrameStatus('{"jsonrpc":"2.0","method":"notifications/cancelled"}', LReqCtx, LHttpStatus);
+    AssertEquals('', LRespStr, '35e: notification empty response');
+    AssertEqualsInt(202, LHttpStatus, '35e: notification status 202');
+
+    LServer.Engine.ProcessFrameStatus(BuildModernFrame(54, 'tools/list'), LReqCtx, LHttpStatus);
+    AssertEqualsInt(200, LHttpStatus, '35e: modern success status 200');
+
+    // (f) Header rules with Transport = 'http'
+    LReqCtx := MakeEmptyReqCtx('http', '');
+    LRespStr := LServer.Engine.ProcessFrameStatus(BuildModernFrame(60, 'tools/list'), LReqCtx, LHttpStatus);
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      AssertTrue(TJSONObject(LJson).TryGetInteger('error.code', LErrCode), '35f: missing header code');
+      AssertEqualsInt(AEFOS_MCP_ERR_HEADER_MISMATCH, LErrCode, '35f: missing header -32020');
+      AssertEqualsInt(400, LHttpStatus, '35f: missing header status 400');
+    finally
+      LJson.Free;
+    end;
+
+    LReqCtx := MakeEmptyReqCtx('http', '2026-07-28');
+    LRespStr := LServer.Engine.ProcessFrameStatus(
+      '{"jsonrpc":"2.0","id":61,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2099-01-01","io.modelcontextprotocol/clientCapabilities":{}}}}',
+      LReqCtx, LHttpStatus);
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      AssertTrue(TJSONObject(LJson).TryGetInteger('error.code', LErrCode), '35f: unsupported _meta before header mismatch');
+      AssertEqualsInt(AEFOS_MCP_ERR_UNSUPPORTED_VERSION, LErrCode, '35f: step 1 -32022');
+    finally
+      LJson.Free;
+    end;
+
+    LReqCtx := MakeEmptyReqCtx('http', '2026-07-28');
+    LRespStr := LServer.Engine.ProcessFrameStatus('{"jsonrpc":"2.0","id":62,"method":"tools/list"}', LReqCtx, LHttpStatus);
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      AssertTrue(TJSONObject(LJson).TryGetInteger('error.code', LErrCode), '35f: header 2026 without _meta');
+      AssertEqualsInt(AEFOS_MCP_ERR_HEADER_MISMATCH, LErrCode, '35f: header 2026 without _meta -32020');
+    finally
+      LJson.Free;
+    end;
+
+    LReqCtx := MakeEmptyReqCtx('http', '2025-06-18');
+    LRespStr := LServer.Engine.ProcessFrameStatus('{"jsonrpc":"2.0","id":63,"method":"tools/list"}', LReqCtx, LHttpStatus);
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      AssertTrue(TJSONObject(LJson).TryGetObject('result', LResObj), '35f: header 2025-06-18 legacy');
+      AssertTrue(not Assigned(LResObj.GetValue('resultType')), '35f: header 2025-06-18 no resultType');
+      AssertEqualsInt(200, LHttpStatus, '35f: header 2025-06-18 status 200');
+    finally
+      LJson.Free;
+    end;
+
+    LReqCtx := MakeEmptyReqCtx('', '');
+    LRespStr := LServer.Engine.ProcessFrameStatus(BuildModernFrame(64, 'tools/list'), LReqCtx, LHttpStatus);
+    LJson := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      AssertTrue(TJSONObject(LJson).TryGetString('result.resultType', LResultType) and (LResultType = 'complete'),
+        '35f: Transport empty with modern _meta and no header accepted');
+    finally
+      LJson.Free;
+    end;
+
+    // (g) Real HTTP round trip
+    LPort := TAefosMCPHttpTransport.FindFreePort('127.0.0.1');
+    AssertTrue(LPort <> 0, '35g: free port found');
+    LServer.Host := '127.0.0.1';
+    LServer.Port := LPort;
+    LServer.EndpointPath := '/mcp';
+    LServer.Start;
+    try
+      LUrl := Format('http://127.0.0.1:%d/mcp', [LPort]);
+
+      // Modern POST: no Mcp-Session-Id returned even when sent
+      SetLength(LHeaders, 3);
+      LHeaders[0] := TAefosAIHeader.Create('Content-Type', 'application/json');
+      LHeaders[1] := TAefosAIHeader.Create('MCP-Protocol-Version', '2026-07-28');
+      LHeaders[2] := TAefosAIHeader.Create('Mcp-Session-Id', 'client-sent-session');
+      LHttpResp := TTestHttpClient.Post(LUrl, BuildModernFrame(70, 'server/discover'), LHeaders);
+      AssertEqualsInt(200, LHttpResp.StatusCode, '35g: modern POST 200');
+      LSessHdr := LHttpResp.HeaderValue('Mcp-Session-Id');
+      AssertEquals('', LSessHdr, '35g: modern POST returns no Mcp-Session-Id');
+
+      // Modern error -> HTTP 400
+      SetLength(LHeaders, 2);
+      LHeaders[0] := TAefosAIHeader.Create('Content-Type', 'application/json');
+      LHeaders[1] := TAefosAIHeader.Create('MCP-Protocol-Version', '2026-07-28');
+      LHttpResp := TTestHttpClient.Post(LUrl, '{"jsonrpc":"2.0","id":71,"method":"tools/list"}', LHeaders);
+      AssertEqualsInt(400, LHttpResp.StatusCode, '35g: modern error HTTP 400');
+
+      // Legacy POST still gets Mcp-Session-Id
+      SetLength(LHeaders, 1);
+      LHeaders[0] := TAefosAIHeader.Create('Content-Type', 'application/json');
+      LHttpResp := TTestHttpClient.Post(LUrl, '{"jsonrpc":"2.0","id":72,"method":"initialize"}', LHeaders);
+      AssertEqualsInt(200, LHttpResp.StatusCode, '35g: legacy POST 200');
+      LSessHdr := LHttpResp.HeaderValue('Mcp-Session-Id');
+      AssertTrue(LSessHdr <> '', '35g: legacy POST returns Mcp-Session-Id');
+
+      // GET still 405
+      SetLength(LHeaders, 0);
+      LHttpResp := TTestHttpClient.Get(LUrl, LHeaders);
+      AssertEqualsInt(405, LHttpResp.StatusCode, '35g: GET still 405');
+    finally
+      LServer.Stop;
+    end;
+
+    // Port 0 picks a free port, and the server reports the real one
+    LServer.Port := 0;
+    LServer.Start;
+    try
+      AssertTrue(LServer.Port > 0, '35h: Port 0 is replaced by the real port after Start');
+      SetLength(LHeaders, 1);
+      LHeaders[0] := TAefosAIHeader.Create('Content-Type', 'application/json');
+      LHttpResp := TTestHttpClient.Post(LServer.GetEndpointUrl, '{"jsonrpc":"2.0","id":80,"method":"ping"}', LHeaders);
+      AssertEqualsInt(200, LHttpResp.StatusCode, '35h: server answers on the reported port');
+    finally
+      LServer.Stop;
+    end;
+  finally
+    LHost.Free;
+    LPromptSet.Free;
+    LResSet.Free;
+    LToolSet.Free;
+    LServer.Free;
+  end;
+end;
+
 function TestCaseCount: Integer;
 begin
-  Result := 32;
+  Result := 33;
 end;
 
 function TestCaseName(const AIndex: Integer): string;
@@ -10395,6 +10956,7 @@ begin
     29: Result := 'Test 32: Rich schemas (enum, array items, nested objects, typed defaults)...';
     30: Result := 'Test 33: Prompts (list, get, template, arguments, errors, fluent)...';
     31: Result := 'Test 34: Resource templates, binary and file resources...';
+    32: Result := 'Test 35: Protocol 2026-07-28...';
   else
     Result := '';
   end;
@@ -10435,6 +10997,7 @@ begin
     29: Result := Test32_RichSchemas;
     30: Result := Test33_Prompts;
     31: Result := Test34_ResourceTemplatesAndFiles;
+    32: Result := Test35_Protocol2026;
   else
     Result := nil;
   end;

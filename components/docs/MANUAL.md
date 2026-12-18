@@ -36,7 +36,7 @@
 7. [Demos e Testes Unitários](#7-demos-e-testes-unitários)
    - [ErpMcpDemo (Console)](#erpmcpdemo-console)
    - [ErpMcpVisualDemo (VCL)](#erpmcpvisualdemo-vcl)
-   - [AefosComponentsTests (Suite com 32 Cenários)](#aefoscomponentstests-suite-com-32-cenários)
+   - [AefosComponentsTests (Suite com 33 Cenários)](#aefoscomponentstests-suite-com-33-cenários)
    - [Comandos de Compilação e Execução via Linha de Comando](#comandos-de-compilação-e-execução-via-linha-de-comando)
 8. [Licença — Incorporação em Produtos Comerciais e Fechados](#8-licença--incorporação-em-produtos-comerciais-e-fechados)
    - [O que a exceção cobre (o "Components Runtime")](#81-o-que-a-exceção-cobre-o-components-runtime)
@@ -283,6 +283,9 @@ Componente central do servidor. Gerencia o transporte HTTP, autenticação, desp
 | `Active` | `Boolean` | `False` | Ativa (`Start`) ou encerra (`Stop`) o listener HTTP |
 | `MarshalToMainThread` | `Boolean` | `True` | Se `True`, executa `OnExecute`, `OnRead` e os handlers das tools na Main Thread |
 | `PermissionPolicy` | `TAefosMCPPermissionPolicy` | `mppAllowAll` | Política de permissão interativa do servidor |
+| `Instructions` | `string` | `''` | Instruções opcionais enviadas em `initialize` e `server/discover` |
+| `CacheTtlMs` | `Integer` | `0` | TTL de cache em milissegundos (`2026-07-28`) para métodos cacheáveis (negativos são enviados como `0`) |
+| `CachePublic` | `Boolean` | `False` | `False` envia `cacheScope: "private"`; `True` envia `"public"` (use apenas quando os dados não dependem do usuário) |
 
 #### Eventos
 
@@ -346,6 +349,22 @@ LServer.AllowedOrigins := 'https://app.minhaempresa.com.br; http://localhost:627
 A comparação é pela origem inteira (esquema, domínio e porta). `*` libera qualquer site e só deve ser usado em desenvolvimento; a origem `null` é sempre recusada.
 
 > **Mudança de comportamento:** até a versão anterior, qualquer página aberta no navegador podia chamar o servidor. Se você tem um cliente web, informe a origem dele em `AllowedOrigins`.
+
+#### Versões do Protocolo (`2025-06-18` e `2026-07-28`)
+
+O `TAefosMCPServer` fala simultaneamente a especificação legada **`2025-06-18`** e a especificação **`2026-07-28`**:
+
+- **Seleção automática por requisição**:
+  - `initialize` seleciona sempre o fluxo legado **`2025-06-18`** (mesmo que traga `_meta` moderno) e emite `Mcp-Session-Id` no HTTP.
+  - Requisições que trazem `_meta["io.modelcontextprotocol/protocolVersion"]` (ou cabeçalho HTTP `MCP-Protocol-Version` diferente das versões legadas `2024-11-05`, `2025-03-26`, `2025-06-18`, `2025-11-25`) entram no fluxo **`2026-07-28`**, sem `initialize`, sem `Mcp-Session-Id` e com status HTTP específicos (`400` / `404` / `202` / `200`).
+- **Descoberta (`server/discover`)**: novo método do protocolo `2026-07-28` que retorna `supportedVersions`, `capabilities`, `instructions` (quando preenchido), `ttlMs`, `cacheScope` e `_meta["io.modelcontextprotocol/serverInfo"]`.
+- **`Instructions`, `CacheTtlMs` e `CachePublic`**:
+  - `Instructions` é enviado em `server/discover` e também em `initialize` (quando não vazio).
+  - `CacheTtlMs` e `CachePublic` controlam `ttlMs` e `cacheScope` nos resultados de `server/discover`, `tools/list`, `resources/list`, `resources/templates/list`, `resources/read` e `prompts/list` (`tools/call` e `prompts/get` não recebem `ttlMs`/`cacheScope`).
+  - **Atenção**: ative `CachePublic := True` **somente** quando as ferramentas, recursos e prompts do servidor não dependerem do usuário autenticado.
+- **Código de acesso negado `-32010`**: no protocolo `2026-07-28`, recusas de autorização (`OnAuthorizeTool` ou `EAefosMCPError(-32002)`) retornam `-32010` (`AEFOS_MCP_ERR_ACCESS_DENIED`) em vez de `-32002`, e recurso não encontrado retorna `-32602` em vez de `-32003`.
+- **Sem sessão no `2026-07-28`**: como o protocolo `2026-07-28` não possui `Mcp-Session-Id`, o histórico de pré-requisitos (`mgkRequirePriorTool`) e as aprovações `"allow for this session"` são mantidos **por usuário autenticado** (`Principal`) — todos os clientes anônimos compartilham o mesmo contexto.
+- **O que NÃO implementamos da `2026-07-28`**: validação dos cabeçalhos `Mcp-Method` / `Mcp-Name`, assinaturas/escuta de recursos (`subscribe` / `listen`) e requisições do servidor para o cliente (MRTR / *elicitation* / *sampling* — o servidor nunca solicita entrada ao cliente).
 
 ---
 
@@ -1389,11 +1408,11 @@ Demonstração interativa e visual rica para Delphi VCL:
   - Sem provedor de IA instalado o demo **continua abrindo e servindo MCP**: o chat
     avisa o que falta em uma linha, sem diálogo modal e sem exceção na tela.
 
-### AefosComponentsTests (Suite com 32 Cenários)
+### AefosComponentsTests (Suite com 33 Cenários)
 
 Suite completa de testes automatizados com cobertura rigorosa de regressão:
 - Localização: `components\tests\AefosComponentsTests.dpr`
-- 32 Cenários de teste integrados:
+- 33 Cenários de teste integrados:
   1. `Test 1`: Handshake, ping, unknown method, parse error...
   2. `Test 2`: TAefosMCPToolSet + validation + exceptions...
   3. `Test 3`: Component lifecycle safety (both destruction orders)...
@@ -1426,6 +1445,7 @@ Suite completa de testes automatizados com cobertura rigorosa de regressão:
   30. `Test 32`: Rich schemas (enum, array items, nested objects, typed defaults)...
   31. `Test 33`: Prompts (list, get, template, arguments, errors, fluent)...
   32. `Test 34`: Resource templates, binary and file resources...
+  33. `Test 35`: Protocol 2026-07-28...
 
 #### Totais Provados e Medidos em Teste
 

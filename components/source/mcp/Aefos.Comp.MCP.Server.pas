@@ -34,6 +34,9 @@ type
     FBridgeKeepAlive: IInterface;
     FServerName: string;
     FServerVersion: string;
+    FInstructions: string;
+    FCacheTtlMs: Integer;
+    FCachePublic: Boolean;
     FHost: string;
     FPort: Word;
     FEndpointPath: string;
@@ -54,6 +57,9 @@ type
     FOnRequestPermission: TAefosMCPRequestPermissionEvent;
     procedure SetServerName(const AValue: string);
     procedure SetServerVersion(const AValue: string);
+    procedure SetInstructions(const AValue: string);
+    procedure SetCacheTtlMs(AValue: Integer);
+    procedure SetCachePublic(AValue: Boolean);
     procedure SetHost(const AValue: string);
     procedure SetPort(AValue: Word);
     procedure SetEndpointPath(const AValue: string);
@@ -64,6 +70,8 @@ type
     function GetActive: Boolean;
     function HandleTransportFrame(const AFrame: string;
       const ARequest: TAefosMCPRequestContext): string;
+    function HandleTransportFrameStatus(const AFrame: string;
+      const ARequest: TAefosMCPRequestContext; out AHttpStatus: Integer): string;
     procedure DoMarshalToMainThread(const AProc: TAefosMCPMainThreadProc);
     function DoAuthenticate(const ARequest: TAefosMCPRequestContext;
       out APrincipal: string): Boolean;
@@ -104,6 +112,9 @@ type
   published
     property ServerName: string read FServerName write SetServerName;
     property ServerVersion: string read FServerVersion write SetServerVersion;
+    property Instructions: string read FInstructions write SetInstructions;
+    property CacheTtlMs: Integer read FCacheTtlMs write SetCacheTtlMs default 0;
+    property CachePublic: Boolean read FCachePublic write SetCachePublic default False;
     property Host: string read FHost write SetHost;
     property Port: Word read FPort write SetPort default 8765;
     property EndpointPath: string read FEndpointPath write SetEndpointPath;
@@ -233,6 +244,9 @@ begin
   inherited Create(AOwner);
   FServerName := 'Aefos-ERP-MCP';
   FServerVersion := '1.0.0';
+  FInstructions := '';
+  FCacheTtlMs := 0;
+  FCachePublic := False;
   FHost := '127.0.0.1';
   FPort := 8765;
   FEndpointPath := '/mcp';
@@ -312,6 +326,27 @@ begin
   FServerVersion := AValue;
   if Assigned(FEngine) then
     FEngine.ServerVersion := AValue;
+end;
+
+procedure TAefosMCPServer.SetInstructions(const AValue: string);
+begin
+  FInstructions := AValue;
+  if Assigned(FEngine) then
+    FEngine.Instructions := AValue;
+end;
+
+procedure TAefosMCPServer.SetCacheTtlMs(AValue: Integer);
+begin
+  FCacheTtlMs := AValue;
+  if Assigned(FEngine) then
+    FEngine.CacheTtlMs := AValue;
+end;
+
+procedure TAefosMCPServer.SetCachePublic(AValue: Boolean);
+begin
+  FCachePublic := AValue;
+  if Assigned(FEngine) then
+    FEngine.CachePublic := AValue;
 end;
 
 procedure TAefosMCPServer.SetHost(const AValue: string);
@@ -415,6 +450,7 @@ begin
   end;
 
   ValidateRegisteredTools;
+  LHttp := nil;
 
   if (not Assigned(FCustomTransport)) and (FTransportKind = mtkHttp) and
     (not IsLoopbackHost(FHost)) and (FAuthToken = '') and
@@ -445,11 +481,15 @@ begin
 
   LAuth := TAefosMCPServerBridge(FBridgeObj);
   LTransport.SetFrameHandler(HandleTransportFrame);
+  // Use the object reference: a hard cast of the interface to the class
+  // points at the interface table on FPC, not at the object.
+  if Assigned(LHttp) then
+    LHttp.SetFrameStatusHandler(HandleTransportFrameStatus);
   LTransport.SetAuthenticator(LAuth);
   LTransport.Start;
 
-  if (not Assigned(FCustomTransport)) and (FPort = 0) and (LTransport is TAefosMCPHttpTransport) then
-    FPort := TAefosMCPHttpTransport(LTransport).Port;
+  if Assigned(LHttp) and (FPort = 0) then
+    FPort := LHttp.Port;
 
   FActiveTransport := LTransport;
   FActive := True;
@@ -630,6 +670,8 @@ begin
   LEmptyReq.Origin := '';
   LEmptyReq.SessionId := '';
   LEmptyReq.Principal := '';
+  LEmptyReq.Transport := '';
+  LEmptyReq.ProtocolVersionHeader := '';
   Result := FEngine.ProcessFrame(AFrame, LEmptyReq);
 end;
 
@@ -637,6 +679,12 @@ function TAefosMCPServer.HandleTransportFrame(const AFrame: string;
   const ARequest: TAefosMCPRequestContext): string;
 begin
   Result := FEngine.ProcessFrame(AFrame, ARequest);
+end;
+
+function TAefosMCPServer.HandleTransportFrameStatus(const AFrame: string;
+  const ARequest: TAefosMCPRequestContext; out AHttpStatus: Integer): string;
+begin
+  Result := FEngine.ProcessFrameStatus(AFrame, ARequest, AHttpStatus);
 end;
 
 procedure TAefosMCPServer.DoMarshalToMainThread(const AProc: TAefosMCPMainThreadProc);

@@ -349,6 +349,37 @@ type
       out APrincipal, AScopes: string): Boolean;
   end;
 
+  TAefosMCPTokenClaims = record
+    Subject: string;
+    Issuer: string;
+    Audiences: TArray<string>;
+    Scope: string;
+    ExpiresAt: Int64;
+    NotBefore: Int64;
+  end;
+
+  IAefosMCPTokenValidator = interface
+    ['{7F43E321-3C1A-4A5E-9B9D-1A7D2A3F4016}']
+    function ValidateToken(const AToken: string; out AClaims: TAefosMCPTokenClaims;
+      out AError: string): Boolean;
+  end;
+
+  IAefosMCPHttpAuthenticator = interface
+    ['{7F43E321-3C1A-4A5E-9B9D-1A7D2A3F4017}']
+    function AuthenticateHttp(const ARequest: TAefosMCPRequestContext;
+      out APrincipal, AScopes, AChallenge: string; out AHttpStatus: Integer): Boolean;
+  end;
+
+  IAefosMCPResourceMetadataProvider = interface
+    ['{7F43E321-3C1A-4A5E-9B9D-1A7D2A3F4018}']
+    function TryGetResourceMetadata(const APath: string; out AJson: string): Boolean;
+  end;
+
+  TAefosMCPValidateTokenEvent = procedure(Sender: TObject; const AToken: string;
+    var AClaims: TAefosMCPTokenClaims; var AValid: Boolean) of object;
+
+  TAefosMCPUnixTimeFunc = function: Int64 of object;
+
   IAefosMCPScoped = interface
     ['{7F43E321-3C1A-4A5E-9B9D-1A7D2A3F4014}']
     function GetRequiredScopes: string;
@@ -493,6 +524,7 @@ function AefosMCPMatchUriTemplate(const ATemplate, AUri: string; const AVariable
 function AefosMCPIsJsonString(const AValue: TJSONValue): Boolean;
 function AefosMCPCallerKey(const AContext: IAefosMCPToolContext): string;
 function AefosMCPScopesSatisfied(const AHeld, ARequired: string): Boolean;
+function AefosMCPCanonicalResourceUri(const AUri: string): string;
 function MCPParamTypeToJsonType(AType: TAefosMCPParamType): string;
 function MCPParamTypeToJsonFormat(AType: TAefosMCPParamType): string;
 function TryParseIsoDateTime(const AText: string; out ADateTime: TDateTime): Boolean;
@@ -619,6 +651,78 @@ begin
     LHeldList.Free;
     LReqList.Free;
   end;
+end;
+
+function AefosMCPCanonicalResourceUri(const AUri: string): string;
+var
+  LWork: string;
+  LHashPos: Integer;
+  LSepPos: Integer;
+  LScheme: string;
+  LAfterScheme: string;
+  LSlashPos: Integer;
+  LQueryPos: Integer;
+  LAuthEnd: Integer;
+  LAuthority: string;
+  LRest: string;
+  LPath: string;
+  LQueryPart: string;
+begin
+  LWork := Trim(AUri);
+  LHashPos := Pos('#', LWork);
+  if LHashPos > 0 then
+    LWork := Copy(LWork, 1, LHashPos - 1);
+
+  LSepPos := Pos('://', LWork);
+  if LSepPos > 0 then
+  begin
+    LScheme := LowerCase(Copy(LWork, 1, LSepPos - 1));
+    LAfterScheme := Copy(LWork, LSepPos + 3, MaxInt);
+    LSlashPos := Pos('/', LAfterScheme);
+    LQueryPos := Pos('?', LAfterScheme);
+    if (LSlashPos > 0) and (LQueryPos > 0) then
+    begin
+      if LSlashPos < LQueryPos then
+        LAuthEnd := LSlashPos
+      else
+        LAuthEnd := LQueryPos;
+    end
+    else if LSlashPos > 0 then
+      LAuthEnd := LSlashPos
+    else if LQueryPos > 0 then
+      LAuthEnd := LQueryPos
+    else
+      LAuthEnd := Length(LAfterScheme) + 1;
+
+    LAuthority := LowerCase(Copy(LAfterScheme, 1, LAuthEnd - 1));
+    LRest := Copy(LAfterScheme, LAuthEnd, MaxInt);
+  end
+  else
+  begin
+    LScheme := '';
+    LAuthority := '';
+    LRest := LWork;
+  end;
+
+  LQueryPos := Pos('?', LRest);
+  if LQueryPos > 0 then
+  begin
+    LPath := Copy(LRest, 1, LQueryPos - 1);
+    LQueryPart := Copy(LRest, LQueryPos, MaxInt);
+  end
+  else
+  begin
+    LPath := LRest;
+    LQueryPart := '';
+  end;
+
+  if (Length(LPath) > 0) and (LPath[Length(LPath)] = '/') then
+    LPath := Copy(LPath, 1, Length(LPath) - 1);
+
+  if LSepPos > 0 then
+    Result := LScheme + '://' + LAuthority + LPath + LQueryPart
+  else
+    Result := LPath + LQueryPart;
 end;
 
 function MCPParamTypeToJsonType(AType: TAefosMCPParamType): string;

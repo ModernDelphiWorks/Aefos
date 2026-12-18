@@ -11722,9 +11722,534 @@ begin
   end;
 end;
 
+type
+  TTestOAuthValidator = class(TInterfacedObject, IAefosMCPTokenValidator)
+  public
+    ClaimsMap: TDictionary<string, TAefosMCPTokenClaims>;
+    RaiseToken: string;
+    constructor Create;
+    destructor Destroy; override;
+    procedure AddToken(const AToken, ASubject, AIssuer: string;
+      const AAudiences: array of string; const AScope: string;
+      AExp, ANbf: Int64);
+    function ValidateToken(const AToken: string; out AClaims: TAefosMCPTokenClaims;
+      out AError: string): Boolean;
+  end;
+
+  TTestOAuthHost = class
+  public
+    FixedNow: Int64;
+    ExpectedResourceUri: string;
+    function GetNow: Int64;
+    procedure OnSimpleTool(Sender: TObject; const AParams: TJSONObject;
+      const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+    procedure OnWhoAmITool(Sender: TObject; const AParams: TJSONObject;
+      const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+    procedure OnValidateTokenEvent(Sender: TObject; const AToken: string;
+      var AClaims: TAefosMCPTokenClaims; var AValid: Boolean);
+  end;
+
+constructor TTestOAuthValidator.Create;
+begin
+  inherited Create;
+  ClaimsMap := TDictionary<string, TAefosMCPTokenClaims>.Create;
+end;
+
+destructor TTestOAuthValidator.Destroy;
+begin
+  FreeAndNil(ClaimsMap);
+  inherited Destroy;
+end;
+
+procedure TTestOAuthValidator.AddToken(const AToken, ASubject, AIssuer: string;
+  const AAudiences: array of string; const AScope: string; AExp, ANbf: Int64);
+var
+  LClaims: TAefosMCPTokenClaims;
+  LIdx: Integer;
+begin
+  LClaims.Subject := ASubject;
+  LClaims.Issuer := AIssuer;
+  SetLength(LClaims.Audiences, Length(AAudiences));
+  for LIdx := 0 to High(AAudiences) do
+    LClaims.Audiences[LIdx] := AAudiences[LIdx];
+  LClaims.Scope := AScope;
+  LClaims.ExpiresAt := AExp;
+  LClaims.NotBefore := ANbf;
+  ClaimsMap.AddOrSetValue(AToken, LClaims);
+end;
+
+function TTestOAuthValidator.ValidateToken(const AToken: string;
+  out AClaims: TAefosMCPTokenClaims; out AError: string): Boolean;
+begin
+  AError := '';
+  if (RaiseToken <> '') and (AToken = RaiseToken) then
+    raise Exception.Create('Secret internal validator error');
+  Result := ClaimsMap.TryGetValue(AToken, AClaims);
+  if not Result then
+    AError := 'Unknown token';
+end;
+
+function TTestOAuthHost.GetNow: Int64;
+begin
+  Result := FixedNow;
+end;
+
+procedure TTestOAuthHost.OnSimpleTool(Sender: TObject; const AParams: TJSONObject;
+  const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+begin
+  AResult := TAefosMCPToolResult.Text('ok');
+end;
+
+procedure TTestOAuthHost.OnWhoAmITool(Sender: TObject; const AParams: TJSONObject;
+  const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+begin
+  AResult := TAefosMCPToolResult.Text(AContext.GetPrincipal);
+end;
+
+procedure TTestOAuthHost.OnValidateTokenEvent(Sender: TObject;
+  const AToken: string; var AClaims: TAefosMCPTokenClaims; var AValid: Boolean);
+begin
+  if AToken = 'event-ok' then
+  begin
+    AClaims.Subject := 'ev-user';
+    AClaims.Issuer := 'https://auth.example.com';
+    SetLength(AClaims.Audiences, 1);
+    AClaims.Audiences[0] := ExpectedResourceUri;
+    AClaims.Scope := 'mcp:read';
+    AClaims.ExpiresAt := FixedNow + 300;
+    AClaims.NotBefore := 0;
+    AValid := True;
+  end
+  else
+    AValid := False;
+end;
+
+procedure AssertInvalidOAuthConfig(const AResourceUri, AAuthServer,
+  AScopesSupported, ARequiredScopes: string; AClockSkew: Integer;
+  AWithValidator: Boolean; const ALabel: string);
+var
+  LSrv: TAefosMCPServer;
+  LVal: IAefosMCPTokenValidator;
+  LRaised: Boolean;
+begin
+  LSrv := TAefosMCPServer.Create(nil);
+  try
+    LSrv.OAuth.Enabled := True;
+    LSrv.OAuth.ResourceUri := AResourceUri;
+    if AAuthServer <> '' then
+      LSrv.OAuth.AuthorizationServers.Add(AAuthServer);
+    LSrv.OAuth.ScopesSupported := AScopesSupported;
+    LSrv.OAuth.RequiredScopes := ARequiredScopes;
+    LSrv.OAuth.ClockSkewSeconds := AClockSkew;
+    if AWithValidator then
+    begin
+      LVal := TTestOAuthValidator.Create;
+      LSrv.TokenValidator := LVal;
+    end;
+    LRaised := False;
+    try
+      LSrv.Start;
+      LSrv.Stop;
+    except
+      on E: EAefosMCPError do
+        LRaised := E.Code = AEFOS_MCP_ERR_INVALID_PARAMS;
+    end;
+    AssertTrue(LRaised, ALabel);
+  finally
+    LSrv.Free;
+  end;
+end;
+
+procedure Test37_OAuth;
+const
+  CFixedNow: Int64 = 1700000000;
+var
+  LServer: TAefosMCPServer;
+  LToolSet: TAefosMCPToolSet;
+  LToolItem: TAefosMCPToolItem;
+  LHost: TTestOAuthHost;
+  LValidatorObj: TTestOAuthValidator;
+  LValidatorIntf: IAefosMCPTokenValidator;
+  LPort: Word;
+  LResourceUri: string;
+  LUrl: string;
+  LMetaUrl: string;
+  LRootMetaUrl: string;
+  LHeaders: TArray<TAefosAIHeader>;
+  LHttpResp: TTestHttpResponse;
+  LJsonVal: TJSONValue;
+  LObj: TJSONObject;
+  LArr: TJSONArray;
+  LStr: string;
+  LUser: TAefosMCPUserItem;
+  LPlainServer: TAefosMCPServer;
+  LPlainPort: Word;
+  LInRead, LInWrite, LOutRead, LOutWrite: THandle;
+  LStdioTransport: TAefosMCPStdioTransport;
+  LReader: TStdioPipeReader;
+  LLine: string;
+  LNetServer: TAefosMCPServer;
+  LRaised: Boolean;
+begin
+  WriteLn('Test 37: OAuth resource server...');
+
+  // (a) AefosMCPCanonicalResourceUri
+  AssertEquals('https://a.com', AefosMCPCanonicalResourceUri('https://A.com/'), '37a: root slash removed, host lowercased');
+  AssertEquals('https://api.x.com:8443/MCP', AefosMCPCanonicalResourceUri('HTTPS://Api.X.com:8443/MCP/'), '37a: scheme/host lower, path case kept');
+  AssertEquals('https://example.com/Path/Sub', AefosMCPCanonicalResourceUri('  https://Example.COM/Path/Sub/#frag  '), '37a: trim + fragment drop + trailing slash');
+  AssertEquals('https://example.com', AefosMCPCanonicalResourceUri('https://Example.COM#frag'), '37a: no-path URI + fragment');
+  AssertEquals('https://example.com/CasePath', AefosMCPCanonicalResourceUri('https://Example.COM/CasePath'), '37a: path case kept without trailing slash');
+
+  LPort := TAefosMCPHttpTransport.FindFreePort('127.0.0.1');
+  AssertTrue(LPort <> 0, '37: free port found');
+  LResourceUri := Format('http://127.0.0.1:%d/mcp', [LPort]);
+  LUrl := LResourceUri;
+  LMetaUrl := Format('http://127.0.0.1:%d/.well-known/oauth-protected-resource/mcp', [LPort]);
+  LRootMetaUrl := Format('http://127.0.0.1:%d/.well-known/oauth-protected-resource', [LPort]);
+
+  LServer := TAefosMCPServer.Create(nil);
+  LServer.MarshalToMainThread := False;
+  LToolSet := TAefosMCPToolSet.Create(nil);
+  LHost := TTestOAuthHost.Create;
+  LValidatorObj := TTestOAuthValidator.Create;
+  LValidatorIntf := LValidatorObj;
+  try
+    LHost.FixedNow := CFixedNow;
+    LHost.ExpectedResourceUri := LResourceUri;
+
+    LServer.ServerName := 'OAuthERP';
+    LServer.Host := '127.0.0.1';
+    LServer.Port := LPort;
+    LServer.EndpointPath := '/mcp';
+    LServer.UnixTimeProvider := LHost.GetNow;
+    LServer.TokenValidator := LValidatorIntf;
+
+    LServer.OAuth.Enabled := True;
+    LServer.OAuth.ResourceUri := LResourceUri;
+    LServer.OAuth.AuthorizationServers.Add('https://auth.example.com');
+    LServer.OAuth.ScopesSupported := 'mcp:read offline_access mcp:write';
+    LServer.OAuth.ExpectedIssuer := 'https://auth.example.com';
+    LServer.OAuth.RequireExpiration := True;
+    LServer.OAuth.ClockSkewSeconds := 60;
+
+    LToolSet.Server := LServer;
+    LToolItem := LToolSet.Tools.Add;
+    LToolItem.Name := 'pub_tool';
+    LToolItem.OnExecute := LHost.OnSimpleTool;
+
+    LToolItem := LToolSet.Tools.Add;
+    LToolItem.Name := 'write_tool';
+    LToolItem.RequiredScopes := 'mcp:write';
+    LToolItem.OnExecute := LHost.OnSimpleTool;
+
+    LToolItem := LToolSet.Tools.Add;
+    LToolItem.Name := 'whoami';
+    LToolItem.OnExecute := LHost.OnWhoAmITool;
+
+    // Populate validator test tokens
+    LValidatorObj.RaiseToken := 'tok-raises';
+    LValidatorObj.AddToken('tok-nosub', '', 'https://auth.example.com', [LResourceUri], 'mcp:read', CFixedNow + 300, 0);
+    LValidatorObj.AddToken('tok-noexp', 'alice', 'https://auth.example.com', [LResourceUri], 'mcp:read', 0, 0);
+    LValidatorObj.AddToken('tok-expired', 'alice', 'https://auth.example.com', [LResourceUri], 'mcp:read', CFixedNow - 60, 0);
+    LValidatorObj.AddToken('tok-exp-skew', 'alice', 'https://auth.example.com', [LResourceUri], 'mcp:read', CFixedNow - 30, 0);
+    LValidatorObj.AddToken('tok-nbf-future', 'alice', 'https://auth.example.com', [LResourceUri], 'mcp:read', CFixedNow + 600, CFixedNow + 61);
+    LValidatorObj.AddToken('tok-bad-iss', 'alice', 'https://evil.example.com', [LResourceUri], 'mcp:read', CFixedNow + 300, 0);
+    LValidatorObj.AddToken('tok-bad-aud', 'alice', 'https://auth.example.com', ['https://other.example.com/mcp'], 'mcp:read', CFixedNow + 300, 0);
+    LValidatorObj.AddToken('tok-canon-aud', 'alice', 'https://auth.example.com', [Format('HTTP://127.0.0.1:%d/mcp/', [LPort])], 'mcp:read', CFixedNow + 300, 0);
+    LValidatorObj.AddToken('tok-multi-aud', 'alice', 'https://auth.example.com', ['https://other.example.com', LResourceUri], 'mcp:read', CFixedNow + 300, 0);
+    LValidatorObj.AddToken('tok-read', 'alice', 'https://auth.example.com', [LResourceUri], 'mcp:read', CFixedNow + 300, 0);
+    LValidatorObj.AddToken('tok-use', 'alice', 'https://auth.example.com', [LResourceUri], 'mcp:use mcp:read', CFixedNow + 300, 0);
+
+    LServer.Start;
+    try
+      // (b) Metadata endpoints
+      LHttpResp := TTestHttpClient.Get(LMetaUrl);
+      AssertEqualsInt(200, LHttpResp.StatusCode, '37b: GET metadata path 200');
+      LJsonVal := TJSONObject.ParseJSONValue(LHttpResp.Body);
+      try
+        AssertTrue(LJsonVal is TJSONObject, '37b: metadata is JSON object');
+        LObj := TJSONObject(LJsonVal);
+        AssertTrue(LObj.TryGetString('resource', LStr), '37b: resource present');
+        AssertEquals(LResourceUri, LStr, '37b: resource value');
+        AssertTrue(LObj.TryGetArray('authorization_servers', LArr) and (LArr.Count = 1), '37b: authorization_servers count');
+        AssertEquals('https://auth.example.com', LArr.Items[0].Value, '37b: authorization_servers[0]');
+        AssertTrue(LObj.TryGetArray('scopes_supported', LArr) and (LArr.Count = 2), '37b: scopes_supported count (offline_access filtered)');
+        AssertEquals('mcp:read', LArr.Items[0].Value, '37b: scopes_supported[0]');
+        AssertEquals('mcp:write', LArr.Items[1].Value, '37b: scopes_supported[1]');
+        AssertTrue(LObj.TryGetArray('bearer_methods_supported', LArr) and (LArr.Count = 1), '37b: bearer_methods_supported');
+        AssertEquals('header', LArr.Items[0].Value, '37b: bearer_methods_supported[0]');
+        AssertTrue(LObj.TryGetString('resource_name', LStr), '37b: resource_name present');
+        AssertEquals('OAuthERP', LStr, '37b: resource_name');
+      finally
+        LJsonVal.Free;
+      end;
+
+      LHttpResp := TTestHttpClient.Get(LRootMetaUrl);
+      AssertEqualsInt(200, LHttpResp.StatusCode, '37b: GET root metadata path 200');
+      LJsonVal := TJSONObject.ParseJSONValue(LHttpResp.Body);
+      try
+        AssertTrue((LJsonVal is TJSONObject) and TJSONObject(LJsonVal).TryGetString('resource', LStr) and
+          (LStr = LResourceUri), '37b: root metadata resource matches');
+      finally
+        LJsonVal.Free;
+      end;
+
+      LHttpResp := TTestHttpClient.Post(LMetaUrl, '{}');
+      AssertEqualsInt(405, LHttpResp.StatusCode, '37b: POST metadata 405');
+      AssertEquals('GET, OPTIONS', LHttpResp.HeaderValue('Allow'), '37b: 405 Allow header');
+
+      LHttpResp := TTestHttpClient.Options(LMetaUrl);
+      AssertEqualsInt(204, LHttpResp.StatusCode, '37b: OPTIONS metadata 204');
+      AssertEquals('GET, OPTIONS', LHttpResp.HeaderValue('Access-Control-Allow-Methods'), '37b: 204 Allow-Methods');
+
+      // (c) No token -> 401 with exact challenge
+      SetLength(LHeaders, 1);
+      LHeaders[0] := TAefosAIHeader.Create('Content-Type', 'application/json');
+      LHttpResp := TTestHttpClient.Post(LUrl, '{"jsonrpc":"2.0","id":1,"method":"tools/list"}', LHeaders);
+      AssertEqualsInt(401, LHttpResp.StatusCode, '37c: no token 401');
+      AssertEquals(Format('Bearer resource_metadata="%s", scope="mcp:read mcp:write"', [LMetaUrl]),
+        LHttpResp.HeaderValue('WWW-Authenticate'), '37c: no token WWW-Authenticate');
+
+      // (d) Rejected tokens -> 401 with error="invalid_token"
+      SetLength(LHeaders, 2);
+      LHeaders[0] := TAefosAIHeader.Create('Content-Type', 'application/json');
+
+      LHeaders[1] := TAefosAIHeader.Create('Authorization', 'Bearer tok-false');
+      LHttpResp := TTestHttpClient.Post(LUrl, '{"jsonrpc":"2.0","id":2,"method":"tools/list"}', LHeaders);
+      AssertEqualsInt(401, LHttpResp.StatusCode, '37d: validator False 401');
+      AssertTrue(Pos('error="invalid_token"', LHttpResp.HeaderValue('WWW-Authenticate')) > 0, '37d: validator False invalid_token');
+
+      LHeaders[1] := TAefosAIHeader.Create('Authorization', 'Bearer tok-nosub');
+      LHttpResp := TTestHttpClient.Post(LUrl, '{"jsonrpc":"2.0","id":3,"method":"tools/list"}', LHeaders);
+      AssertEqualsInt(401, LHttpResp.StatusCode, '37d: empty subject 401');
+      AssertTrue(Pos('error="invalid_token"', LHttpResp.HeaderValue('WWW-Authenticate')) > 0, '37d: empty subject invalid_token');
+
+      LHeaders[1] := TAefosAIHeader.Create('Authorization', 'Bearer tok-noexp');
+      LHttpResp := TTestHttpClient.Post(LUrl, '{"jsonrpc":"2.0","id":4,"method":"tools/list"}', LHeaders);
+      AssertEqualsInt(401, LHttpResp.StatusCode, '37d: no exp 401');
+      AssertTrue(Pos('error="invalid_token"', LHttpResp.HeaderValue('WWW-Authenticate')) > 0, '37d: no exp invalid_token');
+
+      LHeaders[1] := TAefosAIHeader.Create('Authorization', 'Bearer tok-expired');
+      LHttpResp := TTestHttpClient.Post(LUrl, '{"jsonrpc":"2.0","id":5,"method":"tools/list"}', LHeaders);
+      AssertEqualsInt(401, LHttpResp.StatusCode, '37d: expired beyond skew 401');
+      AssertTrue(Pos('error="invalid_token"', LHttpResp.HeaderValue('WWW-Authenticate')) > 0, '37d: expired invalid_token');
+
+      LHeaders[1] := TAefosAIHeader.Create('Authorization', 'Bearer tok-exp-skew');
+      LHttpResp := TTestHttpClient.Post(LUrl, '{"jsonrpc":"2.0","id":6,"method":"tools/list"}', LHeaders);
+      AssertEqualsInt(200, LHttpResp.StatusCode, '37d: exp inside skew 200');
+
+      LHeaders[1] := TAefosAIHeader.Create('Authorization', 'Bearer tok-nbf-future');
+      LHttpResp := TTestHttpClient.Post(LUrl, '{"jsonrpc":"2.0","id":7,"method":"tools/list"}', LHeaders);
+      AssertEqualsInt(401, LHttpResp.StatusCode, '37d: nbf future beyond skew 401');
+      AssertTrue(Pos('error="invalid_token"', LHttpResp.HeaderValue('WWW-Authenticate')) > 0, '37d: nbf invalid_token');
+
+      LHeaders[1] := TAefosAIHeader.Create('Authorization', 'Bearer tok-bad-iss');
+      LHttpResp := TTestHttpClient.Post(LUrl, '{"jsonrpc":"2.0","id":8,"method":"tools/list"}', LHeaders);
+      AssertEqualsInt(401, LHttpResp.StatusCode, '37d: wrong issuer 401');
+      AssertTrue(Pos('error="invalid_token"', LHttpResp.HeaderValue('WWW-Authenticate')) > 0, '37d: wrong issuer invalid_token');
+
+      LHeaders[1] := TAefosAIHeader.Create('Authorization', 'Bearer tok-bad-aud');
+      LHttpResp := TTestHttpClient.Post(LUrl, '{"jsonrpc":"2.0","id":9,"method":"tools/list"}', LHeaders);
+      AssertEqualsInt(401, LHttpResp.StatusCode, '37d: wrong audience 401');
+      AssertTrue(Pos('error="invalid_token"', LHttpResp.HeaderValue('WWW-Authenticate')) > 0, '37d: wrong audience invalid_token');
+
+      LHeaders[1] := TAefosAIHeader.Create('Authorization', 'Bearer tok-raises');
+      LHttpResp := TTestHttpClient.Post(LUrl, '{"jsonrpc":"2.0","id":10,"method":"tools/list"}', LHeaders);
+      AssertEqualsInt(401, LHttpResp.StatusCode, '37d: validator exception 401');
+      AssertTrue(Pos('error="invalid_token"', LHttpResp.HeaderValue('WWW-Authenticate')) > 0, '37d: validator exception invalid_token');
+      AssertTrue(Pos('Secret internal', LHttpResp.Body) = 0, '37d: exception message not leaked');
+
+      // (e) Canonical & multi-audience
+      LHeaders[1] := TAefosAIHeader.Create('Authorization', 'Bearer tok-canon-aud');
+      LHttpResp := TTestHttpClient.Post(LUrl, '{"jsonrpc":"2.0","id":11,"method":"tools/list"}', LHeaders);
+      AssertEqualsInt(200, LHttpResp.StatusCode, '37e: canonical audience 200');
+
+      LHeaders[1] := TAefosAIHeader.Create('Authorization', 'Bearer tok-multi-aud');
+      LHttpResp := TTestHttpClient.Post(LUrl, '{"jsonrpc":"2.0","id":12,"method":"tools/list"}', LHeaders);
+      AssertEqualsInt(200, LHttpResp.StatusCode, '37e: multi-audience 200');
+
+      // (f) Valid token -> tools/list filtered & principal = subject
+      LHeaders[1] := TAefosAIHeader.Create('Authorization', 'Bearer tok-read');
+      LHttpResp := TTestHttpClient.Post(LUrl, '{"jsonrpc":"2.0","id":13,"method":"tools/list"}', LHeaders);
+      AssertEqualsInt(200, LHttpResp.StatusCode, '37f: valid token 200');
+      AssertEquals('pub_tool,whoami', ExtractToolNamesCsv(LHttpResp.Body), '37f: tools/list filtered by token scope');
+
+      LHttpResp := TTestHttpClient.Post(LUrl, '{"jsonrpc":"2.0","id":14,"method":"tools/call","params":{"name":"whoami","arguments":{}}}', LHeaders);
+      AssertEqualsInt(200, LHttpResp.StatusCode, '37f: whoami 200');
+      AssertEquals('alice', ExtractFirstTextContent(LHttpResp.Body), '37f: principal equals subject');
+    finally
+      LServer.Stop;
+    end;
+
+    // (g) RequiredScopes 'mcp:use' & (h) static AuthToken / Users / X-API-Key
+    LServer.OAuth.RequiredScopes := 'mcp:use';
+    LServer.AuthToken := 'static-owner';
+    LUser := LServer.Users.Add;
+    LUser.Name := 'bob';
+    LUser.Token := 'tok-bob';
+    LUser.Scopes := 'mcp:use';
+
+    LServer.Start;
+    try
+      SetLength(LHeaders, 1);
+      LHeaders[0] := TAefosAIHeader.Create('Content-Type', 'application/json');
+      LHttpResp := TTestHttpClient.Post(LUrl, '{"jsonrpc":"2.0","id":22,"method":"tools/list"}', LHeaders);
+      AssertEqualsInt(401, LHttpResp.StatusCode, '37g: no token with RequiredScopes 401');
+      AssertEquals(Format('Bearer resource_metadata="%s", scope="mcp:use"', [LMetaUrl]),
+        LHttpResp.HeaderValue('WWW-Authenticate'), '37g: no token WWW-Authenticate uses RequiredScopes');
+
+      SetLength(LHeaders, 2);
+      LHeaders[0] := TAefosAIHeader.Create('Content-Type', 'application/json');
+      LHeaders[1] := TAefosAIHeader.Create('Authorization', 'Bearer tok-read');
+      LHttpResp := TTestHttpClient.Post(LUrl, '{"jsonrpc":"2.0","id":15,"method":"tools/list"}', LHeaders);
+      AssertEqualsInt(403, LHttpResp.StatusCode, '37g: lacking RequiredScopes 403');
+      AssertEquals(
+        Format('Bearer error="insufficient_scope", scope="mcp:use", resource_metadata="%s", error_description="The access token lacks the scopes required by this server"', [LMetaUrl]),
+        LHttpResp.HeaderValue('WWW-Authenticate'), '37g: 403 WWW-Authenticate');
+
+      LHeaders[1] := TAefosAIHeader.Create('Authorization', 'Bearer tok-use');
+      LHttpResp := TTestHttpClient.Post(LUrl, '{"jsonrpc":"2.0","id":16,"method":"tools/list"}', LHeaders);
+      AssertEqualsInt(200, LHttpResp.StatusCode, '37g: has RequiredScopes 200');
+
+      LHeaders[1] := TAefosAIHeader.Create('Authorization', 'Bearer static-owner');
+      LHttpResp := TTestHttpClient.Post(LUrl, '{"jsonrpc":"2.0","id":17,"method":"tools/list"}', LHeaders);
+      AssertEqualsInt(200, LHttpResp.StatusCode, '37h: AuthToken works with OAuth enabled');
+
+      LHeaders[1] := TAefosAIHeader.Create('X-API-Key', 'tok-bob');
+      LHttpResp := TTestHttpClient.Post(LUrl, '{"jsonrpc":"2.0","id":18,"method":"tools/list"}', LHeaders);
+      AssertEqualsInt(200, LHttpResp.StatusCode, '37h: static user via X-API-Key works with OAuth enabled');
+
+      LHeaders[1] := TAefosAIHeader.Create('X-API-Key', 'tok-use');
+      LHttpResp := TTestHttpClient.Post(LUrl, '{"jsonrpc":"2.0","id":19,"method":"tools/list"}', LHeaders);
+      AssertEqualsInt(401, LHttpResp.StatusCode, '37h: OAuth token in X-API-Key rejected 401');
+    finally
+      LServer.Stop;
+    end;
+
+    // (i) OnValidateToken event path when TokenValidator is nil
+    LServer.TokenValidator := nil;
+    LServer.OnValidateToken := LHost.OnValidateTokenEvent;
+    LServer.OAuth.RequiredScopes := '';
+    LServer.AuthToken := '';
+    LServer.Users.Clear;
+    LServer.Start;
+    try
+      LHeaders[1] := TAefosAIHeader.Create('Authorization', 'Bearer event-ok');
+      LHttpResp := TTestHttpClient.Post(LUrl, '{"jsonrpc":"2.0","id":20,"method":"tools/list"}', LHeaders);
+      AssertEqualsInt(200, LHttpResp.StatusCode, '37i: OnValidateToken valid 200');
+
+      LHeaders[1] := TAefosAIHeader.Create('Authorization', 'Bearer event-bad');
+      LHttpResp := TTestHttpClient.Post(LUrl, '{"jsonrpc":"2.0","id":21,"method":"tools/list"}', LHeaders);
+      AssertEqualsInt(401, LHttpResp.StatusCode, '37i: OnValidateToken invalid 401');
+    finally
+      LServer.Stop;
+    end;
+
+    // (j) Start validation for invalid configurations
+    AssertInvalidOAuthConfig('', 'https://auth.example.com', '', '', 60, True, '37j: empty ResourceUri raises');
+    AssertInvalidOAuthConfig('ftp://a.com/mcp', 'https://auth.example.com', '', '', 60, True, '37j: non-http ResourceUri raises');
+    AssertInvalidOAuthConfig('https://a.com/mcp#frag', 'https://auth.example.com', '', '', 60, True, '37j: ResourceUri with # raises');
+    AssertInvalidOAuthConfig('https://a.com/mcp', '', '', '', 60, True, '37j: empty AuthorizationServers raises');
+    AssertInvalidOAuthConfig('https://a.com/mcp', 'ftp://auth.example.com', '', '', 60, True, '37j: non-http AuthorizationServer raises');
+    AssertInvalidOAuthConfig('https://a.com/mcp', 'https://auth.example.com', '', '', 60, False, '37j: no validator or event raises');
+    AssertInvalidOAuthConfig('https://a.com/mcp', 'https://auth.example.com', '', '', -1, True, '37j: ClockSkewSeconds < 0 raises');
+    AssertInvalidOAuthConfig('https://a.com/mcp', 'https://auth.example.com', '', '', 601, True, '37j: ClockSkewSeconds > 600 raises');
+    AssertInvalidOAuthConfig('https://a.com/"mcp', 'https://auth.example.com', '', '', 60, True, '37j: quote in ResourceUri raises');
+    AssertInvalidOAuthConfig('https://a.com/mcp', 'https://auth.example.com\x', '', '', 60, True, '37j: backslash in AuthorizationServer raises');
+    AssertInvalidOAuthConfig('https://a.com/mcp', 'https://auth.example.com', 'read "bad"', '', 60, True, '37j: quote in ScopesSupported raises');
+    AssertInvalidOAuthConfig('https://a.com/mcp', 'https://auth.example.com', '', 'use\bad', 60, True, '37j: backslash in RequiredScopes raises');
+
+    // (k) stdio with OAuth.Enabled: unchanged
+    CreateTestPipes(LInRead, LInWrite, LOutRead, LOutWrite);
+    LReader := TStdioPipeReader.Create(LOutRead);
+    try
+      LStdioTransport := TAefosMCPStdioTransport.Create(LInRead, LOutWrite);
+      LServer.SetCustomTransport(LStdioTransport);
+      LServer.Start;
+      try
+        WriteUtf8PipeLine(LInWrite, '{"jsonrpc":"2.0","id":30,"method":"tools/list"}');
+        AssertTrue(LReader.ReadLine(LLine, 3000), '37k: stdio tools/list received with OAuth enabled');
+        AssertTrue(Pos('pub_tool', ExtractToolNamesCsv(LLine)) > 0, '37k: stdio works without Bearer token');
+      finally
+        LServer.Stop;
+        LServer.SetCustomTransport(nil);
+      end;
+    finally
+      LReader.Free;
+      CloseTestPipes(LInRead, LInWrite, LOutRead, LOutWrite);
+    end;
+
+    // (b) & (l) OAuth disabled: metadata returns 404, 401 header is exactly Bearer
+    LPlainServer := TAefosMCPServer.Create(nil);
+    try
+      LPlainPort := TAefosMCPHttpTransport.FindFreePort('127.0.0.1');
+      LPlainServer.Host := '127.0.0.1';
+      LPlainServer.Port := LPlainPort;
+      LPlainServer.EndpointPath := '/mcp';
+      LPlainServer.AuthToken := 'secret';
+      LPlainServer.Start;
+      try
+        LHttpResp := TTestHttpClient.Get(Format('http://127.0.0.1:%d/.well-known/oauth-protected-resource/mcp', [LPlainPort]));
+        AssertEqualsInt(404, LHttpResp.StatusCode, '37b: OAuth disabled metadata 404');
+
+        SetLength(LHeaders, 1);
+        LHeaders[0] := TAefosAIHeader.Create('Content-Type', 'application/json');
+        LHttpResp := TTestHttpClient.Post(Format('http://127.0.0.1:%d/mcp', [LPlainPort]),
+          '{"jsonrpc":"2.0","id":31,"method":"tools/list"}', LHeaders);
+        AssertEqualsInt(401, LHttpResp.StatusCode, '37l: OAuth disabled 401');
+        AssertEquals('Bearer', LHttpResp.HeaderValue('WWW-Authenticate'), '37l: OAuth disabled WWW-Authenticate is Bearer');
+      finally
+        LPlainServer.Stop;
+      end;
+    finally
+      LPlainServer.Free;
+    end;
+
+    // (m) Non-loopback host allowed when OAuth enabled, refused when OAuth disabled
+    LNetServer := TAefosMCPServer.Create(nil);
+    try
+      LNetServer.Host := '0.0.0.0';
+      LNetServer.Port := 0;
+      LNetServer.AuthToken := '';
+      LNetServer.Users.Clear;
+      LNetServer.OnAuthenticate := nil;
+      LNetServer.AllowUnauthenticatedNetwork := False;
+      LNetServer.OAuth.Enabled := True;
+      LNetServer.OAuth.ResourceUri := LResourceUri;
+      LNetServer.OAuth.AuthorizationServers.Add('https://auth.example.com');
+      LNetServer.TokenValidator := LValidatorIntf;
+
+      LNetServer.Start;
+      try
+        AssertTrue(LNetServer.Active, '37m: non-loopback with OAuth enabled starts');
+      finally
+        LNetServer.Stop;
+      end;
+
+      LNetServer.OAuth.Enabled := False;
+      LRaised := False;
+      try
+        LNetServer.Start;
+        LNetServer.Stop;
+      except
+        on E: EAefosMCPInsecureBinding do
+          LRaised := True;
+      end;
+      AssertTrue(LRaised, '37m: non-loopback with OAuth disabled raises EAefosMCPInsecureBinding');
+    finally
+      LNetServer.Free;
+    end;
+  finally
+    LValidatorIntf := nil;
+    LHost.Free;
+    LToolSet.Free;
+    LServer.Free;
+  end;
+end;
+
 function TestCaseCount: Integer;
 begin
-  Result := 34;
+  Result := 35;
 end;
 
 function TestCaseName(const AIndex: Integer): string;
@@ -11764,6 +12289,7 @@ begin
     31: Result := 'Test 34: Resource templates, binary and file resources...';
     32: Result := 'Test 35: Protocol 2026-07-28...';
     33: Result := 'Test 36: Per-user scopes...';
+    34: Result := 'Test 37: OAuth resource server...';
   else
     Result := '';
   end;
@@ -11806,6 +12332,7 @@ begin
     31: Result := Test34_ResourceTemplatesAndFiles;
     32: Result := Test35_Protocol2026;
     33: Result := Test36_Scopes;
+    34: Result := Test37_OAuth;
   else
     Result := nil;
   end;

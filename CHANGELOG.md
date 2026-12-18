@@ -42,6 +42,17 @@ resources too.** Refused static or template resource reads return `-32002`
 
 ### Added
 
+- Components Suite: **OAuth 2.1 resource-server support in the embedded MCP server**
+  (protocol `2026-07-28`, RFC 9728, RFC 8707). `Aefos.Comp.MCP.Types` adds
+  `TAefosMCPTokenClaims`, `IAefosMCPTokenValidator`, `IAefosMCPHttpAuthenticator`,
+  `IAefosMCPResourceMetadataProvider`, `TAefosMCPValidateTokenEvent`,
+  `TAefosMCPUnixTimeFunc`, and `AefosMCPCanonicalResourceUri`; `TAefosMCPServer`
+  adds `OAuth` (`TAefosMCPOAuthSettings`), `TokenValidator`, `OnValidateToken`,
+  `UnixTimeProvider`, `ReloadOAuth`, Protected Resource Metadata serving, and
+  HTTP `401`/`403` `WWW-Authenticate` challenges while keeping `stdio` and
+  `OAuth.Enabled = False` behaviour unchanged; optional Delphi-only unit
+  `components/source/optional/Aefos.Comp.MCP.OAuth.Jose.pas` adds
+  `TAefosMCPJoseTokenValidator` (`CreateHmac` / `CreateJwks`).
 - Components Suite: **per-user scopes in the embedded MCP server**.
   `Aefos.Comp.MCP.Types` adds `TAefosMCPRequestContext.Scopes`,
   `AefosMCPScopesSatisfied`, `IAefosMCPAuthenticatorEx`, `IAefosMCPScoped`, and

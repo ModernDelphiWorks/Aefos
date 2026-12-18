@@ -16,7 +16,8 @@ uses
   Aefos.Comp.AI.ProviderLink, Aefos.Comp.AI.Provider.Ollama, 
   Aefos.Comp.AI.Provider.OpenAI, Aefos.Comp.AI.Provider.ACP, 
   Aefos.Comp.AI.Connection, Aefos.Comp.MCP.Json.DataSet, 
-  Aefos.Comp.AI.DataSet, Aefos.Comp.MCP.Transport.Stdio, Aefos.Comp.MCP.Prompts;
+  Aefos.Comp.AI.DataSet, Aefos.Comp.MCP.Transport.Stdio, 
+  Aefos.Comp.MCP.Prompts, Aefos.Comp.MCP.Tls, Aefos.Comp.MCP.Tls.Schannel;
 
 implementation
 

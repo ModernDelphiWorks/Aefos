@@ -15,6 +15,7 @@
    - [TAefosMCPServer](#taefosmcpserver)
    - [Escopos por usuário](#escopos-por-usuário)
    - [Login com OAuth](#login-com-oauth)
+   - [HTTPS](#https)
    - [TAefosMCPToolSet](#taefosmcptoolset)
    - [TAefosMCPResourceSet](#taefosmcpresourceset)
    - [TAefosMCPPromptSet](#taefosmcppromptset)
@@ -38,7 +39,7 @@
 7. [Demos e Testes Unitários](#7-demos-e-testes-unitários)
    - [ErpMcpDemo (Console)](#erpmcpdemo-console)
    - [ErpMcpVisualDemo (VCL)](#erpmcpvisualdemo-vcl)
-   - [AefosComponentsTests (Suite com 35 Cenários)](#aefoscomponentstests-suite-com-35-cenários)
+   - [AefosComponentsTests (Suite com 36 Cenários)](#aefoscomponentstests-suite-com-36-cenários)
    - [Comandos de Compilação e Execução via Linha de Comando](#comandos-de-compilação-e-execução-via-linha-de-comando)
 8. [Licença — Incorporação em Produtos Comerciais e Fechados](#8-licença--incorporação-em-produtos-comerciais-e-fechados)
    - [O que a exceção cobre (o "Components Runtime")](#81-o-que-a-exceção-cobre-o-components-runtime)
@@ -367,6 +368,31 @@ O `TAefosMCPServer` suporta autenticação OAuth 2.1 como **resource server** (p
   - `HS256` não precisa de DLLs externas; algoritmos assimétricos (`RS*`/`ES*`) exigem a OpenSSL configurada pela biblioteca JOSE.
 - **Nota para Lazarus / Free Pascal**:
   - O adaptador JOSE não compila no FPC. No Lazarus, conecte sua própria verificação de JWT ou introspecção no evento `OnValidateToken` ou implemente `IAefosMCPTokenValidator`.
+
+#### HTTPS
+
+O `TAefosMCPServer` oferece suporte nativo a HTTPS no transporte HTTP usando o **Schannel** do próprio Windows (`secur32.dll` e `crypt32.dll`), sem DLLs extras nem OpenSSL para instalar. Funciona da mesma forma no Delphi e no Lazarus/Free Pascal no Windows.
+
+- **Protocolo**: **TLS 1.2** (via `SCHANNEL_CRED` com `SCH_USE_STRONG_CRYPTO`; TLS 1.3 exigirá a estrutura `SCH_CREDENTIALS` em versão futura). Clientes que aceitam somente TLS 1.3 são recusados.
+- **Configuração (`Server.Tls`)**:
+  - `Enabled: Boolean` (padrão `False`): habilita TLS no transporte HTTP (`mtkStdio` e transportes customizados não são alterados).
+  - **Opção 1 — Arquivo PFX (`.pfx` / `.p12`)**: preencha `CertificateFile` e `CertificatePassword` (o certificado deve conter chave privada).
+    - Com PFX, o servidor nunca grava a chave com o nome que vem dentro do arquivo: ele faz uma cópia própria no repositório de chaves do usuário, com nome novo (`Aefos-MCP-TLS-<GUID>`), e apaga só essa cópia ao parar. Assim, um certificado do mesmo PFX já instalado no Windows nunca é tocado.
+    - Se o processo for encerrado à força (sem `Stop`), essa cópia pode ficar para trás em `%APPDATA%\Microsoft\Crypto\Keys`.
+  - **Opção 2 — Repositório de Certificados do Windows**: preencha `CertificateThumbprint` (SHA-1 hexadecimal, com ou sem espaços, maiúsculas ou minúsculas), `StoreLocation` (`tslCurrentUser` ou `tslLocalMachine`) e `CertificateStore` (padrão `'MY'`).
+  - Preencher `CertificateFile` e `CertificateThumbprint` ao mesmo tempo, ou ligar `Tls.Enabled` sem nenhum dos dois, levanta `EAefosMCPError` em `Start` antes de abrir a porta.
+- **Aviso de segurança (`.dfm` / `.lfm`)**: a senha gravada em `Tls.CertificatePassword` no formulário/datamodule fica legível para qualquer pessoa com acesso ao código-fonte. Prefira usar o thumbprint no repositório de certificados do Windows ou preencher a senha somente em tempo de execução.
+- **URL e Autenticação**: quando `Tls.Enabled = True`, `GetEndpointUrl` e `InstallClientConfig` passam a gerar `https://`. O TLS **não** substitui autenticação: `Host` fora de loopback continua exigindo `AuthToken`, `Users`, `OAuth`, `OnAuthenticate` ou `AllowUnauthenticatedNetwork`.
+- **Proxy reverso / IIS**: se o servidor já ficar atrás de IIS, Nginx ou outro proxy reverso que encerra o TLS, você pode manter o TLS no proxy e deixar `Tls.Enabled := False` no `TAefosMCPServer`.
+- **Provedor customizado**: atribua `Server.TlsProvider` (`IAefosMCPTlsProvider`) para reutilizar credenciais entre instâncias ou conectar outro backend TLS no futuro.
+
+##### Gerando um certificado de teste com PowerShell
+
+```powershell
+$cert = New-SelfSignedCertificate -DnsName "localhost" -CertStoreLocation "Cert:\CurrentUser\My" -NotAfter (Get-Date).AddYears(2)
+$pwd = ConvertTo-SecureString -String "minha-senha-teste" -Force -AsPlainText
+Export-PfxCertificate -Cert $cert -FilePath "C:\temp\localhost-test.pfx" -Password $pwd
+```
 
 #### Transporte HTTP Streamable (2025-06-18)
 
@@ -1488,11 +1514,11 @@ Demonstração interativa e visual rica para Delphi VCL:
   - Sem provedor de IA instalado o demo **continua abrindo e servindo MCP**: o chat
     avisa o que falta em uma linha, sem diálogo modal e sem exceção na tela.
 
-### AefosComponentsTests (Suite com 35 Cenários)
+### AefosComponentsTests (Suite com 36 Cenários)
 
 Suite completa de testes automatizados com cobertura rigorosa de regressão:
 - Localização: `components\tests\AefosComponentsTests.dpr`
-- 35 Cenários de teste integrados:
+- 36 Cenários de teste integrados:
   1. `Test 1`: Handshake, ping, unknown method, parse error...
   2. `Test 2`: TAefosMCPToolSet + validation + exceptions...
   3. `Test 3`: Component lifecycle safety (both destruction orders)...
@@ -1528,6 +1554,7 @@ Suite completa de testes automatizados com cobertura rigorosa de regressão:
   33. `Test 35`: Protocol 2026-07-28...
   34. `Test 36`: Per-user scopes...
   35. `Test 37`: OAuth resource server...
+  36. `Test 38`: HTTPS (Schannel)
 
 #### Totais Provados e Medidos em Teste
 

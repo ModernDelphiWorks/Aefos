@@ -51,6 +51,7 @@ type
     procedure Case35_Protocol2026;
     procedure Case36_Scopes;
     procedure Case37_OAuth;
+    procedure Case38_Https;
   end;
 
 procedure TAefosComponentsTestCase.RunCase(const AIndex: Integer);
@@ -242,6 +243,11 @@ end;
 procedure TAefosComponentsTestCase.Case37_OAuth;
 begin
   RunCase(34);
+end;
+
+procedure TAefosComponentsTestCase.Case38_Https;
+begin
+  RunCase(35);
 end;
 
 var

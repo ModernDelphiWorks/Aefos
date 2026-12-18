@@ -15,6 +15,7 @@ uses
   Generics.Collections,
   Aefos.Compat.Json,
   Aefos.Comp.MCP.Types,
+  Aefos.Comp.MCP.Tls,
   Aefos.Comp.MCP.Engine,
   Aefos.Comp.MCP.Transport.Http,
   Aefos.Comp.MCP.Transport.Stdio,
@@ -117,6 +118,26 @@ type
     ServerName: string;
   end;
 
+  TAefosMCPTlsSettings = class(TPersistent)
+  private
+    FEnabled: Boolean;
+    FCertificateFile: string;
+    FCertificatePassword: string;
+    FCertificateThumbprint: string;
+    FCertificateStore: string;
+    FStoreLocation: TAefosMCPTlsStoreLocation;
+  public
+    constructor Create;
+    procedure Assign(Source: TPersistent); override;
+  published
+    property Enabled: Boolean read FEnabled write FEnabled default False;
+    property CertificateFile: string read FCertificateFile write FCertificateFile;
+    property CertificatePassword: string read FCertificatePassword write FCertificatePassword;
+    property CertificateThumbprint: string read FCertificateThumbprint write FCertificateThumbprint;
+    property CertificateStore: string read FCertificateStore write FCertificateStore;
+    property StoreLocation: TAefosMCPTlsStoreLocation read FStoreLocation write FStoreLocation default tslCurrentUser;
+  end;
+
   TAefosMCPServer = class(TComponent)
   private
     FEngine: TAefosMCPEngine;
@@ -140,6 +161,8 @@ type
     FUserSnapshot: TArray<TAefosMCPUserSnapshot>;
     FOAuth: TAefosMCPOAuthSettings;
     FOAuthSnapshot: TAefosMCPOAuthSnapshot;
+    FTls: TAefosMCPTlsSettings;
+    FTlsProvider: IAefosMCPTlsProvider;
     FTokenValidator: IAefosMCPTokenValidator;
     FUnixTimeProvider: TAefosMCPUnixTimeFunc;
     FTransportKind: TAefosMCPTransportKind;
@@ -158,6 +181,7 @@ type
     FOnValidateToken: TAefosMCPValidateTokenEvent;
     procedure SetUsers(const AValue: TAefosMCPUserCollection);
     procedure SetOAuth(const AValue: TAefosMCPOAuthSettings);
+    procedure SetTls(const AValue: TAefosMCPTlsSettings);
     function HasEnabledUser: Boolean;
     procedure ValidateUsers;
     procedure ValidateOAuth;
@@ -228,6 +252,7 @@ type
     property Engine: TAefosMCPEngine read FEngine;
     property TokenValidator: IAefosMCPTokenValidator read FTokenValidator write FTokenValidator;
     property UnixTimeProvider: TAefosMCPUnixTimeFunc read FUnixTimeProvider write FUnixTimeProvider;
+    property TlsProvider: IAefosMCPTlsProvider read FTlsProvider write FTlsProvider;
   published
     property ServerName: string read FServerName write SetServerName;
     property ServerVersion: string read FServerVersion write SetServerVersion;
@@ -242,6 +267,7 @@ type
     property AllowUnauthenticatedNetwork: Boolean read FAllowUnauthenticatedNetwork write FAllowUnauthenticatedNetwork default False;
     property Users: TAefosMCPUserCollection read FUsers write SetUsers;
     property OAuth: TAefosMCPOAuthSettings read FOAuth write SetOAuth;
+    property Tls: TAefosMCPTlsSettings read FTls write SetTls;
     property TransportKind: TAefosMCPTransportKind read FTransportKind write FTransportKind default mtkHttp;
     property StdioArguments: TStrings read FStdioArguments write SetStdioArguments;
     property Active: Boolean read GetActive write SetActive default False;
@@ -258,7 +284,8 @@ type
 implementation
 
 uses
-  Aefos.Comp.MCP.Guards;
+  Aefos.Comp.MCP.Guards,
+  Aefos.Comp.MCP.Tls.Schannel;
 
 type
   TAefosMCPServerBridge = class(TInterfacedObject,
@@ -507,6 +534,37 @@ begin
     inherited Assign(Source);
 end;
 
+{ TAefosMCPTlsSettings }
+
+constructor TAefosMCPTlsSettings.Create;
+begin
+  inherited Create;
+  FEnabled := False;
+  FCertificateFile := '';
+  FCertificatePassword := '';
+  FCertificateThumbprint := '';
+  FCertificateStore := 'MY';
+  FStoreLocation := tslCurrentUser;
+end;
+
+procedure TAefosMCPTlsSettings.Assign(Source: TPersistent);
+var
+  LSrc: TAefosMCPTlsSettings;
+begin
+  if Source is TAefosMCPTlsSettings then
+  begin
+    LSrc := TAefosMCPTlsSettings(Source);
+    FEnabled := LSrc.Enabled;
+    FCertificateFile := LSrc.CertificateFile;
+    FCertificatePassword := LSrc.CertificatePassword;
+    FCertificateThumbprint := LSrc.CertificateThumbprint;
+    FCertificateStore := LSrc.CertificateStore;
+    FStoreLocation := LSrc.StoreLocation;
+  end
+  else
+    inherited Assign(Source);
+end;
+
 { TAefosMCPServer }
 
 constructor TAefosMCPServer.Create(AOwner: TComponent);
@@ -529,6 +587,7 @@ begin
   FUsers := TAefosMCPUserCollection.Create(Self);
   FUsersLock := TCriticalSection.Create;
   FOAuth := TAefosMCPOAuthSettings.Create;
+  FTls := TAefosMCPTlsSettings.Create;
   FTransportKind := mtkHttp;
   FStdioArguments := TStringList.Create;
   FActive := False;
@@ -578,6 +637,8 @@ begin
   FBridgeKeepAlive := nil;
   FTokenValidator := nil;
   FOAuthSnapshot.TokenValidator := nil;
+  FTlsProvider := nil;
+  FreeAndNil(FTls);
   FreeAndNil(FOAuth);
   FreeAndNil(FUsers);
   FreeAndNil(FUsersLock);
@@ -715,6 +776,9 @@ var
   LStdio: TAefosMCPStdioTransport;
   LTransport: IAefosMCPTransport;
   LAuth: IAefosMCPAuthenticator;
+  LTlsProvider: IAefosMCPTlsProvider;
+  LHasCertFile: Boolean;
+  LHasCertThumb: Boolean;
 begin
   if csDesigning in ComponentState then
   begin
@@ -755,11 +819,35 @@ begin
   end
   else
   begin
+    LTlsProvider := nil;
+    if FTls.Enabled then
+    begin
+      if Assigned(FTlsProvider) then
+        LTlsProvider := FTlsProvider
+      else
+      begin
+        LHasCertFile := Trim(FTls.CertificateFile) <> '';
+        LHasCertThumb := Trim(FTls.CertificateThumbprint) <> '';
+        if LHasCertFile and LHasCertThumb then
+          raise EAefosMCPError.Create(AEFOS_MCP_ERR_INVALID_PARAMS,
+            'Tls.CertificateFile and Tls.CertificateThumbprint cannot both be set');
+        if (not LHasCertFile) and (not LHasCertThumb) then
+          raise EAefosMCPError.Create(AEFOS_MCP_ERR_INVALID_PARAMS,
+            'Tls.Enabled requires CertificateFile or CertificateThumbprint');
+        if LHasCertFile then
+          LTlsProvider := TAefosMCPSchannelTlsProvider.CreateFromPfx(
+            FTls.CertificateFile, FTls.CertificatePassword)
+        else
+          LTlsProvider := TAefosMCPSchannelTlsProvider.CreateFromStore(
+            FTls.CertificateThumbprint, FTls.StoreLocation, FTls.CertificateStore);
+      end;
+    end;
     LHttp := TAefosMCPHttpTransport.Create;
     LHttp.Host := FHost;
     LHttp.Port := FPort;
     LHttp.EndpointPath := FEndpointPath;
     LHttp.AllowedOrigins := FAllowedOrigins;
+    LHttp.SetTlsProvider(LTlsProvider);
     LTransport := LHttp;
   end;
 
@@ -824,6 +912,8 @@ end;
 function TAefosMCPServer.GetEndpointUrl: string;
 begin
   Result := TAefosMCPProvision.BuildEndpointUrl(FHost, FPort, FEndpointPath);
+  if FTls.Enabled and (Copy(Result, 1, 7) = 'http://') then
+    Result := 'https://' + Copy(Result, 8, MaxInt);
 end;
 
 function TAefosMCPServer.BuildClientConfig(ATarget: TAefosMCPClientTarget;
@@ -994,6 +1084,12 @@ procedure TAefosMCPServer.SetOAuth(const AValue: TAefosMCPOAuthSettings);
 begin
   if Assigned(AValue) then
     FOAuth.Assign(AValue);
+end;
+
+procedure TAefosMCPServer.SetTls(const AValue: TAefosMCPTlsSettings);
+begin
+  if Assigned(AValue) then
+    FTls.Assign(AValue);
 end;
 
 function TAefosMCPServer.HasEnabledUser: Boolean;

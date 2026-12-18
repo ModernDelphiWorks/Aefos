@@ -42,6 +42,17 @@ resources too.** Refused static or template resource reads return `-32002`
 
 ### Added
 
+- Components Suite: **MCP 2026-07-28 protocol support** alongside `2025-06-18`
+  legacy behavior. `Aefos.Comp.MCP.Types` adds `AEFOS_MCP_PROTOCOL_VERSION_2026`,
+  `-32010` (`AEFOS_MCP_ERR_ACCESS_DENIED`), `-32020`, `-32021`, `-32022`, and
+  `Transport` / `ProtocolVersionHeader` on `TAefosMCPRequestContext`;
+  `TAefosMCPEngine` adds `server/discover`, `ProcessFrameStatus`, `_meta`
+  version/capability validation, `resultType`/`ttlMs`/`cacheScope`/`serverInfo`
+  envelopes, `-32010`/`-32602` modern error mapping, and `ping` removal for
+  modern requests; `TAefosMCPServer` adds `Instructions`, `CacheTtlMs`, and
+  `CachePublic`; `TAefosMCPHttpTransport` parses `MCP-Protocol-Version`,
+  omits `Mcp-Session-Id` on modern requests, and maps modern error statuses
+  (`400`/`404`/`202`/`200`).
 - Components Suite: **MCP resource templates, binary resources, and file
   resources** (MCP 2025-06-18, RFC 6570 level 1). `Aefos.Comp.MCP.Types` adds
   `TAefosMCPResourceResult` (`SetText`, `SetBytes`, `SetBase64`),
@@ -92,6 +103,11 @@ resources too.** Refused static or template resource reads return `-32002`
   `IAefosMCPToolContext` itself must add the two methods.
 
 ### Fixed
+
+- Components Suite (FPC): `TAefosMCPServer.Start` hard-cast its transport
+  interface to the HTTP transport class, which on Free Pascal points at the
+  interface table instead of the object. With `Port = 0` the reported port was
+  garbage; the server now keeps the object reference.
 
 - Components Suite: parameter `default` values were always emitted as JSON
   strings in `inputSchema` / `outputSchema`, so numeric, boolean, array, and

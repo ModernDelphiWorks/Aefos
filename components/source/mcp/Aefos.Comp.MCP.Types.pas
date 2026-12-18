@@ -9,17 +9,22 @@ uses
   Aefos.Compat.Json;
 
 const
-  AEFOS_MCP_PROTOCOL_VERSION = '2025-06-18';
+  AEFOS_MCP_PROTOCOL_VERSION      = '2025-06-18';
+  AEFOS_MCP_PROTOCOL_VERSION_2026 = '2026-07-28';
 
-  AEFOS_MCP_ERR_PARSE              = -32700;
-  AEFOS_MCP_ERR_INVALID_REQUEST    = -32600;
-  AEFOS_MCP_ERR_METHOD_NOT_FOUND   = -32601;
-  AEFOS_MCP_ERR_INVALID_PARAMS     = -32602;
-  AEFOS_MCP_ERR_INTERNAL           = -32603;
-  AEFOS_MCP_ERR_UNAUTHORIZED       = -32001;
-  AEFOS_MCP_ERR_FORBIDDEN          = -32002;
-  AEFOS_MCP_ERR_RESOURCE_NOT_FOUND = -32003;
-  AEFOS_MCP_ERR_GUARD_BLOCKED      = -32004;
+  AEFOS_MCP_ERR_PARSE                      = -32700;
+  AEFOS_MCP_ERR_INVALID_REQUEST            = -32600;
+  AEFOS_MCP_ERR_METHOD_NOT_FOUND           = -32601;
+  AEFOS_MCP_ERR_INVALID_PARAMS             = -32602;
+  AEFOS_MCP_ERR_INTERNAL                   = -32603;
+  AEFOS_MCP_ERR_UNAUTHORIZED               = -32001;
+  AEFOS_MCP_ERR_FORBIDDEN                  = -32002;
+  AEFOS_MCP_ERR_RESOURCE_NOT_FOUND         = -32003;
+  AEFOS_MCP_ERR_GUARD_BLOCKED              = -32004;
+  AEFOS_MCP_ERR_ACCESS_DENIED              = -32010;
+  AEFOS_MCP_ERR_HEADER_MISMATCH            = -32020;
+  AEFOS_MCP_ERR_MISSING_CLIENT_CAPABILITY  = -32021;
+  AEFOS_MCP_ERR_UNSUPPORTED_VERSION        = -32022;
 
 type
   TAefosMCPMainThreadProc = procedure of object;
@@ -180,6 +185,8 @@ type
     Origin: string;
     SessionId: string;
     Principal: string;
+    Transport: string;
+    ProtocolVersionHeader: string;
   end;
 
   IAefosMCPToolContext = interface

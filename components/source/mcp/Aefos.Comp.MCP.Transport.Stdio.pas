@@ -653,6 +653,8 @@ begin
   LReqCtx.Origin := '';
   LReqCtx.SessionId := FSessionId;
   LReqCtx.Principal := '';
+  LReqCtx.Transport := 'stdio';
+  LReqCtx.ProtocolVersionHeader := '';
 
   try
     if Assigned(FAuthenticator) then

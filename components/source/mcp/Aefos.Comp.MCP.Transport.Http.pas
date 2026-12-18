@@ -31,6 +31,9 @@ const
   AEFOS_MCP_HTTP_MAX_CONNS = 16;
 
 type
+  TAefosMCPHttpFrameStatusHandler = function(const AFrame: string;
+    const ARequest: TAefosMCPRequestContext; out AHttpStatus: Integer): string of object;
+
   TAefosMCPHttpTransport = class(TInterfacedObject, IAefosMCPTransport)
   private
     FHost: string;
@@ -38,6 +41,7 @@ type
     FEndpointPath: string;
     FAllowedOrigins: string;
     FHandler: TAefosMCPFrameHandler;
+    FStatusHandler: TAefosMCPHttpFrameStatusHandler;
     FAuthenticator: IAefosMCPAuthenticator;
     FListen: TSocket;
     FAcceptThread: TObject;
@@ -66,6 +70,7 @@ type
     procedure Stop;
     function IsRunning: Boolean;
     procedure SetFrameHandler(const AHandler: TAefosMCPFrameHandler);
+    procedure SetFrameStatusHandler(const AHandler: TAefosMCPHttpFrameStatusHandler);
     procedure SetAuthenticator(const AAuth: IAefosMCPAuthenticator);
     function IsOriginAllowed(const AOrigin: string): Boolean;
     class function FindFreePort(const AHost: string = '127.0.0.1'): Word; static;
@@ -109,6 +114,23 @@ type
     constructor Create(AOwner: TAefosMCPHttpTransport; ASock: TSocket);
     property Sock: TSocket read FSock;
   end;
+
+function IsLegacyProtocolVersion(const AVersion: string): Boolean;
+begin
+  Result := (AVersion = '2024-11-05') or (AVersion = '2025-03-26') or
+            (AVersion = '2025-06-18') or (AVersion = '2025-11-25');
+end;
+
+function HttpStatusText(AStatus: Integer): string;
+begin
+  case AStatus of
+    202: Result := '202 Accepted';
+    400: Result := '400 Bad Request';
+    404: Result := '404 Not Found';
+  else
+    Result := '200 OK';
+  end;
+end;
 
 { Helper functions }
 
@@ -318,6 +340,11 @@ end;
 procedure TAefosMCPHttpTransport.SetFrameHandler(const AHandler: TAefosMCPFrameHandler);
 begin
   FHandler := AHandler;
+end;
+
+procedure TAefosMCPHttpTransport.SetFrameStatusHandler(const AHandler: TAefosMCPHttpFrameStatusHandler);
+begin
+  FStatusHandler := AHandler;
 end;
 
 procedure TAefosMCPHttpTransport.SetAuthenticator(const AAuth: IAefosMCPAuthenticator);
@@ -680,6 +707,8 @@ begin
   ARequest.Origin := '';
   ARequest.SessionId := '';
   ARequest.Principal := '';
+  ARequest.Transport := 'http';
+  ARequest.ProtocolVersionHeader := '';
 
   FillChar(LPeerAddr, SizeOf(LPeerAddr), 0);
   LPeerLen := SizeOf(LPeerAddr);
@@ -761,6 +790,10 @@ begin
       else if SameText(LHdrName, 'Origin') then
       begin
         ARequest.Origin := LHdrVal;
+      end
+      else if SameText(LHdrName, 'MCP-Protocol-Version') then
+      begin
+        ARequest.ProtocolVersionHeader := LHdrVal;
       end;
     end;
   finally
@@ -847,6 +880,8 @@ var
   LRespSessionId: string;
   LCorsHeaders: string;
   LExtraHeaders: string;
+  LModernByHeader: Boolean;
+  LHttpStatus: Integer;
 begin
   if not ReadHttpRequest(ASock, LMethod, LBody, LIncomingSessionId, LReqCtx) then
     Exit;
@@ -907,32 +942,53 @@ begin
     Exit;
   end;
 
-  if not Assigned(FHandler) then
+  if (not Assigned(FStatusHandler)) and (not Assigned(FHandler)) then
   begin
     SendHttpResponse(ASock, '500 Internal Server Error', 'application/json',
       '{"error":"No frame handler configured"}', LCorsHeaders);
     Exit;
   end;
 
-  LRespSessionId := Trim(LIncomingSessionId);
-  if LRespSessionId = '' then
+  LModernByHeader := (LReqCtx.ProtocolVersionHeader <> '') and
+    (not IsLegacyProtocolVersion(LReqCtx.ProtocolVersionHeader));
+
+  if LModernByHeader then
   begin
-    if not TryGenerateSessionId(LRespSessionId) then
+    LReqCtx.SessionId := '';
+    LExtraHeaders := LCorsHeaders;
+  end
+  else
+  begin
+    LRespSessionId := Trim(LIncomingSessionId);
+    if LRespSessionId = '' then
     begin
-      SendHttpResponse(ASock, '500 Internal Server Error', 'application/json',
-        '{"error":"Failed to generate session ID"}', LCorsHeaders);
-      Exit;
+      if not TryGenerateSessionId(LRespSessionId) then
+      begin
+        SendHttpResponse(ASock, '500 Internal Server Error', 'application/json',
+          '{"error":"Failed to generate session ID"}', LCorsHeaders);
+        Exit;
+      end;
     end;
+    LReqCtx.SessionId := LRespSessionId;
+
+    LExtraHeaders := CombineHeaders(LCorsHeaders, 'Mcp-Session-Id: ' + LRespSessionId);
   end;
-  LReqCtx.SessionId := LRespSessionId;
 
-  LExtraHeaders := CombineHeaders(LCorsHeaders, 'Mcp-Session-Id: ' + LRespSessionId);
+  if Assigned(FStatusHandler) then
+    LResponse := FStatusHandler(LBody, LReqCtx, LHttpStatus)
+  else
+  begin
+    LResponse := FHandler(LBody, LReqCtx);
+    if LResponse = '' then
+      LHttpStatus := 202
+    else
+      LHttpStatus := 200;
+  end;
 
-  LResponse := FHandler(LBody, LReqCtx);
-  if LResponse = '' then
+  if (LResponse = '') or (LHttpStatus = 202) then
     SendHttpResponse(ASock, '202 Accepted', '', '', LExtraHeaders)
   else
-    SendHttpResponse(ASock, '200 OK', 'application/json', LResponse, LExtraHeaders);
+    SendHttpResponse(ASock, HttpStatusText(LHttpStatus), 'application/json', LResponse, LExtraHeaders);
 end;
 
 end.

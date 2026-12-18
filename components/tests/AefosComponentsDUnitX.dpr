@@ -49,6 +49,7 @@ type
     [Test] procedure Case32_RichSchemas;
     [Test] procedure Case33_Prompts;
     [Test] procedure Case34_ResourceTemplatesAndFiles;
+    [Test] procedure Case35_Protocol2026;
   end;
 
 procedure TAefosComponentsFixture.RunCase(const AIndex: Integer);
@@ -225,6 +226,11 @@ end;
 procedure TAefosComponentsFixture.Case34_ResourceTemplatesAndFiles;
 begin
   RunCase(31);
+end;
+
+procedure TAefosComponentsFixture.Case35_Protocol2026;
+begin
+  RunCase(32);
 end;
 
 var

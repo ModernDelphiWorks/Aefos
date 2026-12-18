@@ -81,6 +81,7 @@ type
     FRiskDeclared: Boolean;
     FIdempotent: Boolean;
     FOpenWorld: Boolean;
+    FRequiredScopes: string;
     FOnExecute: TAefosMCPToolExecuteEvent;
     FFluent: Boolean;
     procedure SetName(const AValue: string);
@@ -114,6 +115,7 @@ type
     property RiskLevel: TAefosMCPRiskLevel read FRiskLevel write SetRiskLevel stored FRiskDeclared;
     property Idempotent: Boolean read FIdempotent write FIdempotent default False;
     property OpenWorld: Boolean read FOpenWorld write FOpenWorld default True;
+    property RequiredScopes: string read FRequiredScopes write FRequiredScopes;
     property OnExecute: TAefosMCPToolExecuteEvent read FOnExecute write FOnExecute;
   end;
 
@@ -178,7 +180,7 @@ type
     procedure InvokeOnMainThread;
   end;
 
-  TAefosMCPToolItemAdapter = class(TInterfacedObject, IAefosMCPTool, IAefosMCPToolValidator, IAefosMCPToolMetadata)
+  TAefosMCPToolItemAdapter = class(TInterfacedObject, IAefosMCPTool, IAefosMCPToolValidator, IAefosMCPToolMetadata, IAefosMCPScoped)
   private
     FOwnerSet: TAefosMCPToolSet;
     FItem: TAefosMCPToolItem;
@@ -196,6 +198,7 @@ type
     function RiskDeclared: Boolean;
     function IsIdempotent: Boolean;
     function IsOpenWorld: Boolean;
+    function GetRequiredScopes: string;
   end;
 
 { TToolExecuteCarrier }
@@ -325,6 +328,11 @@ end;
 function TAefosMCPToolItemAdapter.IsOpenWorld: Boolean;
 begin
   Result := FItem.OpenWorld;
+end;
+
+function TAefosMCPToolItemAdapter.GetRequiredScopes: string;
+begin
+  Result := FItem.RequiredScopes;
 end;
 
 function TryParseInvariantFloat(const AText: string; out AValue: Double): Boolean;
@@ -807,6 +815,7 @@ begin
     FRiskDeclared := LSrc.RiskDeclared;
     FIdempotent := LSrc.Idempotent;
     FOpenWorld := LSrc.OpenWorld;
+    FRequiredScopes := LSrc.RequiredScopes;
     FOnExecute := LSrc.OnExecute;
     FFluent := LSrc.Fluent;
     Changed(False);

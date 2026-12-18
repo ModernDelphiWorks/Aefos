@@ -31,6 +31,7 @@ type
     FFileName: string;
     FMaxFileBytes: Int64;
     FEnabled: Boolean;
+    FRequiredScopes: string;
     FOnRead: TAefosMCPResourceReadEvent;
     FOnReadContent: TAefosMCPResourceReadContentEvent;
     procedure SetUri(const AValue: string);
@@ -55,6 +56,7 @@ type
     property FileName: string read FFileName write FFileName;
     property MaxFileBytes: Int64 read FMaxFileBytes write FMaxFileBytes default 16777216;
     property Enabled: Boolean read FEnabled write SetEnabled default True;
+    property RequiredScopes: string read FRequiredScopes write FRequiredScopes;
     property OnRead: TAefosMCPResourceReadEvent read FOnRead write FOnRead;
     property OnReadContent: TAefosMCPResourceReadContentEvent read FOnReadContent write FOnReadContent;
   end;
@@ -110,7 +112,7 @@ type
     procedure InvokeOnMainThread;
   end;
 
-  TAefosMCPResourceItemAdapter = class(TInterfacedObject, IAefosMCPResource, IAefosMCPResourceEx)
+  TAefosMCPResourceItemAdapter = class(TInterfacedObject, IAefosMCPResource, IAefosMCPResourceEx, IAefosMCPScoped)
   private
     FOwnerSet: TAefosMCPResourceSet;
     FItem: TAefosMCPResourceItem;
@@ -124,9 +126,10 @@ type
     function GetSize: Int64;
     function Read(const AContext: IAefosMCPToolContext): string;
     function ReadContent(const AUri: string; const AContext: IAefosMCPToolContext): TAefosMCPResourceResult;
+    function GetRequiredScopes: string;
   end;
 
-  TAefosMCPResourceTemplateAdapter = class(TInterfacedObject, IAefosMCPResourceTemplate)
+  TAefosMCPResourceTemplateAdapter = class(TInterfacedObject, IAefosMCPResourceTemplate, IAefosMCPScoped)
   private
     FOwnerSet: TAefosMCPResourceSet;
     FItem: TAefosMCPResourceItem;
@@ -138,6 +141,7 @@ type
     function GetDescription: string;
     function GetMimeType: string;
     function ReadContent(const AUri: string; const AContext: IAefosMCPToolContext): TAefosMCPResourceResult;
+    function GetRequiredScopes: string;
   end;
 
 function IsAbsoluteResourcePath(const APath: string): Boolean;
@@ -418,6 +422,11 @@ begin
   Result := ExecuteCarrierRead(FOwnerSet, FItem, AUri, AContext);
 end;
 
+function TAefosMCPResourceItemAdapter.GetRequiredScopes: string;
+begin
+  Result := FItem.RequiredScopes;
+end;
+
 { TAefosMCPResourceTemplateAdapter }
 
 constructor TAefosMCPResourceTemplateAdapter.Create(AOwnerSet: TAefosMCPResourceSet;
@@ -465,6 +474,11 @@ begin
   Result := ExecuteCarrierRead(FOwnerSet, FItem, AUri, AContext);
 end;
 
+function TAefosMCPResourceTemplateAdapter.GetRequiredScopes: string;
+begin
+  Result := FItem.RequiredScopes;
+end;
+
 { TAefosMCPResourceItem }
 
 constructor TAefosMCPResourceItem.Create(Collection: TCollection);
@@ -491,6 +505,7 @@ begin
     FFileName := LSrc.FileName;
     FMaxFileBytes := LSrc.MaxFileBytes;
     FEnabled := LSrc.Enabled;
+    FRequiredScopes := LSrc.RequiredScopes;
     FOnRead := LSrc.OnRead;
     FOnReadContent := LSrc.OnReadContent;
     Changed(False);

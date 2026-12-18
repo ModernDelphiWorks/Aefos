@@ -6,6 +6,7 @@ interface
 uses
   SysUtils,
   Classes,
+  SyncObjs,
   Generics.Collections,
   Aefos.Comp.MCP.Types,
   Aefos.Comp.MCP.Engine,
@@ -25,6 +26,49 @@ type
   TAefosMCPAuditEvent = procedure(Sender: TObject;
     const AEntry: TAefosMCPAuditEntry) of object;
 
+  TAefosMCPResolveScopesEvent = procedure(Sender: TObject;
+    const ARequest: TAefosMCPRequestContext; const APrincipal: string;
+    var AScopes: string) of object;
+
+  TAefosMCPUserItem = class(TCollectionItem)
+  private
+    FName: string;
+    FToken: string;
+    FScopes: string;
+    FEnabled: Boolean;
+  protected
+    // See Aefos.Comp.MCP.Guards.pas for why.
+    {$IFDEF FPC}
+    function GetDisplayName: AnsiString; override;
+    {$ELSE}
+    function GetDisplayName: string; override;
+    {$ENDIF}
+  public
+    constructor Create(Collection: TCollection); override;
+    procedure Assign(Source: TPersistent); override;
+  published
+    property Name: string read FName write FName;
+    property Token: string read FToken write FToken;
+    property Scopes: string read FScopes write FScopes;
+    property Enabled: Boolean read FEnabled write FEnabled default True;
+  end;
+
+  TAefosMCPUserCollection = class(TOwnedCollection)
+  private
+    function GetItem(Index: Integer): TAefosMCPUserItem;
+    procedure SetItem(Index: Integer; const AValue: TAefosMCPUserItem);
+  public
+    constructor Create(AOwner: TPersistent);
+    function Add: TAefosMCPUserItem;
+    property Items[Index: Integer]: TAefosMCPUserItem read GetItem write SetItem; default;
+  end;
+
+  TAefosMCPUserSnapshot = record
+    Name: string;
+    Token: string;
+    Scopes: string;
+  end;
+
   TAefosMCPServer = class(TComponent)
   private
     FEngine: TAefosMCPEngine;
@@ -43,6 +87,9 @@ type
     FAllowedOrigins: string;
     FAuthToken: string;
     FAllowUnauthenticatedNetwork: Boolean;
+    FUsers: TAefosMCPUserCollection;
+    FUsersLock: TCriticalSection;
+    FUserSnapshot: TArray<TAefosMCPUserSnapshot>;
     FTransportKind: TAefosMCPTransportKind;
     FStdioArguments: TStrings;
     FActive: Boolean;
@@ -55,6 +102,10 @@ type
     FOnAuthorizeTool: TAefosMCPAuthorizeToolEvent;
     FOnAudit: TAefosMCPAuditEvent;
     FOnRequestPermission: TAefosMCPRequestPermissionEvent;
+    FOnResolveScopes: TAefosMCPResolveScopesEvent;
+    procedure SetUsers(const AValue: TAefosMCPUserCollection);
+    function HasEnabledUser: Boolean;
+    procedure ValidateUsers;
     procedure SetServerName(const AValue: string);
     procedure SetServerVersion(const AValue: string);
     procedure SetInstructions(const AValue: string);
@@ -75,6 +126,8 @@ type
     procedure DoMarshalToMainThread(const AProc: TAefosMCPMainThreadProc);
     function DoAuthenticate(const ARequest: TAefosMCPRequestContext;
       out APrincipal: string): Boolean;
+    function DoAuthenticateWithScopes(const ARequest: TAefosMCPRequestContext;
+      out APrincipal, AScopes: string): Boolean;
     function DoAuthorizeTool(const AToolName: string;
       const AContext: IAefosMCPToolContext; out AReason: string): Boolean;
     procedure DoRecordAudit(const AEntry: TAefosMCPAuditEntry);
@@ -85,6 +138,7 @@ type
     destructor Destroy; override;
     procedure Start;
     procedure Stop;
+    procedure ReloadUsers;
     procedure RunUntilClosed;
     procedure ValidateRegisteredTools;
     procedure RegisterTool(const ATool: IAefosMCPTool);
@@ -121,6 +175,7 @@ type
     property AllowedOrigins: string read FAllowedOrigins write FAllowedOrigins;
     property AuthToken: string read FAuthToken write FAuthToken;
     property AllowUnauthenticatedNetwork: Boolean read FAllowUnauthenticatedNetwork write FAllowUnauthenticatedNetwork default False;
+    property Users: TAefosMCPUserCollection read FUsers write SetUsers;
     property TransportKind: TAefosMCPTransportKind read FTransportKind write FTransportKind default mtkHttp;
     property StdioArguments: TStrings read FStdioArguments write SetStdioArguments;
     property Active: Boolean read GetActive write SetActive default False;
@@ -130,6 +185,7 @@ type
     property OnAuthorizeTool: TAefosMCPAuthorizeToolEvent read FOnAuthorizeTool write FOnAuthorizeTool;
     property OnAudit: TAefosMCPAuditEvent read FOnAudit write FOnAudit;
     property OnRequestPermission: TAefosMCPRequestPermissionEvent read FOnRequestPermission write SetOnRequestPermission;
+    property OnResolveScopes: TAefosMCPResolveScopesEvent read FOnResolveScopes write FOnResolveScopes;
   end;
 
 implementation
@@ -139,13 +195,14 @@ uses
 
 type
   TAefosMCPServerBridge = class(TInterfacedObject,
-    IAefosMCPAuthenticator, IAefosMCPAuthorizer, IAefosMCPAuditSink)
+    IAefosMCPAuthenticator, IAefosMCPAuthenticatorEx, IAefosMCPAuthorizer, IAefosMCPAuditSink)
   private
     FServer: TAefosMCPServer;
   public
     constructor Create(AServer: TAefosMCPServer);
     procedure Detach;
     function Authenticate(const ARequest: TAefosMCPRequestContext; out APrincipal: string): Boolean;
+    function AuthenticateWithScopes(const ARequest: TAefosMCPRequestContext; out APrincipal, AScopes: string): Boolean;
     function AuthorizeTool(const AToolName: string; const AContext: IAefosMCPToolContext; out AReason: string): Boolean;
     procedure RecordCall(const AEntry: TAefosMCPAuditEntry);
   end;
@@ -206,12 +263,21 @@ end;
 
 function TAefosMCPServerBridge.Authenticate(const ARequest: TAefosMCPRequestContext;
   out APrincipal: string): Boolean;
+var
+  LUnusedScopes: string;
+begin
+  Result := AuthenticateWithScopes(ARequest, APrincipal, LUnusedScopes);
+end;
+
+function TAefosMCPServerBridge.AuthenticateWithScopes(const ARequest: TAefosMCPRequestContext;
+  out APrincipal, AScopes: string): Boolean;
 begin
   if Assigned(FServer) then
-    Result := FServer.DoAuthenticate(ARequest, APrincipal)
+    Result := FServer.DoAuthenticateWithScopes(ARequest, APrincipal, AScopes)
   else
   begin
     APrincipal := '';
+    AScopes := '';
     Result := False;
   end;
 end;
@@ -234,6 +300,65 @@ begin
     FServer.DoRecordAudit(AEntry);
 end;
 
+{ TAefosMCPUserItem }
+
+constructor TAefosMCPUserItem.Create(Collection: TCollection);
+begin
+  inherited Create(Collection);
+  FEnabled := True;
+end;
+
+procedure TAefosMCPUserItem.Assign(Source: TPersistent);
+var
+  LSrc: TAefosMCPUserItem;
+begin
+  if Source is TAefosMCPUserItem then
+  begin
+    LSrc := TAefosMCPUserItem(Source);
+    FName := LSrc.Name;
+    FToken := LSrc.Token;
+    FScopes := LSrc.Scopes;
+    FEnabled := LSrc.Enabled;
+    Changed(False);
+  end
+  else
+    inherited Assign(Source);
+end;
+
+{$IFDEF FPC}
+function TAefosMCPUserItem.GetDisplayName: AnsiString;
+{$ELSE}
+function TAefosMCPUserItem.GetDisplayName: string;
+{$ENDIF}
+begin
+  if FName <> '' then
+    Result := FName
+  else
+    Result := inherited GetDisplayName;
+end;
+
+{ TAefosMCPUserCollection }
+
+constructor TAefosMCPUserCollection.Create(AOwner: TPersistent);
+begin
+  inherited Create(AOwner, TAefosMCPUserItem);
+end;
+
+function TAefosMCPUserCollection.Add: TAefosMCPUserItem;
+begin
+  Result := TAefosMCPUserItem(inherited Add);
+end;
+
+function TAefosMCPUserCollection.GetItem(Index: Integer): TAefosMCPUserItem;
+begin
+  Result := TAefosMCPUserItem(inherited GetItem(Index));
+end;
+
+procedure TAefosMCPUserCollection.SetItem(Index: Integer; const AValue: TAefosMCPUserItem);
+begin
+  inherited SetItem(Index, AValue);
+end;
+
 { TAefosMCPServer }
 
 constructor TAefosMCPServer.Create(AOwner: TComponent);
@@ -253,6 +378,8 @@ begin
   FAllowedOrigins := '';
   FAuthToken := '';
   FAllowUnauthenticatedNetwork := False;
+  FUsers := TAefosMCPUserCollection.Create(Self);
+  FUsersLock := TCriticalSection.Create;
   FTransportKind := mtkHttp;
   FStdioArguments := TStringList.Create;
   FActive := False;
@@ -300,6 +427,8 @@ begin
   FCustomTransport := nil;
   FActiveTransport := nil;
   FBridgeKeepAlive := nil;
+  FreeAndNil(FUsers);
+  FreeAndNil(FUsersLock);
   FreeAndNil(FStdioArguments);
   inherited Destroy;
 end;
@@ -450,15 +579,17 @@ begin
   end;
 
   ValidateRegisteredTools;
+  ReloadUsers;
   LHttp := nil;
 
   if (not Assigned(FCustomTransport)) and (FTransportKind = mtkHttp) and
     (not IsLoopbackHost(FHost)) and (FAuthToken = '') and
+    (not HasEnabledUser) and
     (not Assigned(FOnAuthenticate)) and (not FAllowUnauthenticatedNetwork) then
   begin
     raise EAefosMCPInsecureBinding.CreateFmt(
       'Refusing to bind unauthenticated MCP server to non-loopback host "%s". ' +
-      'Set AuthToken, assign OnAuthenticate, or set AllowUnauthenticatedNetwork to True.',
+      'Set AuthToken, configure Users, assign OnAuthenticate, or set AllowUnauthenticatedNetwork to True.',
       [FHost]);
   end;
 
@@ -672,6 +803,7 @@ begin
   LEmptyReq.Principal := '';
   LEmptyReq.Transport := '';
   LEmptyReq.ProtocolVersionHeader := '';
+  LEmptyReq.Scopes := '';
   Result := FEngine.ProcessFrame(AFrame, LEmptyReq);
 end;
 
@@ -697,34 +829,185 @@ begin
     TThread.Synchronize(nil, TThreadMethod(AProc));
 end;
 
+procedure TAefosMCPServer.SetUsers(const AValue: TAefosMCPUserCollection);
+begin
+  if Assigned(AValue) then
+    FUsers.Assign(AValue)
+  else
+    FUsers.Clear;
+end;
+
+function TAefosMCPServer.HasEnabledUser: Boolean;
+var
+  LIdx: Integer;
+begin
+  for LIdx := 0 to FUsers.Count - 1 do
+  begin
+    if FUsers[LIdx].Enabled then
+      Exit(True);
+  end;
+  Result := False;
+end;
+
+procedure TAefosMCPServer.ValidateUsers;
+var
+  LIdx: Integer;
+  LJ: Integer;
+  LUser: TAefosMCPUserItem;
+  LOther: TAefosMCPUserItem;
+  LTrimmedName: string;
+begin
+  for LIdx := 0 to FUsers.Count - 1 do
+  begin
+    LUser := FUsers[LIdx];
+    if not LUser.Enabled then
+      Continue;
+    LTrimmedName := Trim(LUser.Name);
+    if LTrimmedName = '' then
+      raise EAefosMCPError.CreateFmt(AEFOS_MCP_ERR_INVALID_PARAMS,
+        'Enabled user at index %d has an empty Name', [LIdx]);
+    if SameText(LTrimmedName, 'bearer') or
+       SameText(LTrimmedName, 'apikey') or
+       SameText(LTrimmedName, 'anonymous') then
+      raise EAefosMCPError.CreateFmt(AEFOS_MCP_ERR_INVALID_PARAMS,
+        'Enabled user at index %d uses reserved Name "%s"', [LIdx, LUser.Name]);
+    if LUser.Token = '' then
+      raise EAefosMCPError.CreateFmt(AEFOS_MCP_ERR_INVALID_PARAMS,
+        'Enabled user at index %d ("%s") has an empty Token', [LIdx, LUser.Name]);
+    for LJ := LIdx + 1 to FUsers.Count - 1 do
+    begin
+      LOther := FUsers[LJ];
+      if LOther.Enabled then
+      begin
+        if SameText(LUser.Name, LOther.Name) then
+          raise EAefosMCPError.CreateFmt(AEFOS_MCP_ERR_INVALID_PARAMS,
+            'Enabled users at index %d and %d share the same Name ("%s")',
+            [LIdx, LJ, LUser.Name]);
+        if ConstantTimeEquals(LUser.Token, LOther.Token) then
+          raise EAefosMCPError.CreateFmt(AEFOS_MCP_ERR_INVALID_PARAMS,
+            'Enabled users at index %d and %d share the same Token', [LIdx, LJ]);
+      end;
+    end;
+  end;
+end;
+
+procedure TAefosMCPServer.ReloadUsers;
+var
+  LIdx: Integer;
+  LCount: Integer;
+  LUser: TAefosMCPUserItem;
+  LSnapshot: TArray<TAefosMCPUserSnapshot>;
+begin
+  ValidateUsers;
+
+  LCount := 0;
+  for LIdx := 0 to FUsers.Count - 1 do
+  begin
+    if FUsers[LIdx].Enabled then
+      Inc(LCount);
+  end;
+
+  SetLength(LSnapshot, LCount);
+  LCount := 0;
+  for LIdx := 0 to FUsers.Count - 1 do
+  begin
+    LUser := FUsers[LIdx];
+    if LUser.Enabled then
+    begin
+      LSnapshot[LCount].Name := LUser.Name;
+      LSnapshot[LCount].Token := LUser.Token;
+      LSnapshot[LCount].Scopes := LUser.Scopes;
+      Inc(LCount);
+    end;
+  end;
+
+  FUsersLock.Enter;
+  try
+    FUserSnapshot := LSnapshot;
+  finally
+    FUsersLock.Leave;
+  end;
+end;
+
 function TAefosMCPServer.DoAuthenticate(const ARequest: TAefosMCPRequestContext;
   out APrincipal: string): Boolean;
+var
+  LUnusedScopes: string;
+begin
+  Result := DoAuthenticateWithScopes(ARequest, APrincipal, LUnusedScopes);
+end;
+
+function TAefosMCPServer.DoAuthenticateWithScopes(const ARequest: TAefosMCPRequestContext;
+  out APrincipal, AScopes: string): Boolean;
+var
+  LHasEnabledUser: Boolean;
+  LIdx: Integer;
+  LSnapshot: TArray<TAefosMCPUserSnapshot>;
 begin
   APrincipal := '';
+  AScopes := '';
+  Result := False;
+
   if Assigned(FOnAuthenticate) then
   begin
-    Result := False;
     FOnAuthenticate(Self, ARequest, APrincipal, Result);
-    Exit;
-  end;
-
-  if FAuthToken <> '' then
+    if not Result then
+      Exit;
+  end
+  else
   begin
-    if (ARequest.BearerToken <> '') and ConstantTimeEquals(ARequest.BearerToken, FAuthToken) then
-    begin
-      APrincipal := 'bearer';
-      Exit(True);
+    FUsersLock.Enter;
+    try
+      LSnapshot := FUserSnapshot;
+    finally
+      FUsersLock.Leave;
     end;
-    if (ARequest.ApiKey <> '') and ConstantTimeEquals(ARequest.ApiKey, FAuthToken) then
+
+    LHasEnabledUser := Length(LSnapshot) > 0;
+    if LHasEnabledUser then
     begin
-      APrincipal := 'apikey';
-      Exit(True);
+      for LIdx := 0 to Length(LSnapshot) - 1 do
+      begin
+        if (LSnapshot[LIdx].Token <> '') and
+           (((ARequest.BearerToken <> '') and ConstantTimeEquals(ARequest.BearerToken, LSnapshot[LIdx].Token)) or
+            ((ARequest.ApiKey <> '') and ConstantTimeEquals(ARequest.ApiKey, LSnapshot[LIdx].Token))) then
+        begin
+          APrincipal := LSnapshot[LIdx].Name;
+          AScopes := LSnapshot[LIdx].Scopes;
+          Result := True;
+          Break;
+        end;
+      end;
     end;
-    Exit(False);
+
+    if (not Result) and (FAuthToken <> '') then
+    begin
+      if (ARequest.BearerToken <> '') and ConstantTimeEquals(ARequest.BearerToken, FAuthToken) then
+      begin
+        APrincipal := 'bearer';
+        AScopes := '*';
+        Result := True;
+      end
+      else if (ARequest.ApiKey <> '') and ConstantTimeEquals(ARequest.ApiKey, FAuthToken) then
+      begin
+        APrincipal := 'apikey';
+        AScopes := '*';
+        Result := True;
+      end;
+    end;
+
+    if not Result then
+    begin
+      if LHasEnabledUser or (FAuthToken <> '') then
+        Exit(False);
+      APrincipal := 'anonymous';
+      AScopes := '';
+      Result := True;
+    end;
   end;
 
-  APrincipal := 'anonymous';
-  Result := True;
+  if Assigned(FOnResolveScopes) then
+    FOnResolveScopes(Self, ARequest, APrincipal, AScopes);
 end;
 
 function TAefosMCPServer.DoAuthorizeTool(const AToolName: string;

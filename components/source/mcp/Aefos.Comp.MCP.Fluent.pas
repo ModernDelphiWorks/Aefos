@@ -37,6 +37,7 @@ type
     function Idempotent(AIdempotent: Boolean = True): IAefosMCPToolBuilder;
     function OpenWorld(AOpenWorld: Boolean = True): IAefosMCPToolBuilder;
     function Output(const AName: string; const ADescription: string = ''): IAefosMCPParamBuilder;
+    function Scopes(const AScopes: string): IAefosMCPToolBuilder;
   end;
 
   IAefosMCPParamBuilder = interface
@@ -135,6 +136,7 @@ type
     function Idempotent(AIdempotent: Boolean = True): IAefosMCPToolBuilder;
     function OpenWorld(AOpenWorld: Boolean = True): IAefosMCPToolBuilder;
     function Output(const AName: string; const ADescription: string = ''): IAefosMCPParamBuilder;
+    function Scopes(const AScopes: string): IAefosMCPToolBuilder;
   end;
 
   TAefosMCPParamBuilder = class(TInterfacedObject, IAefosMCPParamBuilder)
@@ -236,6 +238,14 @@ begin
   LParam.ParamType := mptString;
   LParam.Required := True;
   Result := TAefosMCPParamBuilder.Create(Self, LParam);
+end;
+
+function TAefosMCPToolBuilder.Scopes(const AScopes: string): IAefosMCPToolBuilder;
+begin
+  if not Assigned(FCurrentTool) then
+    raise EAefosMCPFluentError.Create('Cannot set Scopes: no tool has been added yet. Call Add first.');
+  FCurrentTool.RequiredScopes := AScopes;
+  Result := Self;
 end;
 
 function TAefosMCPToolBuilder.Risk(ARiskLevel: TAefosMCPRiskLevel): IAefosMCPToolBuilder;

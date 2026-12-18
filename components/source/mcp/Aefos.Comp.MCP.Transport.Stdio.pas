@@ -641,6 +641,8 @@ procedure TAefosMCPStdioTransport.ProcessDecodedFrame(const AFrame: string);
 var
   LReqCtx: TAefosMCPRequestContext;
   LPrincipal: string;
+  LScopes: string;
+  LAuthEx: IAefosMCPAuthenticatorEx;
   LAuthOk: Boolean;
   LResponse: string;
   LIsNotification: Boolean;
@@ -655,12 +657,17 @@ begin
   LReqCtx.Principal := '';
   LReqCtx.Transport := 'stdio';
   LReqCtx.ProtocolVersionHeader := '';
+  LReqCtx.Scopes := '';
 
   try
     if Assigned(FAuthenticator) then
     begin
       LPrincipal := '';
-      LAuthOk := FAuthenticator.Authenticate(LReqCtx, LPrincipal);
+      LScopes := '';
+      if Supports(FAuthenticator, IAefosMCPAuthenticatorEx, LAuthEx) then
+        LAuthOk := LAuthEx.AuthenticateWithScopes(LReqCtx, LPrincipal, LScopes)
+      else
+        LAuthOk := FAuthenticator.Authenticate(LReqCtx, LPrincipal);
       if not LAuthOk then
       begin
         if TryExtractMessageId(AFrame, LIsNotification, LErrResp,
@@ -674,6 +681,7 @@ begin
         Exit;
       end;
       LReqCtx.Principal := LPrincipal;
+      LReqCtx.Scopes := LScopes;
     end;
 
     if not Assigned(FHandler) then

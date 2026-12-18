@@ -42,6 +42,17 @@ resources too.** Refused static or template resource reads return `-32002`
 
 ### Added
 
+- Components Suite: **HTTPS (TLS 1.2) support for the embedded MCP HTTP server
+  via Windows Schannel**. Added `Aefos.Comp.MCP.Tls` (`IAefosMCPTlsSession`,
+  `IAefosMCPTlsProvider`, `TAefosMCPTlsStoreLocation`) and
+  `Aefos.Comp.MCP.Tls.Schannel` (`TAefosMCPSchannelTlsProvider` with
+  `CreateFromPfx` and `CreateFromStore` using raw `secur32.dll` / `crypt32.dll`
+  imports for Delphi 10..13 and FPC 3.2.2 Win32/Win64). `TAefosMCPHttpTransport`
+  adds `SetTlsProvider` with worker-thread handshakes and a unified
+  `TAefosMCPConnIO` reader/writer; `TAefosMCPServer` adds published `Tls`
+  (`TAefosMCPTlsSettings`), public `TlsProvider`, and `https://` URLs in
+  `GetEndpointUrl` when `Tls.Enabled = True` while keeping `Tls.Enabled = False`
+  byte-for-byte unchanged.
 - Components Suite: **OAuth 2.1 resource-server support in the embedded MCP server**
   (protocol `2026-07-28`, RFC 9728, RFC 8707). `Aefos.Comp.MCP.Types` adds
   `TAefosMCPTokenClaims`, `IAefosMCPTokenValidator`, `IAefosMCPHttpAuthenticator`,

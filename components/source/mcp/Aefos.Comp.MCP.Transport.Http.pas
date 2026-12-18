@@ -6,6 +6,7 @@ interface
 uses
   SysUtils,
   Classes,
+  Aefos.Comp.MCP.Tls,
   {$IFDEF FPC}
   Windows,
   WinSock2,
@@ -34,6 +35,13 @@ type
   TAefosMCPHttpFrameStatusHandler = function(const AFrame: string;
     const ARequest: TAefosMCPRequestContext; out AHttpStatus: Integer): string of object;
 
+  TAefosMCPConnIO = record
+    Sock: TSocket;
+    TlsSession: IAefosMCPTlsSession;
+    function Recv(var ABuffer; ACount: Integer): Integer;
+    procedure SendAll(const ABytes: TBytes);
+  end;
+
   TAefosMCPHttpTransport = class(TInterfacedObject, IAefosMCPTransport)
   private
     FHost: string;
@@ -43,6 +51,7 @@ type
     FHandler: TAefosMCPFrameHandler;
     FStatusHandler: TAefosMCPHttpFrameStatusHandler;
     FAuthenticator: IAefosMCPAuthenticator;
+    FTlsProvider: IAefosMCPTlsProvider;
     FListen: TSocket;
     FAcceptThread: TObject;
     FConns: array[0..AEFOS_MCP_HTTP_MAX_CONNS - 1] of TObject;
@@ -58,10 +67,9 @@ type
     procedure CloseLiveConns;
     function JoinAndFreeThread(AThread: TObject; ADeadline: UInt64): Boolean;
     procedure HandleConnection(ASock: TSocket);
-    function ReadHttpRequest(ASock: TSocket; out AMethod, ABody, ASessionId: string;
+    function ReadHttpRequest(const AIO: TAefosMCPConnIO; out AMethod, ABody, ASessionId: string;
       out ARequest: TAefosMCPRequestContext): Boolean;
-    procedure SendAll(ASock: TSocket; const ABytes: TBytes);
-    procedure SendHttpResponse(ASock: TSocket; const AStatus, AContentType,
+    procedure SendHttpResponse(const AIO: TAefosMCPConnIO; const AStatus, AContentType,
       ABody: string; const AExtraHeader: string = '');
   public
     constructor Create;
@@ -72,6 +80,7 @@ type
     procedure SetFrameHandler(const AHandler: TAefosMCPFrameHandler);
     procedure SetFrameStatusHandler(const AHandler: TAefosMCPHttpFrameStatusHandler);
     procedure SetAuthenticator(const AAuth: IAefosMCPAuthenticator);
+    procedure SetTlsProvider(const AProvider: IAefosMCPTlsProvider);
     function IsOriginAllowed(const AOrigin: string): Boolean;
     class function FindFreePort(const AHost: string = '127.0.0.1'): Word; static;
     property Host: string read FHost write FHost;
@@ -271,6 +280,7 @@ end;
 destructor TAefosMCPHttpTransport.Destroy;
 begin
   Stop;
+  FTlsProvider := nil;
   DeleteCriticalSection(FConnLock);
   inherited Destroy;
 end;
@@ -350,6 +360,11 @@ end;
 procedure TAefosMCPHttpTransport.SetAuthenticator(const AAuth: IAefosMCPAuthenticator);
 begin
   FAuthenticator := AAuth;
+end;
+
+procedure TAefosMCPHttpTransport.SetTlsProvider(const AProvider: IAefosMCPTlsProvider);
+begin
+  FTlsProvider := AProvider;
 end;
 
 function TAefosMCPHttpTransport.IsRunning: Boolean;
@@ -585,6 +600,7 @@ var
   LTimeout: Cardinal;
   LIdx: Integer;
   LPlaced: Boolean;
+  LConnIO: TAefosMCPConnIO;
 begin
   WSAEventSelect(ASock, 0, 0);
   LMode := 0;
@@ -611,8 +627,13 @@ begin
 
   if not LPlaced then
   begin
-    SendHttpResponse(ASock, '503 Service Unavailable', 'application/json',
-      '{"error":"Server busy"}');
+    if not Assigned(FTlsProvider) then
+    begin
+      LConnIO.Sock := ASock;
+      LConnIO.TlsSession := nil;
+      SendHttpResponse(LConnIO, '503 Service Unavailable', 'application/json',
+        '{"error":"Server busy"}');
+    end;
     shutdown(ASock, SD_BOTH);
     closesocket(ASock);
   end;
@@ -671,7 +692,48 @@ begin
     LThread.Free;
 end;
 
-function TAefosMCPHttpTransport.ReadHttpRequest(ASock: TSocket;
+function RawSockRecv(ASock: TSocket; var ABuf; ALen, AFlags: Integer): Integer;
+begin
+  Result := recv(ASock, ABuf, ALen, AFlags);
+end;
+
+function RawSockSend(ASock: TSocket; const ABuf; ALen, AFlags: Integer): Integer;
+begin
+  Result := send(ASock, ABuf, ALen, AFlags);
+end;
+
+{ TAefosMCPConnIO }
+
+function TAefosMCPConnIO.Recv(var ABuffer; ACount: Integer): Integer;
+begin
+  if Assigned(TlsSession) then
+    Result := TlsSession.Recv(ABuffer, ACount)
+  else
+    Result := RawSockRecv(Sock, ABuffer, ACount, 0);
+end;
+
+procedure TAefosMCPConnIO.SendAll(const ABytes: TBytes);
+var
+  LOffset: Integer;
+  LRem: Integer;
+  LSent: Integer;
+begin
+  LOffset := 0;
+  LRem := Length(ABytes);
+  while LRem > 0 do
+  begin
+    if Assigned(TlsSession) then
+      LSent := TlsSession.Send(ABytes[LOffset], LRem)
+    else
+      LSent := RawSockSend(Sock, ABytes[LOffset], LRem, 0);
+    if LSent <= 0 then
+      Exit;
+    Inc(LOffset, LSent);
+    Dec(LRem, LSent);
+  end;
+end;
+
+function TAefosMCPHttpTransport.ReadHttpRequest(const AIO: TAefosMCPConnIO;
   out AMethod, ABody, ASessionId: string; out ARequest: TAefosMCPRequestContext): Boolean;
 var
   LBuf: TBytes;
@@ -713,7 +775,7 @@ begin
 
   FillChar(LPeerAddr, SizeOf(LPeerAddr), 0);
   LPeerLen := SizeOf(LPeerAddr);
-  if getpeername(ASock, PSockAddr(@LPeerAddr)^, LPeerLen) = 0 then
+  if getpeername(AIO.Sock, PSockAddr(@LPeerAddr)^, LPeerLen) = 0 then
   begin
     LIP := ntohl(LPeerAddr.sin_addr.S_addr);
     ARequest.RemoteAddress := Format('%d.%d.%d.%d',
@@ -728,7 +790,7 @@ begin
   begin
     if FCancelled then
       Exit;
-    LRecvd := recv(ASock, LChunk[0], SizeOf(LChunk), 0);
+    LRecvd := AIO.Recv(LChunk[0], SizeOf(LChunk));
     if LRecvd <= 0 then
       Exit;
     if LTotal + LRecvd > MAX_HEADER_BYTES + MAX_BODY_BYTES then
@@ -808,7 +870,7 @@ begin
     begin
       if FCancelled then
         Exit;
-      LRecvd := recv(ASock, LChunk[0], SizeOf(LChunk), 0);
+      LRecvd := AIO.Recv(LChunk[0], SizeOf(LChunk));
       if LRecvd <= 0 then
         Exit;
       SetLength(LBuf, LTotal + LRecvd);
@@ -823,25 +885,7 @@ begin
   Result := True;
 end;
 
-procedure TAefosMCPHttpTransport.SendAll(ASock: TSocket; const ABytes: TBytes);
-var
-  LOffset: Integer;
-  LRem: Integer;
-  LSent: Integer;
-begin
-  LOffset := 0;
-  LRem := Length(ABytes);
-  while LRem > 0 do
-  begin
-    LSent := send(ASock, ABytes[LOffset], LRem, 0);
-    if LSent <= 0 then
-      Exit;
-    Inc(LOffset, LSent);
-    Dec(LRem, LSent);
-  end;
-end;
-
-procedure TAefosMCPHttpTransport.SendHttpResponse(ASock: TSocket;
+procedure TAefosMCPHttpTransport.SendHttpResponse(const AIO: TAefosMCPConnIO;
   const AStatus, AContentType, ABody: string; const AExtraHeader: string);
 var
   LBodyBytes: TBytes;
@@ -864,9 +908,9 @@ begin
   LHdr := LHdr + #13#10;
 
   LHdrBytes := TEncoding.ASCII.GetBytes(LHdr);
-  SendAll(ASock, LHdrBytes);
+  AIO.SendAll(LHdrBytes);
   if Length(LBodyBytes) > 0 then
-    SendAll(ASock, LBodyBytes);
+    AIO.SendAll(LBodyBytes);
 end;
 
 procedure TAefosMCPHttpTransport.HandleConnection(ASock: TSocket);
@@ -891,9 +935,22 @@ var
   LExtraHeaders: string;
   LModernByHeader: Boolean;
   LHttpStatus: Integer;
+  LConnIO: TAefosMCPConnIO;
+  LTlsProvider: IAefosMCPTlsProvider;
 begin
-  if not ReadHttpRequest(ASock, LMethod, LBody, LIncomingSessionId, LReqCtx) then
-    Exit;
+  LTlsProvider := FTlsProvider;
+  LConnIO.Sock := ASock;
+  LConnIO.TlsSession := nil;
+  if Assigned(LTlsProvider) then
+  begin
+    LConnIO.TlsSession := LTlsProvider.CreateSession;
+    if (not Assigned(LConnIO.TlsSession)) or
+       (not LConnIO.TlsSession.Handshake(NativeUInt(ASock), RECV_TIMEOUT_MS)) then
+      Exit;
+  end;
+  try
+    if not ReadHttpRequest(LConnIO, LMethod, LBody, LIncomingSessionId, LReqCtx) then
+      Exit;
 
   if Assigned(FAuthenticator) and
      Supports(FAuthenticator, IAefosMCPResourceMetadataProvider, LMetadataProvider) and
@@ -901,7 +958,7 @@ begin
   begin
     if (LReqCtx.Origin <> '') and (not IsOriginAllowed(LReqCtx.Origin)) then
     begin
-      SendHttpResponse(ASock, '403 Forbidden', 'application/json',
+      SendHttpResponse(LConnIO, '403 Forbidden', 'application/json',
         '{"error":"Origin not allowed"}');
       Exit;
     end;
@@ -910,17 +967,17 @@ begin
     begin
       LExtraHeaders := CombineHeaders(LCorsHeaders,
         'Access-Control-Allow-Methods: GET, OPTIONS');
-      SendHttpResponse(ASock, '204 No Content', '', '', LExtraHeaders);
+      SendHttpResponse(LConnIO, '204 No Content', '', '', LExtraHeaders);
       Exit;
     end;
     if not SameText(LMethod, 'GET') then
     begin
-      SendHttpResponse(ASock, '405 Method Not Allowed', 'application/json',
+      SendHttpResponse(LConnIO, '405 Method Not Allowed', 'application/json',
         '{"error":"Method Not Allowed"}',
         CombineHeaders(LCorsHeaders, 'Allow: GET, OPTIONS'));
       Exit;
     end;
-    SendHttpResponse(ASock, '200 OK', 'application/json', LMetadataJson, LCorsHeaders);
+    SendHttpResponse(LConnIO, '200 OK', 'application/json', LMetadataJson, LCorsHeaders);
     Exit;
   end;
 
@@ -930,14 +987,14 @@ begin
 
   if LReqCtx.Path <> LExpectedPath then
   begin
-    SendHttpResponse(ASock, '404 Not Found', 'application/json',
+    SendHttpResponse(LConnIO, '404 Not Found', 'application/json',
       '{"error":"Not Found"}');
     Exit;
   end;
 
   if (LReqCtx.Origin <> '') and (not IsOriginAllowed(LReqCtx.Origin)) then
   begin
-    SendHttpResponse(ASock, '403 Forbidden', 'application/json',
+    SendHttpResponse(LConnIO, '403 Forbidden', 'application/json',
       '{"error":"Origin not allowed"}');
     Exit;
   end;
@@ -948,13 +1005,13 @@ begin
     LExtraHeaders := CombineHeaders(LCorsHeaders,
       'Access-Control-Allow-Methods: POST, OPTIONS' + #13#10 +
       'Access-Control-Allow-Headers: Content-Type, Authorization, X-API-Key, Mcp-Session-Id, MCP-Protocol-Version');
-    SendHttpResponse(ASock, '204 No Content', '', '', LExtraHeaders);
+    SendHttpResponse(LConnIO, '204 No Content', '', '', LExtraHeaders);
     Exit;
   end;
 
   if not SameText(LMethod, 'POST') then
   begin
-    SendHttpResponse(ASock, '405 Method Not Allowed', 'application/json',
+    SendHttpResponse(LConnIO, '405 Method Not Allowed', 'application/json',
       '{"error":"Method Not Allowed"}',
       CombineHeaders(LCorsHeaders, 'Allow: POST, OPTIONS'));
     Exit;
@@ -972,11 +1029,11 @@ begin
       if not LAuthOk then
       begin
         if LAuthHttpStatus = 403 then
-          SendHttpResponse(ASock, '403 Forbidden', 'application/json',
+          SendHttpResponse(LConnIO, '403 Forbidden', 'application/json',
             '{"error":"insufficient_scope"}',
             CombineHeaders(LCorsHeaders, 'WWW-Authenticate: ' + LChallenge))
         else
-          SendHttpResponse(ASock, '401 Unauthorized', 'application/json',
+          SendHttpResponse(LConnIO, '401 Unauthorized', 'application/json',
             '{"error":"Unauthorized"}',
             CombineHeaders(LCorsHeaders, 'WWW-Authenticate: ' + LChallenge));
         Exit;
@@ -990,7 +1047,7 @@ begin
         LAuthOk := FAuthenticator.Authenticate(LReqCtx, LPrincipal);
       if not LAuthOk then
       begin
-        SendHttpResponse(ASock, '401 Unauthorized', 'application/json',
+        SendHttpResponse(LConnIO, '401 Unauthorized', 'application/json',
           '{"error":"Unauthorized"}',
           CombineHeaders(LCorsHeaders, 'WWW-Authenticate: Bearer'));
         Exit;
@@ -1002,14 +1059,14 @@ begin
 
   if Trim(LBody) = '' then
   begin
-    SendHttpResponse(ASock, '400 Bad Request', 'application/json',
+    SendHttpResponse(LConnIO, '400 Bad Request', 'application/json',
       '{"error":"Empty request body"}', LCorsHeaders);
     Exit;
   end;
 
   if (not Assigned(FStatusHandler)) and (not Assigned(FHandler)) then
   begin
-    SendHttpResponse(ASock, '500 Internal Server Error', 'application/json',
+    SendHttpResponse(LConnIO, '500 Internal Server Error', 'application/json',
       '{"error":"No frame handler configured"}', LCorsHeaders);
     Exit;
   end;
@@ -1029,7 +1086,7 @@ begin
     begin
       if not TryGenerateSessionId(LRespSessionId) then
       begin
-        SendHttpResponse(ASock, '500 Internal Server Error', 'application/json',
+        SendHttpResponse(LConnIO, '500 Internal Server Error', 'application/json',
           '{"error":"Failed to generate session ID"}', LCorsHeaders);
         Exit;
       end;
@@ -1051,9 +1108,13 @@ begin
   end;
 
   if (LResponse = '') or (LHttpStatus = 202) then
-    SendHttpResponse(ASock, '202 Accepted', '', '', LExtraHeaders)
+    SendHttpResponse(LConnIO, '202 Accepted', '', '', LExtraHeaders)
   else
-    SendHttpResponse(ASock, HttpStatusText(LHttpStatus), 'application/json', LResponse, LExtraHeaders);
+    SendHttpResponse(LConnIO, HttpStatusText(LHttpStatus), 'application/json', LResponse, LExtraHeaders);
+  finally
+    if Assigned(LConnIO.TlsSession) then
+      LConnIO.TlsSession.Shutdown;
+  end;
 end;
 
 end.

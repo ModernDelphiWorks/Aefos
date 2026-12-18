@@ -23,6 +23,8 @@ uses
   {$ENDIF}
   Aefos.Compat.Json,
   Aefos.Comp.MCP.Types,
+  Aefos.Comp.MCP.Tls,
+  Aefos.Comp.MCP.Tls.Schannel,
   Aefos.Comp.MCP.Engine,
   Aefos.Comp.MCP.Transport.Http,
   Aefos.Comp.MCP.Transport.Stdio,
@@ -12247,9 +12249,1514 @@ begin
   end;
 end;
 
+const
+  WININET_OPEN_TYPE_DIRECT             = 1;
+  WININET_SERVICE_HTTP                 = 3;
+  WININET_FLAG_RELOAD                  = $80000000;
+  WININET_FLAG_NO_CACHE_WRITE          = $04000000;
+  WININET_FLAG_SECURE                  = $00800000;
+  WININET_FLAG_IGNORE_CERT_CN_INVALID  = $00001000;
+  WININET_OPTION_SECURITY_FLAGS        = 31;
+  WININET_SEC_FLAG_IGNORE_UNKNOWN_CA   = $00000100;
+  WININET_HTTP_QUERY_STATUS_CODE       = 19;
+  WININET_HTTP_QUERY_RAW_HEADERS_CRLF  = 22;
+  WININET_HTTP_QUERY_FLAG_NUMBER       = $20000000;
+
+type
+  THInternet = Pointer;
+
+function InternetOpenW(lpszAgent: PWideChar; dwAccessType: DWORD;
+  lpszProxy, lpszProxyBypass: PWideChar; dwFlags: DWORD): THInternet; stdcall;
+  external 'wininet.dll' name 'InternetOpenW';
+function InternetConnectW(hInternet: THInternet; lpszServerName: PWideChar;
+  nServerPort: Word; lpszUserName, lpszPassword: PWideChar;
+  dwService, dwFlags: DWORD; dwContext: NativeUInt): THInternet; stdcall;
+  external 'wininet.dll' name 'InternetConnectW';
+function HttpOpenRequestW(hConnect: THInternet; lpszVerb, lpszObjectName,
+  lpszVersion, lpszReferer: PWideChar; lplpszAcceptTypes: Pointer;
+  dwFlags: DWORD; dwContext: NativeUInt): THInternet; stdcall;
+  external 'wininet.dll' name 'HttpOpenRequestW';
+function InternetQueryOptionW(hInternet: THInternet; dwOption: DWORD;
+  lpBuffer: Pointer; var lpdwBufferLength: DWORD): BOOL; stdcall;
+  external 'wininet.dll' name 'InternetQueryOptionW';
+function InternetSetOptionW(hInternet: THInternet; dwOption: DWORD;
+  lpBuffer: Pointer; dwBufferLength: DWORD): BOOL; stdcall;
+  external 'wininet.dll' name 'InternetSetOptionW';
+function HttpSendRequestW(hRequest: THInternet; lpszHeaders: PWideChar;
+  dwHeadersLength: DWORD; lpOptional: Pointer;
+  dwOptionalLength: DWORD): BOOL; stdcall;
+  external 'wininet.dll' name 'HttpSendRequestW';
+function HttpQueryInfoW(hRequest: THInternet; dwInfoLevel: DWORD;
+  lpBuffer: Pointer; var lpdwBufferLength: DWORD;
+  var lpdwIndex: DWORD): BOOL; stdcall;
+  external 'wininet.dll' name 'HttpQueryInfoW';
+function InternetReadFile(hFile: THInternet; lpBuffer: Pointer;
+  dwNumberOfBytesToRead: DWORD; var lpdwNumberOfBytesRead: DWORD): BOOL; stdcall;
+  external 'wininet.dll' name 'InternetReadFile';
+function InternetCloseHandle(hInternet: THInternet): BOOL; stdcall;
+  external 'wininet.dll' name 'InternetCloseHandle';
+
+type
+  TTestHttpsResponse = record
+    StatusCode: Integer;
+    Body: string;
+    WwwAuthenticate: string;
+  end;
+
+function WinInetHttpsRequest(const AHost: string; APort: Word;
+  const AMethod, APath, ABody, AAuthHeader: string;
+  out AResp: TTestHttpsResponse): Boolean;
+var
+  LInet: THInternet;
+  LConn: THInternet;
+  LReq: THInternet;
+  LFlags: DWORD;
+  LSecFlags: DWORD;
+  LSecLen: DWORD;
+  LHeaders: string;
+  LBodyBytes: TBytes;
+  LBodyPtr: Pointer;
+  LBodyLen: DWORD;
+  LStatusCode: DWORD;
+  LStatusLen: DWORD;
+  LIndex: DWORD;
+  LRawHdrLen: DWORD;
+  LRawHdrBuf: string;
+  LHdrLines: TStringList;
+  LIdx: Integer;
+  LLine: string;
+  LChunk: array[0..4095] of Byte;
+  LRead: DWORD;
+  LMem: TMemoryStream;
+  LOutBytes: TBytes;
+begin
+  Result := False;
+  AResp.StatusCode := 0;
+  AResp.Body := '';
+  AResp.WwwAuthenticate := '';
+
+  LInet := InternetOpenW('AefosHttpsTest/1.0', WININET_OPEN_TYPE_DIRECT, nil, nil, 0);
+  if LInet = nil then
+    Exit;
+  try
+    LConn := InternetConnectW(LInet, PWideChar(AHost), APort, nil, nil,
+      WININET_SERVICE_HTTP, 0, 0);
+    if LConn = nil then
+      Exit;
+    try
+      LFlags := WININET_FLAG_SECURE or WININET_FLAG_RELOAD or
+        WININET_FLAG_NO_CACHE_WRITE or WININET_FLAG_IGNORE_CERT_CN_INVALID;
+      LReq := HttpOpenRequestW(LConn, PWideChar(AMethod), PWideChar(APath),
+        nil, nil, nil, LFlags, 0);
+      if LReq = nil then
+        Exit;
+      try
+        LSecFlags := 0;
+        LSecLen := SizeOf(LSecFlags);
+        if not InternetQueryOptionW(LReq, WININET_OPTION_SECURITY_FLAGS,
+          @LSecFlags, LSecLen) then
+          LSecFlags := 0;
+        LSecFlags := LSecFlags or WININET_SEC_FLAG_IGNORE_UNKNOWN_CA;
+        InternetSetOptionW(LReq, WININET_OPTION_SECURITY_FLAGS,
+          @LSecFlags, SizeOf(LSecFlags));
+
+        LHeaders := 'Content-Type: application/json' + #13#10;
+        if AAuthHeader <> '' then
+          LHeaders := LHeaders + 'Authorization: ' + AAuthHeader + #13#10;
+
+        if ABody <> '' then
+        begin
+          LBodyBytes := TEncoding.UTF8.GetBytes(ABody);
+          LBodyPtr := @LBodyBytes[0];
+          LBodyLen := DWORD(Length(LBodyBytes));
+        end
+        else
+        begin
+          LBodyPtr := nil;
+          LBodyLen := 0;
+        end;
+
+        if not HttpSendRequestW(LReq, PWideChar(LHeaders),
+          DWORD(Length(LHeaders)), LBodyPtr, LBodyLen) then
+          Exit;
+
+        LStatusCode := 0;
+        LStatusLen := SizeOf(LStatusCode);
+        LIndex := 0;
+        if not HttpQueryInfoW(LReq, WININET_HTTP_QUERY_STATUS_CODE or
+          WININET_HTTP_QUERY_FLAG_NUMBER, @LStatusCode, LStatusLen, LIndex) then
+          Exit;
+        AResp.StatusCode := Integer(LStatusCode);
+
+        LRawHdrLen := 0;
+        LIndex := 0;
+        HttpQueryInfoW(LReq, WININET_HTTP_QUERY_RAW_HEADERS_CRLF, nil,
+          LRawHdrLen, LIndex);
+        if LRawHdrLen > 0 then
+        begin
+          SetLength(LRawHdrBuf, Integer(LRawHdrLen div SizeOf(WideChar)) + 1);
+          LIndex := 0;
+          if HttpQueryInfoW(LReq, WININET_HTTP_QUERY_RAW_HEADERS_CRLF,
+            PWideChar(LRawHdrBuf), LRawHdrLen, LIndex) then
+          begin
+            SetLength(LRawHdrBuf, Integer(LRawHdrLen div SizeOf(WideChar)));
+            LHdrLines := TStringList.Create;
+            try
+              LHdrLines.Text := LRawHdrBuf;
+              for LIdx := 0 to LHdrLines.Count - 1 do
+              begin
+                LLine := LHdrLines[LIdx];
+                if SameText(Copy(LLine, 1, 17), 'WWW-Authenticate:') then
+                begin
+                  AResp.WwwAuthenticate := Trim(Copy(LLine, 18, MaxInt));
+                  Break;
+                end;
+              end;
+            finally
+              LHdrLines.Free;
+            end;
+          end;
+        end;
+
+        LMem := TMemoryStream.Create;
+        try
+          repeat
+            LRead := 0;
+            if not InternetReadFile(LReq, @LChunk[0], SizeOf(LChunk), LRead) then
+              Break;
+            if LRead = 0 then
+              Break;
+            LMem.WriteBuffer(LChunk[0], LRead);
+          until False;
+          if LMem.Size > 0 then
+          begin
+            SetLength(LOutBytes, Integer(LMem.Size));
+            LMem.Position := 0;
+            LMem.ReadBuffer(LOutBytes[0], Length(LOutBytes));
+            AResp.Body := TEncoding.UTF8.GetString(LOutBytes);
+          end;
+        finally
+          LMem.Free;
+        end;
+
+        Result := True;
+      finally
+        InternetCloseHandle(LReq);
+      end;
+    finally
+      InternetCloseHandle(LConn);
+    end;
+  finally
+    InternetCloseHandle(LInet);
+  end;
+end;
+
+function FindTestAssetPath(const ARelAsset: string): string;
+var
+  LBase: string;
+  LStep: Integer;
+  LCandidate: string;
+  LRoots: array[0..1] of string;
+  LRIdx: Integer;
+begin
+  Result := '';
+  LRoots[0] := ExcludeTrailingPathDelimiter(ExtractFilePath(ParamStr(0)));
+  LRoots[1] := ExcludeTrailingPathDelimiter(GetCurrentDir);
+  for LRIdx := 0 to 1 do
+  begin
+    LBase := LRoots[LRIdx];
+    for LStep := 0 to 6 do
+    begin
+      if LBase = '' then
+        Break;
+      LCandidate := IncludeTrailingPathDelimiter(LBase) + 'components\tests\assets\' + ARelAsset;
+      if FileExists(LCandidate) then
+        Exit(LCandidate);
+      LCandidate := IncludeTrailingPathDelimiter(LBase) + 'assets\' + ARelAsset;
+      if FileExists(LCandidate) then
+        Exit(LCandidate);
+      LBase := ExcludeTrailingPathDelimiter(ExtractFileDir(LBase));
+    end;
+  end;
+end;
+
+type
+  TTestHttpsHost = class
+  public
+    procedure OnEchoTool(Sender: TObject; const AParams: TJSONObject;
+      const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+  end;
+
+  TCountingTlsProvider = class(TInterfacedObject, IAefosMCPTlsProvider)
+  private
+    FInner: IAefosMCPTlsProvider;
+    FCreateSessionCount: Integer;
+  public
+    constructor Create(const AInner: IAefosMCPTlsProvider);
+    function CreateSession: IAefosMCPTlsSession;
+    function ProtocolName: string;
+    property CreateSessionCount: Integer read FCreateSessionCount;
+  end;
+
+  THttpsClientThread = class(TThread)
+  private
+    FPort: Word;
+    FPayload: string;
+    FSuccess: Boolean;
+  protected
+    procedure Execute; override;
+  public
+    constructor Create(APort: Word; const APayload: string);
+    property Success: Boolean read FSuccess;
+  end;
+
+procedure TTestHttpsHost.OnEchoTool(Sender: TObject; const AParams: TJSONObject;
+  const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+begin
+  AResult := TAefosMCPToolResult.Text(AContext.AsString('msg'));
+end;
+
+constructor TCountingTlsProvider.Create(const AInner: IAefosMCPTlsProvider);
+begin
+  inherited Create;
+  FInner := AInner;
+  FCreateSessionCount := 0;
+end;
+
+function TCountingTlsProvider.CreateSession: IAefosMCPTlsSession;
+begin
+  Inc(FCreateSessionCount);
+  Result := FInner.CreateSession;
+end;
+
+function TCountingTlsProvider.ProtocolName: string;
+begin
+  Result := FInner.ProtocolName;
+end;
+
+constructor THttpsClientThread.Create(APort: Word; const APayload: string);
+begin
+  inherited Create(True);
+  FreeOnTerminate := False;
+  FPort := APort;
+  FPayload := APayload;
+  FSuccess := False;
+end;
+
+procedure THttpsClientThread.Execute;
+var
+  LReqBody: string;
+  LResp: TTestHttpsResponse;
+begin
+  LReqBody := Format('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"echo","arguments":{"msg":"%s"}}}',
+    [FPayload]);
+  if WinInetHttpsRequest('127.0.0.1', FPort, 'POST', '/mcp', LReqBody, '', LResp) then
+    FSuccess := (LResp.StatusCode = 200) and (ExtractFirstTextContent(LResp.Body) = FPayload);
+end;
+
+function CountFilesInDir(const ADir: string; ARecursive: Boolean): Integer;
+var
+  LRec: TSearchRec;
+  LPath: string;
+begin
+  Result := 0;
+  if (ADir = '') or (not DirectoryExists(ADir)) then
+    Exit;
+  LPath := IncludeTrailingPathDelimiter(ADir);
+  if FindFirst(LPath + '*', faAnyFile, LRec) = 0 then
+  begin
+    try
+      repeat
+        if (LRec.Name = '.') or (LRec.Name = '..') then
+          Continue;
+        if (LRec.Attr and faDirectory) <> 0 then
+        begin
+          if ARecursive then
+            Inc(Result, CountFilesInDir(LPath + LRec.Name, True));
+        end
+        else
+          Inc(Result);
+      until FindNext(LRec) <> 0;
+    finally
+      SysUtils.FindClose(LRec);
+    end;
+  end;
+end;
+
+function CountUserKeyStoreFiles: Integer;
+var
+  LAppData: string;
+  LCryptoDir: string;
+begin
+  Result := 0;
+  LAppData := SysUtils.GetEnvironmentVariable('APPDATA');
+  if LAppData = '' then
+    Exit;
+  LCryptoDir := IncludeTrailingPathDelimiter(LAppData) + 'Microsoft\Crypto\';
+  Result := CountFilesInDir(LCryptoDir + 'Keys', True) +
+    CountFilesInDir(LCryptoDir + 'RSA', True);
+end;
+
+const
+  TEST_SCH_CRED_VERSION             = $00000004;
+  TEST_SECPKG_CRED_OUTBOUND         = $00000002;
+  TEST_SP_PROT_TLS1_2_CLIENT        = $00000800;
+  TEST_SCH_CRED_NO_DEFAULT_CREDS    = $00000010;
+  TEST_SCH_CRED_MANUAL_CRED_VAL     = $00000008;
+  TEST_SECBUFFER_VERSION            = 0;
+  TEST_SECBUFFER_EMPTY              = 0;
+  TEST_SECBUFFER_DATA               = 1;
+  TEST_SECBUFFER_TOKEN              = 2;
+  TEST_SECBUFFER_EXTRA              = 5;
+  TEST_SECBUFFER_STREAM_TRAILER     = 6;
+  TEST_SECBUFFER_STREAM_HEADER      = 7;
+  TEST_ISC_REQ_REPLAY_DETECT        = $00000004;
+  TEST_ISC_REQ_SEQUENCE_DETECT      = $00000008;
+  TEST_ISC_REQ_CONFIDENTIALITY      = $00000010;
+  TEST_ISC_REQ_ALLOCATE_MEMORY      = $00000100;
+  TEST_ISC_REQ_EXTENDED_ERROR       = $00004000;
+  TEST_ISC_REQ_STREAM               = $00008000;
+  TEST_SECURITY_NATIVE_DREP         = $00000010;
+  TEST_SECPKG_ATTR_STREAM_SIZES     = 4;
+  TEST_SEC_E_OK                     = 0;
+  TEST_SEC_I_CONTINUE_NEEDED        = LongInt($00090312);
+  TEST_SEC_I_CONTEXT_EXPIRED        = LongInt($00090317);
+  TEST_SEC_I_RENEGOTIATE            = LongInt($00090321);
+  TEST_SEC_E_INCOMPLETE_MESSAGE     = LongInt($80090318);
+
+type
+  TTestSecHandle = record
+    dwLower: NativeUInt;
+    dwUpper: NativeUInt;
+  end;
+  PTestSecHandle = ^TTestSecHandle;
+
+  TTestSecBuffer = record
+    cbBuffer: ULONG;
+    BufferType: ULONG;
+    pvBuffer: Pointer;
+  end;
+  PTestSecBuffer = ^TTestSecBuffer;
+
+  TTestSecBufferDesc = record
+    ulVersion: ULONG;
+    cBuffers: ULONG;
+    pBuffers: PTestSecBuffer;
+  end;
+  PTestSecBufferDesc = ^TTestSecBufferDesc;
+
+  TTestSchannelCred = record
+    dwVersion: DWORD;
+    cCreds: DWORD;
+    paCred: Pointer;
+    hRootStore: Pointer;
+    cMappers: DWORD;
+    aphMappers: Pointer;
+    cSupportedAlgs: DWORD;
+    palgSupportedAlgs: Pointer;
+    grbitEnabledProtocols: DWORD;
+    dwMinimumCipherStrength: DWORD;
+    dwMaximumCipherStrength: DWORD;
+    dwSessionLifespan: DWORD;
+    dwFlags: DWORD;
+    dwCredFormat: DWORD;
+  end;
+
+  TTestSecPkgContextStreamSizes = record
+    cbHeader: ULONG;
+    cbTrailer: ULONG;
+    cbMaximumMessage: ULONG;
+    cBuffers: ULONG;
+    cbBlockSize: ULONG;
+  end;
+
+  TTestCryptDataBlob = record
+    cbData: DWORD;
+    pbData: PByte;
+  end;
+  PTestCryptDataBlob = ^TTestCryptDataBlob;
+
+  TTestCryptKeyProvInfo = record
+    pwszContainerName: PWideChar;
+    pwszProvName: PWideChar;
+    dwProvType: DWORD;
+    dwFlags: DWORD;
+    cProvParam: DWORD;
+    rgProvParam: Pointer;
+    dwKeySpec: DWORD;
+  end;
+  PTestCryptKeyProvInfo = ^TTestCryptKeyProvInfo;
+
+const
+  TEST_CRYPT_USER_KEYSET          = $00001000;
+  TEST_CERT_KEY_PROV_INFO_PROP_ID = 2;
+
+function RawAcquireCredentialsHandleW(pszPrincipal, pszPackage: PWideChar;
+  fCredentialUse: ULONG; pvLogonId, pAuthData, pGetKeyFn, pvGetKeyArgument: Pointer;
+  phCredential: PTestSecHandle; ptsExpiry: PInt64): LongInt; stdcall;
+  external 'secur32.dll' name 'AcquireCredentialsHandleW';
+function RawInitializeSecurityContextW(phCredential, phContext: PTestSecHandle;
+  pszTargetName: PWideChar; fContextReq, Reserved1, TargetDataRep: ULONG;
+  pInput: PTestSecBufferDesc; Reserved2: ULONG; phNewContext: PTestSecHandle;
+  pOutput: PTestSecBufferDesc; var pfContextAttr: ULONG;
+  ptsExpiry: PInt64): LongInt; stdcall;
+  external 'secur32.dll' name 'InitializeSecurityContextW';
+function RawQueryContextAttributesW(phContext: PTestSecHandle; ulAttribute: ULONG;
+  pBuffer: Pointer): LongInt; stdcall;
+  external 'secur32.dll' name 'QueryContextAttributesW';
+function RawEncryptMessage(phContext: PTestSecHandle; fQOP: ULONG;
+  pMessage: PTestSecBufferDesc; MessageSeqNo: ULONG): LongInt; stdcall;
+  external 'secur32.dll' name 'EncryptMessage';
+function RawDecryptMessage(phContext: PTestSecHandle;
+  pMessage: PTestSecBufferDesc; MessageSeqNo: ULONG;
+  pfQOP: Pointer): LongInt; stdcall;
+  external 'secur32.dll' name 'DecryptMessage';
+function RawDeleteSecurityContext(phContext: PTestSecHandle): LongInt; stdcall;
+  external 'secur32.dll' name 'DeleteSecurityContext';
+function RawFreeCredentialsHandle(phCredential: PTestSecHandle): LongInt; stdcall;
+  external 'secur32.dll' name 'FreeCredentialsHandle';
+function RawFreeContextBuffer(pvContextBuffer: Pointer): LongInt; stdcall;
+  external 'secur32.dll' name 'FreeContextBuffer';
+function RawSocketSend(s: TSocket; buf: Pointer; len, flags: Integer): Integer; stdcall;
+  external 'ws2_32.dll' name 'send';
+function RawSocketRecv(s: TSocket; buf: Pointer; len, flags: Integer): Integer; stdcall;
+  external 'ws2_32.dll' name 'recv';
+function TestPFXImportCertStore(pPFX: PTestCryptDataBlob; szPassword: PWideChar;
+  dwFlags: DWORD): Pointer; stdcall; external 'crypt32.dll' name 'PFXImportCertStore';
+function TestCertCloseStore(hCertStore: Pointer; dwFlags: DWORD): BOOL; stdcall;
+  external 'crypt32.dll' name 'CertCloseStore';
+function TestCertEnumCertificatesInStore(hCertStore: Pointer;
+  pPrevCertContext: Pointer): Pointer; stdcall;
+  external 'crypt32.dll' name 'CertEnumCertificatesInStore';
+function TestCertFreeCertificateContext(pCertContext: Pointer): BOOL; stdcall;
+  external 'crypt32.dll' name 'CertFreeCertificateContext';
+function TestCertGetCertificateContextProperty(pCertContext: Pointer; dwPropId: DWORD;
+  pvData: Pointer; var pcbData: DWORD): BOOL; stdcall;
+  external 'crypt32.dll' name 'CertGetCertificateContextProperty';
+function TestNCryptOpenStorageProvider(out phProvider: NativeUInt;
+  pszProviderName: PWideChar; dwFlags: DWORD): LongInt; stdcall;
+  external 'ncrypt.dll' name 'NCryptOpenStorageProvider';
+function TestNCryptOpenKey(hProvider: NativeUInt; out phKey: NativeUInt;
+  pszKeyName: PWideChar; dwLegacyKeySpec: DWORD; dwFlags: DWORD): LongInt; stdcall;
+  external 'ncrypt.dll' name 'NCryptOpenKey';
+function TestNCryptDeleteKey(hKey: NativeUInt; dwFlags: DWORD): LongInt; stdcall;
+  external 'ncrypt.dll' name 'NCryptDeleteKey';
+function TestNCryptFreeObject(hObject: NativeUInt): LongInt; stdcall;
+  external 'ncrypt.dll' name 'NCryptFreeObject';
+
+function SendAllRaw(ASock: TSocket; const AData: Pointer; ALen: Integer): Boolean;
+var
+  LOffset: Integer;
+  LSent: Integer;
+begin
+  Result := False;
+  LOffset := 0;
+  while LOffset < ALen do
+  begin
+    LSent := RawSocketSend(ASock, Pointer(NativeUInt(AData) + NativeUInt(LOffset)),
+      ALen - LOffset, 0);
+    if LSent <= 0 then
+      Exit;
+    Inc(LOffset, LSent);
+  end;
+  Result := True;
+end;
+
+function DecodeChunkedBody(const ARawBody: TBytes): TBytes;
+var
+  LPos: Integer;
+  LLen: Integer;
+  LLineEnd: Integer;
+  LHexStr: string;
+  LChunkSize: Integer;
+  LOut: TMemoryStream;
+  LIdx: Integer;
+begin
+  SetLength(Result, 0);
+  LLen := Length(ARawBody);
+  LPos := 0;
+  LOut := TMemoryStream.Create;
+  try
+    while LPos < LLen do
+    begin
+      LLineEnd := -1;
+      for LIdx := LPos to LLen - 2 do
+      begin
+        if (ARawBody[LIdx] = 13) and (ARawBody[LIdx + 1] = 10) then
+        begin
+          LLineEnd := LIdx;
+          Break;
+        end;
+      end;
+      if LLineEnd < 0 then
+        Break;
+      LHexStr := '';
+      for LIdx := LPos to LLineEnd - 1 do
+        LHexStr := LHexStr + Char(ARawBody[LIdx]);
+      LHexStr := Trim(LHexStr);
+      if Pos(';', LHexStr) > 0 then
+        LHexStr := Copy(LHexStr, 1, Pos(';', LHexStr) - 1);
+      LChunkSize := StrToIntDef('$' + LHexStr, -1);
+      if LChunkSize < 0 then
+        Break;
+      LPos := LLineEnd + 2;
+      if LChunkSize = 0 then
+        Break;
+      if LPos + LChunkSize > LLen then
+        LChunkSize := LLen - LPos;
+      if LChunkSize > 0 then
+        LOut.WriteBuffer(ARawBody[LPos], LChunkSize);
+      Inc(LPos, LChunkSize + 2);
+    end;
+    if LOut.Size > 0 then
+    begin
+      SetLength(Result, Integer(LOut.Size));
+      LOut.Position := 0;
+      LOut.ReadBuffer(Result[0], Length(Result));
+    end;
+  finally
+    LOut.Free;
+  end;
+end;
+
+function SchannelBurstHttpsRequest(const AHost: string; APort: Word;
+  const APath, ABody: string; out AResp: TTestHttpsResponse;
+  ASawCloseNotify: PBoolean = nil): Boolean;
+var
+  LWsa: TWSAData;
+  LWsaOk: Boolean;
+  LSock: TSocket;
+  LAddr: TSockAddrIn;
+  LTimeoutMs: Integer;
+  LCredHandle: TTestSecHandle;
+  LHaveCred: Boolean;
+  LCtxHandle: TTestSecHandle;
+  LHaveCtx: Boolean;
+  LCredData: TTestSchannelCred;
+  LTargetW: WideString;
+  LReqFlags: ULONG;
+  LAttr: ULONG;
+  LStatus: LongInt;
+  LOutBuf: TTestSecBuffer;
+  LOutDesc: TTestSecBufferDesc;
+  LInBufs: array[0..1] of TTestSecBuffer;
+  LInDesc: TTestSecBufferDesc;
+  LInBuf: TBytes;
+  LInLen: Integer;
+  LNeedMore: Boolean;
+  LRcvChunk: array[0..16383] of Byte;
+  LRecvd: Integer;
+  LExtraLen: Integer;
+  LSizes: TTestSecPkgContextStreamSizes;
+  LBodyBytes: TBytes;
+  LReqHeader: string;
+  LPlainBytes: TBytes;
+  LReqStream: TMemoryStream;
+  LCipherStream: TMemoryStream;
+  LOffset: Integer;
+  LChunkLen: Integer;
+  LRecBuf: TBytes;
+  LMsgBufs: array[0..3] of TTestSecBuffer;
+  LMsgDesc: TTestSecBufferDesc;
+  LAllCipher: TBytes;
+  LPlainStream: TMemoryStream;
+  LDone: Boolean;
+  LDataPtr: Pointer;
+  LDataLen: Integer;
+  LExtraPtr: Pointer;
+  LIdx: Integer;
+  LRawResp: TBytes;
+  LSepPos: Integer;
+  LHdrText: string;
+  LHdrLines: TStringList;
+  LFirstLine: string;
+  LSpace1: Integer;
+  LSpace2: Integer;
+  LRawBody: TBytes;
+  LIsChunked: Boolean;
+begin
+  Result := False;
+  AResp.StatusCode := 0;
+  AResp.Body := '';
+  AResp.WwwAuthenticate := '';
+  if ASawCloseNotify <> nil then
+    ASawCloseNotify^ := False;
+
+  LWsaOk := WSAStartup($0202, LWsa) = 0;
+  if not LWsaOk then
+    Exit;
+  LSock := INVALID_SOCKET;
+  LHaveCred := False;
+  LHaveCtx := False;
+  LPlainStream := TMemoryStream.Create;
+  try
+    LSock := socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if LSock = INVALID_SOCKET then
+      Exit;
+
+    LTimeoutMs := 15000;
+    setsockopt(LSock, SOL_SOCKET, SO_RCVTIMEO, PAnsiChar(@LTimeoutMs), SizeOf(LTimeoutMs));
+    setsockopt(LSock, SOL_SOCKET, SO_SNDTIMEO, PAnsiChar(@LTimeoutMs), SizeOf(LTimeoutMs));
+
+    FillChar(LAddr, SizeOf(LAddr), 0);
+    LAddr.sin_family := AF_INET;
+    LAddr.sin_port := htons(APort);
+    LAddr.sin_addr.S_addr := inet_addr(PAnsiChar(AnsiString(AHost)));
+    if connect(LSock, PSockAddr(@LAddr)^, SizeOf(LAddr)) <> 0 then
+      Exit;
+
+    FillChar(LCredData, SizeOf(LCredData), 0);
+    LCredData.dwVersion := TEST_SCH_CRED_VERSION;
+    LCredData.grbitEnabledProtocols := TEST_SP_PROT_TLS1_2_CLIENT;
+    LCredData.dwFlags := TEST_SCH_CRED_MANUAL_CRED_VAL or TEST_SCH_CRED_NO_DEFAULT_CREDS;
+    FillChar(LCredHandle, SizeOf(LCredHandle), 0);
+    if RawAcquireCredentialsHandleW(nil,
+      PWideChar(WideString('Microsoft Unified Security Protocol Provider')),
+      TEST_SECPKG_CRED_OUTBOUND, nil, @LCredData, nil, nil,
+      @LCredHandle, nil) <> TEST_SEC_E_OK then
+      Exit;
+    LHaveCred := True;
+
+    LTargetW := WideString(AHost);
+    LReqFlags := TEST_ISC_REQ_SEQUENCE_DETECT or TEST_ISC_REQ_REPLAY_DETECT or
+      TEST_ISC_REQ_CONFIDENTIALITY or TEST_ISC_REQ_ALLOCATE_MEMORY or
+      TEST_ISC_REQ_STREAM or TEST_ISC_REQ_EXTENDED_ERROR;
+    LAttr := 0;
+    FillChar(LCtxHandle, SizeOf(LCtxHandle), 0);
+    LOutBuf.cbBuffer := 0;
+    LOutBuf.BufferType := TEST_SECBUFFER_TOKEN;
+    LOutBuf.pvBuffer := nil;
+    LOutDesc.ulVersion := TEST_SECBUFFER_VERSION;
+    LOutDesc.cBuffers := 1;
+    LOutDesc.pBuffers := @LOutBuf;
+
+    LStatus := RawInitializeSecurityContextW(@LCredHandle, nil, PWideChar(LTargetW),
+      LReqFlags, 0, TEST_SECURITY_NATIVE_DREP, nil, 0, @LCtxHandle, @LOutDesc, LAttr, nil);
+    if (LStatus <> TEST_SEC_I_CONTINUE_NEEDED) and (LStatus <> TEST_SEC_E_OK) then
+    begin
+      if LOutBuf.pvBuffer <> nil then
+        RawFreeContextBuffer(LOutBuf.pvBuffer);
+      Exit;
+    end;
+    LHaveCtx := True;
+    if (LOutBuf.cbBuffer > 0) and (LOutBuf.pvBuffer <> nil) then
+    begin
+      try
+        if not SendAllRaw(LSock, LOutBuf.pvBuffer, Integer(LOutBuf.cbBuffer)) then
+          Exit;
+      finally
+        RawFreeContextBuffer(LOutBuf.pvBuffer);
+      end;
+    end;
+
+    SetLength(LInBuf, 0);
+    LInLen := 0;
+    LNeedMore := True;
+    while LStatus = TEST_SEC_I_CONTINUE_NEEDED do
+    begin
+      if (LInLen = 0) or LNeedMore then
+      begin
+        LRecvd := RawSocketRecv(LSock, @LRcvChunk[0], SizeOf(LRcvChunk), 0);
+        if LRecvd <= 0 then
+          Exit;
+        SetLength(LInBuf, LInLen + LRecvd);
+        Move(LRcvChunk[0], LInBuf[LInLen], LRecvd);
+        Inc(LInLen, LRecvd);
+      end;
+
+      LInBufs[0].cbBuffer := ULONG(LInLen);
+      LInBufs[0].BufferType := TEST_SECBUFFER_TOKEN;
+      LInBufs[0].pvBuffer := @LInBuf[0];
+      LInBufs[1].cbBuffer := 0;
+      LInBufs[1].BufferType := TEST_SECBUFFER_EMPTY;
+      LInBufs[1].pvBuffer := nil;
+      LInDesc.ulVersion := TEST_SECBUFFER_VERSION;
+      LInDesc.cBuffers := 2;
+      LInDesc.pBuffers := @LInBufs[0];
+
+      LOutBuf.cbBuffer := 0;
+      LOutBuf.BufferType := TEST_SECBUFFER_TOKEN;
+      LOutBuf.pvBuffer := nil;
+      LOutDesc.ulVersion := TEST_SECBUFFER_VERSION;
+      LOutDesc.cBuffers := 1;
+      LOutDesc.pBuffers := @LOutBuf;
+
+      LStatus := RawInitializeSecurityContextW(@LCredHandle, @LCtxHandle,
+        PWideChar(LTargetW), LReqFlags, 0, TEST_SECURITY_NATIVE_DREP,
+        @LInDesc, 0, @LCtxHandle, @LOutDesc, LAttr, nil);
+
+      if (LOutBuf.cbBuffer > 0) and (LOutBuf.pvBuffer <> nil) then
+      begin
+        try
+          if not SendAllRaw(LSock, LOutBuf.pvBuffer, Integer(LOutBuf.cbBuffer)) then
+            Exit;
+        finally
+          RawFreeContextBuffer(LOutBuf.pvBuffer);
+        end;
+      end;
+
+      if LStatus = TEST_SEC_E_INCOMPLETE_MESSAGE then
+        LNeedMore := True
+      else if (LStatus = TEST_SEC_I_CONTINUE_NEEDED) or (LStatus = TEST_SEC_E_OK) then
+      begin
+        LNeedMore := False;
+        if LInBufs[1].BufferType = TEST_SECBUFFER_EXTRA then
+        begin
+          LExtraLen := Integer(LInBufs[1].cbBuffer);
+          if LExtraLen > 0 then
+            Move(LInBuf[LInLen - LExtraLen], LInBuf[0], LExtraLen);
+          LInLen := LExtraLen;
+        end
+        else
+          LInLen := 0;
+      end
+      else
+        Exit;
+    end;
+
+    FillChar(LSizes, SizeOf(LSizes), 0);
+    if RawQueryContextAttributesW(@LCtxHandle, TEST_SECPKG_ATTR_STREAM_SIZES,
+      @LSizes) <> TEST_SEC_E_OK then
+      Exit;
+    if LSizes.cbMaximumMessage = 0 then
+      Exit;
+
+    LBodyBytes := TEncoding.UTF8.GetBytes(ABody);
+    LReqHeader := Format(
+      'POST %s HTTP/1.1'#13#10 +
+      'Host: %s:%d'#13#10 +
+      'Content-Type: application/json'#13#10 +
+      'Content-Length: %d'#13#10 +
+      'Connection: close'#13#10 +
+      #13#10,
+      [APath, AHost, APort, Length(LBodyBytes)]);
+
+    LReqStream := TMemoryStream.Create;
+    LCipherStream := TMemoryStream.Create;
+    try
+      LPlainBytes := TEncoding.UTF8.GetBytes(LReqHeader);
+      if Length(LPlainBytes) > 0 then
+        LReqStream.WriteBuffer(LPlainBytes[0], Length(LPlainBytes));
+      if Length(LBodyBytes) > 0 then
+        LReqStream.WriteBuffer(LBodyBytes[0], Length(LBodyBytes));
+
+      SetLength(LPlainBytes, Integer(LReqStream.Size));
+      LReqStream.Position := 0;
+      if Length(LPlainBytes) > 0 then
+        LReqStream.ReadBuffer(LPlainBytes[0], Length(LPlainBytes));
+
+      LOffset := 0;
+      while LOffset < Length(LPlainBytes) do
+      begin
+        LChunkLen := Length(LPlainBytes) - LOffset;
+        if ULONG(LChunkLen) > LSizes.cbMaximumMessage then
+          LChunkLen := Integer(LSizes.cbMaximumMessage);
+
+        SetLength(LRecBuf, Integer(LSizes.cbHeader) + LChunkLen + Integer(LSizes.cbTrailer));
+        Move(LPlainBytes[LOffset], LRecBuf[LSizes.cbHeader], LChunkLen);
+
+        LMsgBufs[0].cbBuffer := LSizes.cbHeader;
+        LMsgBufs[0].BufferType := TEST_SECBUFFER_STREAM_HEADER;
+        LMsgBufs[0].pvBuffer := @LRecBuf[0];
+
+        LMsgBufs[1].cbBuffer := ULONG(LChunkLen);
+        LMsgBufs[1].BufferType := TEST_SECBUFFER_DATA;
+        LMsgBufs[1].pvBuffer := @LRecBuf[LSizes.cbHeader];
+
+        LMsgBufs[2].cbBuffer := LSizes.cbTrailer;
+        LMsgBufs[2].BufferType := TEST_SECBUFFER_STREAM_TRAILER;
+        LMsgBufs[2].pvBuffer := @LRecBuf[Integer(LSizes.cbHeader) + LChunkLen];
+
+        LMsgBufs[3].cbBuffer := 0;
+        LMsgBufs[3].BufferType := TEST_SECBUFFER_EMPTY;
+        LMsgBufs[3].pvBuffer := nil;
+
+        LMsgDesc.ulVersion := TEST_SECBUFFER_VERSION;
+        LMsgDesc.cBuffers := 4;
+        LMsgDesc.pBuffers := @LMsgBufs[0];
+
+        if RawEncryptMessage(@LCtxHandle, 0, @LMsgDesc, 0) <> TEST_SEC_E_OK then
+          Exit;
+
+        LCipherStream.WriteBuffer(LRecBuf[0],
+          Integer(LMsgBufs[0].cbBuffer + LMsgBufs[1].cbBuffer + LMsgBufs[2].cbBuffer));
+        Inc(LOffset, LChunkLen);
+      end;
+
+      SetLength(LAllCipher, Integer(LCipherStream.Size));
+      LCipherStream.Position := 0;
+      if Length(LAllCipher) > 0 then
+      begin
+        LCipherStream.ReadBuffer(LAllCipher[0], Length(LAllCipher));
+        if not SendAllRaw(LSock, @LAllCipher[0], Length(LAllCipher)) then
+          Exit;
+      end;
+    finally
+      LCipherStream.Free;
+      LReqStream.Free;
+    end;
+
+    LDone := False;
+    LNeedMore := (LInLen = 0);
+    while not LDone do
+    begin
+      if (LInLen = 0) or LNeedMore then
+      begin
+        LRecvd := RawSocketRecv(LSock, @LRcvChunk[0], SizeOf(LRcvChunk), 0);
+        if LRecvd = 0 then
+          Break;
+        if LRecvd < 0 then
+          Exit;
+        SetLength(LInBuf, LInLen + LRecvd);
+        Move(LRcvChunk[0], LInBuf[LInLen], LRecvd);
+        Inc(LInLen, LRecvd);
+        LNeedMore := False;
+      end;
+
+      while LInLen > 0 do
+      begin
+        LMsgBufs[0].cbBuffer := ULONG(LInLen);
+        LMsgBufs[0].BufferType := TEST_SECBUFFER_DATA;
+        LMsgBufs[0].pvBuffer := @LInBuf[0];
+        for LIdx := 1 to 3 do
+        begin
+          LMsgBufs[LIdx].cbBuffer := 0;
+          LMsgBufs[LIdx].BufferType := TEST_SECBUFFER_EMPTY;
+          LMsgBufs[LIdx].pvBuffer := nil;
+        end;
+        LMsgDesc.ulVersion := TEST_SECBUFFER_VERSION;
+        LMsgDesc.cBuffers := 4;
+        LMsgDesc.pBuffers := @LMsgBufs[0];
+
+        LStatus := RawDecryptMessage(@LCtxHandle, @LMsgDesc, 0, nil);
+        if LStatus = TEST_SEC_E_INCOMPLETE_MESSAGE then
+        begin
+          LNeedMore := True;
+          Break;
+        end;
+        if (LStatus <> TEST_SEC_E_OK) and (LStatus <> TEST_SEC_I_CONTEXT_EXPIRED) and
+           (LStatus <> TEST_SEC_I_RENEGOTIATE) then
+          Exit;
+
+        LDataPtr := nil;
+        LDataLen := 0;
+        LExtraPtr := nil;
+        LExtraLen := 0;
+        for LIdx := 0 to 3 do
+        begin
+          if (LMsgBufs[LIdx].BufferType = TEST_SECBUFFER_DATA) and (LMsgBufs[LIdx].cbBuffer > 0) then
+          begin
+            LDataPtr := LMsgBufs[LIdx].pvBuffer;
+            LDataLen := Integer(LMsgBufs[LIdx].cbBuffer);
+          end
+          else if (LMsgBufs[LIdx].BufferType = TEST_SECBUFFER_EXTRA) and (LMsgBufs[LIdx].cbBuffer > 0) then
+          begin
+            LExtraPtr := LMsgBufs[LIdx].pvBuffer;
+            LExtraLen := Integer(LMsgBufs[LIdx].cbBuffer);
+          end;
+        end;
+
+        // On SEC_I_CONTEXT_EXPIRED (close_notify) the buffers hold the alert record, not data.
+        if (LStatus = TEST_SEC_E_OK) and (LDataPtr <> nil) and (LDataLen > 0) then
+          LPlainStream.WriteBuffer(LDataPtr^, LDataLen);
+
+        if (LExtraPtr <> nil) and (LExtraLen > 0) then
+        begin
+          Move(LExtraPtr^, LInBuf[0], LExtraLen);
+          LInLen := LExtraLen;
+        end
+        else
+          LInLen := 0;
+
+        if LStatus = TEST_SEC_I_CONTEXT_EXPIRED then
+        begin
+          if ASawCloseNotify <> nil then
+            ASawCloseNotify^ := True;
+          LDone := True;
+          Break;
+        end;
+      end;
+    end;
+
+    if LPlainStream.Size = 0 then
+      Exit;
+    SetLength(LRawResp, Integer(LPlainStream.Size));
+    LPlainStream.Position := 0;
+    LPlainStream.ReadBuffer(LRawResp[0], Length(LRawResp));
+
+    LSepPos := -1;
+    for LIdx := 0 to Length(LRawResp) - 4 do
+    begin
+      if (LRawResp[LIdx] = 13) and (LRawResp[LIdx + 1] = 10) and
+         (LRawResp[LIdx + 2] = 13) and (LRawResp[LIdx + 3] = 10) then
+      begin
+        LSepPos := LIdx;
+        Break;
+      end;
+    end;
+    if LSepPos < 0 then
+      Exit;
+
+    LHdrText := TEncoding.ASCII.GetString(LRawResp, 0, LSepPos);
+    LIsChunked := False;
+    LHdrLines := TStringList.Create;
+    try
+      LHdrLines.Text := LHdrText;
+      if LHdrLines.Count = 0 then
+        Exit;
+      LFirstLine := LHdrLines[0];
+      LSpace1 := Pos(' ', LFirstLine);
+      if LSpace1 = 0 then
+        Exit;
+      LSpace2 := Pos(' ', Copy(LFirstLine, LSpace1 + 1, MaxInt));
+      if LSpace2 > 0 then
+        AResp.StatusCode := StrToIntDef(Copy(LFirstLine, LSpace1 + 1, LSpace2 - 1), 0)
+      else
+        AResp.StatusCode := StrToIntDef(Trim(Copy(LFirstLine, LSpace1 + 1, MaxInt)), 0);
+
+      for LIdx := 1 to LHdrLines.Count - 1 do
+      begin
+        if SameText(Copy(LHdrLines[LIdx], 1, 18), 'Transfer-Encoding:') and
+           (Pos('chunked', LowerCase(LHdrLines[LIdx])) > 0) then
+          LIsChunked := True;
+      end;
+    finally
+      LHdrLines.Free;
+    end;
+
+    SetLength(LRawBody, Length(LRawResp) - (LSepPos + 4));
+    if Length(LRawBody) > 0 then
+      Move(LRawResp[LSepPos + 4], LRawBody[0], Length(LRawBody));
+    if LIsChunked then
+      LRawBody := DecodeChunkedBody(LRawBody);
+    AResp.Body := TEncoding.UTF8.GetString(LRawBody);
+    Result := True;
+  finally
+    LPlainStream.Free;
+    if LHaveCtx then
+      RawDeleteSecurityContext(@LCtxHandle);
+    if LHaveCred then
+      RawFreeCredentialsHandle(@LCredHandle);
+    if LSock <> INVALID_SOCKET then
+      closesocket(LSock);
+    if LWsaOk then
+      WSACleanup;
+  end;
+end;
+
+procedure Test38_Https;
+var
+  LPfxPath: string;
+  LKeyFilesBefore: Integer;
+  LKeyFilesBeforeErr: Integer;
+  LPort: Word;
+  LServer: TAefosMCPServer;
+  LToolSet: TAefosMCPToolSet;
+  LToolItem: TAefosMCPToolItem;
+  LHost: TTestHttpsHost;
+  LResp: TTestHttpsResponse;
+  LJsonVal: TJSONValue;
+  LBigPayload: string;
+  LReqBody: string;
+  LThreads: array[0..2] of THttpsClientThread;
+  LIdx: Integer;
+  LPlainResp: TTestHttpResponse;
+  LPlainHeaders: TArray<TAefosAIHeader>;
+  LPlainFailedOrNot200: Boolean;
+  LBadServer: TAefosMCPServer;
+  LRaised: Boolean;
+  LInnerProv: IAefosMCPTlsProvider;
+  LCountingObj: TCountingTlsProvider;
+  LCountingIntf: IAefosMCPTlsProvider;
+  LWsa: TWSAData;
+  LRawSock: TSocket;
+  LAddr: TSockAddrIn;
+  LT0: UInt64;
+  LElapsed: UInt64;
+  LOAuthValidator: TTestOAuthValidator;
+  LOAuthValidatorIntf: IAefosMCPTokenValidator;
+  LOAuthHost: TTestOAuthHost;
+  LMetaUrl: string;
+  LResourceUri: string;
+  LBurstExpected: string;
+  LBurstReqBody: string;
+  LSawCloseNotify: Boolean;
+  LPfxStream: TFileStream;
+  LPfxBytes: TBytes;
+  LPfxBlob: TTestCryptDataBlob;
+  LUserStore: Pointer;
+  LUserCert: Pointer;
+  LPropSize: DWORD;
+  LProvInfoBuf: TBytes;
+  LProvInfo: PTestCryptKeyProvInfo;
+  LUserKeyName: string;
+  LUserProvName: string;
+  LCollisionServer: TAefosMCPServer;
+  LNCryptProv: NativeUInt;
+  LNCryptKey: NativeUInt;
+  LKeySurvived: Boolean;
+  LBusyServer: TAefosMCPServer;
+  LBusyPort: Word;
+  LHolders: array[0..AEFOS_MCP_HTTP_MAX_CONNS - 1] of TSocket;
+  LProbeSock: TSocket;
+  LProbeTimeout: Integer;
+  LProbeBuf: array[0..63] of Byte;
+  LProbeRecvd: Integer;
+  LStartsWithHttp: Boolean;
+begin
+  WriteLn('Test 38: HTTPS (Schannel)...');
+
+  LPfxPath := FindTestAssetPath('aefos-test-localhost.pfx');
+  AssertTrue(LPfxPath <> '', '38: located test PFX asset');
+  if LPfxPath = '' then
+    Exit;
+
+  LKeyFilesBefore := CountUserKeyStoreFiles;
+  LHost := TTestHttpsHost.Create;
+  LToolSet := TAefosMCPToolSet.Create(nil);
+  LServer := TAefosMCPServer.Create(nil);
+  try
+    LServer.MarshalToMainThread := False;
+    LPort := TAefosMCPHttpTransport.FindFreePort('127.0.0.1');
+    AssertTrue(LPort <> 0, '38: free port found');
+
+    LServer.Host := '127.0.0.1';
+    LServer.Port := LPort;
+    LServer.EndpointPath := '/mcp';
+    AssertTrue(Copy(LServer.GetEndpointUrl, 1, 7) = 'http://', '38f: GetEndpointUrl http:// when TLS off');
+
+    LServer.Tls.Enabled := True;
+    LServer.Tls.CertificateFile := LPfxPath;
+    LServer.Tls.CertificatePassword := 'aefos-test-only';
+    AssertTrue(Copy(LServer.GetEndpointUrl, 1, 8) = 'https://', '38f: GetEndpointUrl https:// when TLS on');
+
+    LToolSet.Server := LServer;
+    LToolItem := LToolSet.Tools.Add;
+    LToolItem.Name := 'echo';
+    LToolItem.Params.Add.Name := 'msg';
+    LToolItem.OnExecute := LHost.OnEchoTool;
+
+    LServer.Start;
+    try
+      // (a) initialize + tools/list over https
+      AssertTrue(WinInetHttpsRequest('127.0.0.1', LPort, 'POST', '/mcp',
+        '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"wininet","version":"1.0"}}}',
+        '', LResp), '38a: initialize request succeeded');
+      AssertEqualsInt(200, LResp.StatusCode, '38a: initialize 200');
+      LJsonVal := TJSONObject.ParseJSONValue(LResp.Body);
+      try
+        AssertTrue(LJsonVal is TJSONObject, '38a: initialize response is JSON');
+      finally
+        LJsonVal.Free;
+      end;
+
+      AssertTrue(WinInetHttpsRequest('127.0.0.1', LPort, 'POST', '/mcp',
+        '{"jsonrpc":"2.0","id":2,"method":"tools/list"}', '', LResp),
+        '38a: tools/list request succeeded');
+      AssertEqualsInt(200, LResp.StatusCode, '38a: tools/list 200');
+      AssertEquals('echo', ExtractToolNamesCsv(LResp.Body), '38a: tools/list parsed echo');
+
+      // (b) > 64 KB body round-trip (many TLS records both ways)
+      LBigPayload := StringOfChar('X', 80000);
+      LReqBody := '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"echo","arguments":{"msg":"' +
+        LBigPayload + '"}}}';
+      AssertTrue(WinInetHttpsRequest('127.0.0.1', LPort, 'POST', '/mcp',
+        LReqBody, '', LResp), '38b: >64KB request succeeded');
+      AssertEqualsInt(200, LResp.StatusCode, '38b: >64KB 200');
+      AssertEqualsInt(80000, Length(ExtractFirstTextContent(LResp.Body)), '38b: >64KB echo length intact');
+
+      // (c) Three concurrent https clients
+      for LIdx := 0 to 2 do
+        LThreads[LIdx] := THttpsClientThread.Create(LPort, 'concurrent-' + IntToStr(LIdx));
+      for LIdx := 0 to 2 do
+        LThreads[LIdx].Start;
+      for LIdx := 0 to 2 do
+      begin
+        LThreads[LIdx].WaitFor;
+        AssertTrue(LThreads[LIdx].Success, '38c: concurrent client ' + IntToStr(LIdx) + ' succeeded');
+        LThreads[LIdx].Free;
+      end;
+
+      // (d) Plain HTTP request to TLS port does not get 200; server keeps serving HTTPS
+      LPlainFailedOrNot200 := False;
+      SetLength(LPlainHeaders, 1);
+      LPlainHeaders[0] := TAefosAIHeader.Create('Content-Type', 'application/json');
+      try
+        LPlainResp := TTestHttpClient.Post(Format('http://127.0.0.1:%d/mcp', [LPort]),
+          '{"jsonrpc":"2.0","id":4,"method":"tools/list"}', LPlainHeaders);
+        LPlainFailedOrNot200 := LPlainResp.StatusCode <> 200;
+      except
+        LPlainFailedOrNot200 := True;
+      end;
+      AssertTrue(LPlainFailedOrNot200, '38d: plain HTTP to TLS port does not get 200');
+
+      AssertTrue(WinInetHttpsRequest('127.0.0.1', LPort, 'POST', '/mcp',
+        '{"jsonrpc":"2.0","id":5,"method":"tools/list"}', '', LResp) and (LResp.StatusCode = 200),
+        '38d: server keeps serving HTTPS after plain HTTP');
+
+      // (k) Several TLS records arriving in one TCP write (burst > 100 KB and small < 1 KB)
+      // (m) Burst client observes SEC_I_CONTEXT_EXPIRED (TLS close_notify)
+      LBurstExpected := 'echo:' + StringOfChar('B', 100000);
+      LBurstReqBody := '{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"echo","arguments":{"msg":"' +
+        LBurstExpected + '"}}}';
+      LSawCloseNotify := False;
+      AssertTrue(SchannelBurstHttpsRequest('127.0.0.1', LPort, '/mcp',
+        LBurstReqBody, LResp, @LSawCloseNotify), '38k: burst >100KB request succeeded');
+      AssertEqualsInt(200, LResp.StatusCode, '38k: burst 200');
+      AssertEquals(LBurstExpected, ExtractFirstTextContent(LResp.Body), '38k: burst echo intact');
+      AssertTrue(LSawCloseNotify, '38m: server sent TLS close_notify (SEC_I_CONTEXT_EXPIRED)');
+
+      LBurstReqBody := '{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"echo","arguments":{"msg":"small-burst"}}}';
+      AssertTrue(SchannelBurstHttpsRequest('127.0.0.1', LPort, '/mcp',
+        LBurstReqBody, LResp) and (LResp.StatusCode = 200) and
+        (ExtractFirstTextContent(LResp.Body) = 'small-burst'), '38k: burst small');
+
+      // (h) Stop while a silent raw socket client is connected returns within stop timeout
+      if WSAStartup($0202, LWsa) = 0 then
+      begin
+        try
+          LRawSock := socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+          if LRawSock <> INVALID_SOCKET then
+          begin
+            try
+              FillChar(LAddr, SizeOf(LAddr), 0);
+              LAddr.sin_family := AF_INET;
+              LAddr.sin_port := htons(LPort);
+              LAddr.sin_addr.S_addr := inet_addr('127.0.0.1');
+              connect(LRawSock, PSockAddr(@LAddr)^, SizeOf(LAddr));
+              Sleep(50);
+              LT0 := GetTickCount64;
+              LServer.Stop;
+              LElapsed := GetTickCount64 - LT0;
+              AssertTrue(LElapsed < 5000, '38h: Stop with silent client returns within timeout');
+            finally
+              closesocket(LRawSock);
+            end;
+          end;
+        finally
+          WSACleanup;
+        end;
+      end;
+    finally
+      if LServer.Active then
+        LServer.Stop;
+    end;
+
+    // (e) Start validation errors
+    LKeyFilesBeforeErr := CountUserKeyStoreFiles;
+    LBadServer := TAefosMCPServer.Create(nil);
+    try
+      LBadServer.Host := '127.0.0.1';
+      LBadServer.Port := TAefosMCPHttpTransport.FindFreePort('127.0.0.1');
+      LBadServer.Tls.Enabled := True;
+
+      // Neither file nor thumbprint
+      LRaised := False;
+      try
+        LBadServer.Start;
+        LBadServer.Stop;
+      except
+        on E: EAefosMCPError do
+          LRaised := (E.Code = AEFOS_MCP_ERR_INVALID_PARAMS) and
+            (E.Message = 'Tls.Enabled requires CertificateFile or CertificateThumbprint');
+      end;
+      AssertTrue(LRaised, '38e: neither file nor thumbprint raises expected message');
+
+      // Missing file
+      LBadServer.Tls.CertificateFile := LPfxPath + '.missing.pfx';
+      LBadServer.Tls.CertificatePassword := 'aefos-test-only';
+      LRaised := False;
+      try
+        LBadServer.Start;
+        LBadServer.Stop;
+      except
+        on E: EAefosMCPError do
+          LRaised := (E.Code = AEFOS_MCP_ERR_INVALID_PARAMS) and
+            (Pos('TLS certificate file not found:', E.Message) > 0);
+      end;
+      AssertTrue(LRaised, '38e: missing PFX file raises expected message');
+
+      // Wrong password
+      LBadServer.Tls.CertificateFile := LPfxPath;
+      LBadServer.Tls.CertificatePassword := 'wrong-password';
+      LRaised := False;
+      try
+        LBadServer.Start;
+        LBadServer.Stop;
+      except
+        on E: EAefosMCPError do
+          LRaised := (E.Code = AEFOS_MCP_ERR_INVALID_PARAMS) and
+            (Pos('Failed to import PFX certificate', E.Message) > 0);
+      end;
+      AssertTrue(LRaised, '38e: wrong PFX password raises expected message');
+
+      // Both file and thumbprint
+      LBadServer.Tls.CertificateFile := LPfxPath;
+      LBadServer.Tls.CertificatePassword := 'aefos-test-only';
+      LBadServer.Tls.CertificateThumbprint := 'DEADBEEFDEADBEEFDEADBEEFDEADBEEFDEADBEEF';
+      LRaised := False;
+      try
+        LBadServer.Start;
+        LBadServer.Stop;
+      except
+        on E: EAefosMCPError do
+          LRaised := (E.Code = AEFOS_MCP_ERR_INVALID_PARAMS) and
+            (E.Message = 'Tls.CertificateFile and Tls.CertificateThumbprint cannot both be set');
+      end;
+      AssertTrue(LRaised, '38e: both file and thumbprint raises expected message');
+
+      // Thumbprint not found in store
+      LBadServer.Tls.CertificateFile := '';
+      LBadServer.Tls.CertificatePassword := '';
+      LBadServer.Tls.CertificateThumbprint := 'DEADBEEFDEADBEEFDEADBEEFDEADBEEFDEADBEEF';
+      LRaised := False;
+      try
+        LBadServer.Start;
+        LBadServer.Stop;
+      except
+        on E: EAefosMCPError do
+          LRaised := (E.Code = AEFOS_MCP_ERR_INVALID_PARAMS) and
+            (Pos('not found in store', E.Message) > 0);
+      end;
+      AssertTrue(LRaised, '38e: thumbprint not found in store raises expected message');
+    finally
+      LBadServer.Free;
+    end;
+    AssertEqualsInt(LKeyFilesBeforeErr, CountUserKeyStoreFiles,
+      '38e: no private key left in the user key store after error cases');
+
+    // (g) Custom TlsProvider assigned to server is used
+    LInnerProv := TAefosMCPSchannelTlsProvider.CreateFromPfx(LPfxPath, 'aefos-test-only');
+    LCountingObj := TCountingTlsProvider.Create(LInnerProv);
+    LCountingIntf := LCountingObj;
+    LPort := TAefosMCPHttpTransport.FindFreePort('127.0.0.1');
+    LServer.Port := LPort;
+    LServer.Tls.Enabled := True;
+    LServer.Tls.CertificateFile := '';
+    LServer.Tls.CertificatePassword := '';
+    LServer.TlsProvider := LCountingIntf;
+    LServer.Start;
+    try
+      AssertTrue(WinInetHttpsRequest('127.0.0.1', LPort, 'POST', '/mcp',
+        '{"jsonrpc":"2.0","id":6,"method":"tools/list"}', '', LResp) and (LResp.StatusCode = 200),
+        '38g: custom TlsProvider request 200');
+      AssertTrue(LCountingObj.CreateSessionCount >= 1, '38g: custom TlsProvider CreateSession called');
+    finally
+      LServer.Stop;
+      LServer.TlsProvider := nil;
+      LCountingIntf := nil;
+      LInnerProv := nil;
+    end;
+
+    // (i) TLS + OAuth together
+    LOAuthHost := TTestOAuthHost.Create;
+    LOAuthValidator := TTestOAuthValidator.Create;
+    LOAuthValidatorIntf := LOAuthValidator;
+    try
+      LPort := TAefosMCPHttpTransport.FindFreePort('127.0.0.1');
+      LResourceUri := Format('https://127.0.0.1:%d/mcp', [LPort]);
+      LMetaUrl := Format('https://127.0.0.1:%d/.well-known/oauth-protected-resource/mcp', [LPort]);
+      LOAuthHost.FixedNow := 1700000000;
+      LOAuthHost.ExpectedResourceUri := LResourceUri;
+      LOAuthValidator.AddToken('tok-https', 'alice', 'https://auth.example.com',
+        [LResourceUri], 'mcp:read', 1700000300, 0);
+
+      LServer.Port := LPort;
+      LServer.Tls.Enabled := True;
+      LServer.Tls.CertificateFile := LPfxPath;
+      LServer.Tls.CertificatePassword := 'aefos-test-only';
+      LServer.UnixTimeProvider := LOAuthHost.GetNow;
+      LServer.TokenValidator := LOAuthValidatorIntf;
+      LServer.OAuth.Enabled := True;
+      LServer.OAuth.ResourceUri := LResourceUri;
+      LServer.OAuth.AuthorizationServers.Add('https://auth.example.com');
+      LServer.OAuth.ScopesSupported := 'mcp:read';
+      LServer.OAuth.ExpectedIssuer := 'https://auth.example.com';
+
+      LServer.Start;
+      try
+        AssertTrue(WinInetHttpsRequest('127.0.0.1', LPort, 'POST', '/mcp',
+          '{"jsonrpc":"2.0","id":7,"method":"tools/list"}', '', LResp),
+          '38i: OAuth no token request succeeded');
+        AssertEqualsInt(401, LResp.StatusCode, '38i: OAuth no token 401');
+        AssertEquals(Format('Bearer resource_metadata="%s", scope="mcp:read"', [LMetaUrl]),
+          LResp.WwwAuthenticate, '38i: OAuth no token WWW-Authenticate over HTTPS');
+
+        AssertTrue(WinInetHttpsRequest('127.0.0.1', LPort, 'POST', '/mcp',
+          '{"jsonrpc":"2.0","id":8,"method":"tools/list"}', 'Bearer tok-https', LResp),
+          '38i: OAuth valid token request succeeded');
+        AssertEqualsInt(200, LResp.StatusCode, '38i: OAuth valid token 200');
+      finally
+        LServer.Stop;
+      end;
+    finally
+      LOAuthValidatorIntf := nil;
+      LOAuthHost.Free;
+    end;
+    // (l) Collision safety: an already-installed key from the same PFX survives server start/stop
+    LPfxStream := TFileStream.Create(LPfxPath, fmOpenRead or fmShareDenyNone);
+    try
+      SetLength(LPfxBytes, Integer(LPfxStream.Size));
+      LPfxStream.ReadBuffer(LPfxBytes[0], Length(LPfxBytes));
+    finally
+      LPfxStream.Free;
+    end;
+    LPfxBlob.cbData := DWORD(Length(LPfxBytes));
+    LPfxBlob.pbData := @LPfxBytes[0];
+    LUserStore := TestPFXImportCertStore(@LPfxBlob,
+      PWideChar(WideString('aefos-test-only')), TEST_CRYPT_USER_KEYSET);
+    AssertTrue(LUserStore <> nil, '38l: simulated user PFX import succeeded');
+    if LUserStore <> nil then
+    begin
+      LUserKeyName := '';
+      LUserProvName := '';
+      try
+        LUserCert := TestCertEnumCertificatesInStore(LUserStore, nil);
+        while LUserCert <> nil do
+        begin
+          LPropSize := 0;
+          if TestCertGetCertificateContextProperty(LUserCert,
+            TEST_CERT_KEY_PROV_INFO_PROP_ID, nil, LPropSize) and
+             (LPropSize >= SizeOf(TTestCryptKeyProvInfo)) then
+          begin
+            SetLength(LProvInfoBuf, LPropSize);
+            if TestCertGetCertificateContextProperty(LUserCert,
+              TEST_CERT_KEY_PROV_INFO_PROP_ID, @LProvInfoBuf[0], LPropSize) then
+            begin
+              LProvInfo := PTestCryptKeyProvInfo(@LProvInfoBuf[0]);
+              if LProvInfo^.pwszContainerName <> nil then
+                LUserKeyName := string(LProvInfo^.pwszContainerName);
+              if LProvInfo^.pwszProvName <> nil then
+                LUserProvName := string(LProvInfo^.pwszProvName);
+            end;
+            TestCertFreeCertificateContext(LUserCert);
+            Break;
+          end;
+          LUserCert := TestCertEnumCertificatesInStore(LUserStore, LUserCert);
+        end;
+        AssertTrue(LUserKeyName <> '', '38l: read installed key container name');
+
+        LCollisionServer := TAefosMCPServer.Create(nil);
+        try
+          LCollisionServer.Host := '127.0.0.1';
+          LCollisionServer.Port := TAefosMCPHttpTransport.FindFreePort('127.0.0.1');
+          LCollisionServer.Tls.Enabled := True;
+          LCollisionServer.Tls.CertificateFile := LPfxPath;
+          LCollisionServer.Tls.CertificatePassword := 'aefos-test-only';
+          LCollisionServer.Start;
+          LCollisionServer.Stop;
+        finally
+          LCollisionServer.Free;
+        end;
+
+        LKeySurvived := False;
+        if LUserProvName = '' then
+          LUserProvName := 'Microsoft Software Key Storage Provider';
+        LNCryptProv := 0;
+        if TestNCryptOpenStorageProvider(LNCryptProv,
+          PWideChar(WideString(LUserProvName)), 0) = TEST_SEC_E_OK then
+        begin
+          try
+            LNCryptKey := 0;
+            if TestNCryptOpenKey(LNCryptProv, LNCryptKey,
+              PWideChar(WideString(LUserKeyName)), 0, 0) = TEST_SEC_E_OK then
+            begin
+              LKeySurvived := True;
+              if TestNCryptDeleteKey(LNCryptKey, 0) <> TEST_SEC_E_OK then
+                TestNCryptFreeObject(LNCryptKey);
+            end;
+          finally
+            TestNCryptFreeObject(LNCryptProv);
+          end;
+        end;
+        AssertTrue(LKeySurvived, '38l: installed key survives server stop');
+      finally
+        TestCertCloseStore(LUserStore, 0);
+      end;
+    end;
+
+    // (n) Busy server never writes plaintext HTTP on a TLS port
+    LBusyServer := TAefosMCPServer.Create(nil);
+    try
+      LBusyPort := TAefosMCPHttpTransport.FindFreePort('127.0.0.1');
+      LBusyServer.Host := '127.0.0.1';
+      LBusyServer.Port := LBusyPort;
+      LBusyServer.Tls.Enabled := True;
+      LBusyServer.Tls.CertificateFile := LPfxPath;
+      LBusyServer.Tls.CertificatePassword := 'aefos-test-only';
+      LBusyServer.Start;
+      try
+        if WSAStartup($0202, LWsa) = 0 then
+        begin
+          for LIdx := 0 to AEFOS_MCP_HTTP_MAX_CONNS - 1 do
+            LHolders[LIdx] := INVALID_SOCKET;
+          LProbeSock := INVALID_SOCKET;
+          try
+            FillChar(LAddr, SizeOf(LAddr), 0);
+            LAddr.sin_family := AF_INET;
+            LAddr.sin_port := htons(LBusyPort);
+            LAddr.sin_addr.S_addr := inet_addr('127.0.0.1');
+
+            for LIdx := 0 to AEFOS_MCP_HTTP_MAX_CONNS - 1 do
+            begin
+              LHolders[LIdx] := socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+              if LHolders[LIdx] <> INVALID_SOCKET then
+                connect(LHolders[LIdx], PSockAddr(@LAddr)^, SizeOf(LAddr));
+            end;
+            Sleep(100);
+
+            LProbeSock := socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+            LStartsWithHttp := False;
+            if LProbeSock <> INVALID_SOCKET then
+            begin
+              if connect(LProbeSock, PSockAddr(@LAddr)^, SizeOf(LAddr)) = 0 then
+              begin
+                LProbeTimeout := 500;
+                setsockopt(LProbeSock, SOL_SOCKET, SO_RCVTIMEO,
+                  PAnsiChar(@LProbeTimeout), SizeOf(LProbeTimeout));
+                LProbeRecvd := RawSocketRecv(LProbeSock, @LProbeBuf[0], SizeOf(LProbeBuf), 0);
+                if LProbeRecvd >= 5 then
+                  LStartsWithHttp := (LProbeBuf[0] = Ord('H')) and
+                    (LProbeBuf[1] = Ord('T')) and (LProbeBuf[2] = Ord('T')) and
+                    (LProbeBuf[3] = Ord('P')) and (LProbeBuf[4] = Ord('/'));
+              end;
+            end;
+            AssertTrue(not LStartsWithHttp, '38n: busy server never writes plaintext on TLS port');
+          finally
+            if LProbeSock <> INVALID_SOCKET then
+              closesocket(LProbeSock);
+            for LIdx := 0 to AEFOS_MCP_HTTP_MAX_CONNS - 1 do
+            begin
+              if LHolders[LIdx] <> INVALID_SOCKET then
+                closesocket(LHolders[LIdx]);
+            end;
+            WSACleanup;
+          end;
+        end;
+        LT0 := GetTickCount64;
+        LBusyServer.Stop;
+        LElapsed := GetTickCount64 - LT0;
+        AssertTrue(LElapsed < 5000, '38n: Stop returns within transport stop timeout');
+      finally
+        if LBusyServer.Active then
+          LBusyServer.Stop;
+      end;
+    finally
+      LBusyServer.Free;
+    end;
+
+  finally
+    LToolSet.Free;
+    LServer.Free;
+    LHost.Free;
+  end;
+  AssertEqualsInt(LKeyFilesBefore, CountUserKeyStoreFiles,
+    '38: no private key left in the user key store');
+end;
+
 function TestCaseCount: Integer;
 begin
-  Result := 35;
+  Result := 36;
 end;
 
 function TestCaseName(const AIndex: Integer): string;
@@ -12290,6 +13797,7 @@ begin
     32: Result := 'Test 35: Protocol 2026-07-28...';
     33: Result := 'Test 36: Per-user scopes...';
     34: Result := 'Test 37: OAuth resource server...';
+    35: Result := 'Test 38: HTTPS (Schannel)';
   else
     Result := '';
   end;
@@ -12333,6 +13841,7 @@ begin
     32: Result := Test35_Protocol2026;
     33: Result := Test36_Scopes;
     34: Result := Test37_OAuth;
+    35: Result := Test38_Https;
   else
     Result := nil;
   end;

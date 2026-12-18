@@ -879,6 +879,11 @@ var
   LPrincipal: string;
   LScopes: string;
   LAuthEx: IAefosMCPAuthenticatorEx;
+  LHttpAuth: IAefosMCPHttpAuthenticator;
+  LMetadataProvider: IAefosMCPResourceMetadataProvider;
+  LMetadataJson: string;
+  LChallenge: string;
+  LAuthHttpStatus: Integer;
   LAuthOk: Boolean;
   LResponse: string;
   LRespSessionId: string;
@@ -889,6 +894,35 @@ var
 begin
   if not ReadHttpRequest(ASock, LMethod, LBody, LIncomingSessionId, LReqCtx) then
     Exit;
+
+  if Assigned(FAuthenticator) and
+     Supports(FAuthenticator, IAefosMCPResourceMetadataProvider, LMetadataProvider) and
+     LMetadataProvider.TryGetResourceMetadata(LReqCtx.Path, LMetadataJson) then
+  begin
+    if (LReqCtx.Origin <> '') and (not IsOriginAllowed(LReqCtx.Origin)) then
+    begin
+      SendHttpResponse(ASock, '403 Forbidden', 'application/json',
+        '{"error":"Origin not allowed"}');
+      Exit;
+    end;
+    LCorsHeaders := BuildCorsHeaders(LReqCtx.Origin);
+    if SameText(LMethod, 'OPTIONS') then
+    begin
+      LExtraHeaders := CombineHeaders(LCorsHeaders,
+        'Access-Control-Allow-Methods: GET, OPTIONS');
+      SendHttpResponse(ASock, '204 No Content', '', '', LExtraHeaders);
+      Exit;
+    end;
+    if not SameText(LMethod, 'GET') then
+    begin
+      SendHttpResponse(ASock, '405 Method Not Allowed', 'application/json',
+        '{"error":"Method Not Allowed"}',
+        CombineHeaders(LCorsHeaders, 'Allow: GET, OPTIONS'));
+      Exit;
+    end;
+    SendHttpResponse(ASock, '200 OK', 'application/json', LMetadataJson, LCorsHeaders);
+    Exit;
+  end;
 
   LExpectedPath := FEndpointPath;
   if LExpectedPath = '' then
@@ -930,16 +964,37 @@ begin
   begin
     LPrincipal := '';
     LScopes := '';
-    if Supports(FAuthenticator, IAefosMCPAuthenticatorEx, LAuthEx) then
-      LAuthOk := LAuthEx.AuthenticateWithScopes(LReqCtx, LPrincipal, LScopes)
-    else
-      LAuthOk := FAuthenticator.Authenticate(LReqCtx, LPrincipal);
-    if not LAuthOk then
+    if Supports(FAuthenticator, IAefosMCPHttpAuthenticator, LHttpAuth) then
     begin
-      SendHttpResponse(ASock, '401 Unauthorized', 'application/json',
-        '{"error":"Unauthorized"}',
-        CombineHeaders(LCorsHeaders, 'WWW-Authenticate: Bearer'));
-      Exit;
+      LChallenge := '';
+      LAuthHttpStatus := 401;
+      LAuthOk := LHttpAuth.AuthenticateHttp(LReqCtx, LPrincipal, LScopes, LChallenge, LAuthHttpStatus);
+      if not LAuthOk then
+      begin
+        if LAuthHttpStatus = 403 then
+          SendHttpResponse(ASock, '403 Forbidden', 'application/json',
+            '{"error":"insufficient_scope"}',
+            CombineHeaders(LCorsHeaders, 'WWW-Authenticate: ' + LChallenge))
+        else
+          SendHttpResponse(ASock, '401 Unauthorized', 'application/json',
+            '{"error":"Unauthorized"}',
+            CombineHeaders(LCorsHeaders, 'WWW-Authenticate: ' + LChallenge));
+        Exit;
+      end;
+    end
+    else
+    begin
+      if Supports(FAuthenticator, IAefosMCPAuthenticatorEx, LAuthEx) then
+        LAuthOk := LAuthEx.AuthenticateWithScopes(LReqCtx, LPrincipal, LScopes)
+      else
+        LAuthOk := FAuthenticator.Authenticate(LReqCtx, LPrincipal);
+      if not LAuthOk then
+      begin
+        SendHttpResponse(ASock, '401 Unauthorized', 'application/json',
+          '{"error":"Unauthorized"}',
+          CombineHeaders(LCorsHeaders, 'WWW-Authenticate: Bearer'));
+        Exit;
+      end;
     end;
     LReqCtx.Principal := LPrincipal;
     LReqCtx.Scopes := LScopes;

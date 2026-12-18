@@ -6,8 +6,14 @@ interface
 uses
   SysUtils,
   Classes,
+  {$IFDEF FPC}
+  Windows,
+  {$ELSE}
+  Winapi.Windows,
+  {$ENDIF}
   SyncObjs,
   Generics.Collections,
+  Aefos.Compat.Json,
   Aefos.Comp.MCP.Types,
   Aefos.Comp.MCP.Engine,
   Aefos.Comp.MCP.Transport.Http,
@@ -69,6 +75,48 @@ type
     Scopes: string;
   end;
 
+  TAefosMCPOAuthSettings = class(TPersistent)
+  private
+    FEnabled: Boolean;
+    FResourceUri: string;
+    FAuthorizationServers: TStrings;
+    FScopesSupported: string;
+    FRequiredScopes: string;
+    FExpectedIssuer: string;
+    FRequireExpiration: Boolean;
+    FClockSkewSeconds: Integer;
+    procedure SetAuthorizationServers(const AValue: TStrings);
+  public
+    constructor Create;
+    destructor Destroy; override;
+    procedure Assign(Source: TPersistent); override;
+  published
+    property Enabled: Boolean read FEnabled write FEnabled default False;
+    property ResourceUri: string read FResourceUri write FResourceUri;
+    property AuthorizationServers: TStrings read FAuthorizationServers write SetAuthorizationServers;
+    property ScopesSupported: string read FScopesSupported write FScopesSupported;
+    property RequiredScopes: string read FRequiredScopes write FRequiredScopes;
+    property ExpectedIssuer: string read FExpectedIssuer write FExpectedIssuer;
+    property RequireExpiration: Boolean read FRequireExpiration write FRequireExpiration default True;
+    property ClockSkewSeconds: Integer read FClockSkewSeconds write FClockSkewSeconds default 60;
+  end;
+
+  TAefosMCPOAuthSnapshot = record
+    Enabled: Boolean;
+    CanonicalResourceUri: string;
+    MetadataUrl: string;
+    MetadataPath: string;
+    AuthorizationServers: TArray<string>;
+    ScopesSupportedTokens: TArray<string>;
+    RequiredScopes: string;
+    ScopeHint: string;
+    ExpectedIssuer: string;
+    RequireExpiration: Boolean;
+    ClockSkewSeconds: Integer;
+    TokenValidator: IAefosMCPTokenValidator;
+    ServerName: string;
+  end;
+
   TAefosMCPServer = class(TComponent)
   private
     FEngine: TAefosMCPEngine;
@@ -90,6 +138,10 @@ type
     FUsers: TAefosMCPUserCollection;
     FUsersLock: TCriticalSection;
     FUserSnapshot: TArray<TAefosMCPUserSnapshot>;
+    FOAuth: TAefosMCPOAuthSettings;
+    FOAuthSnapshot: TAefosMCPOAuthSnapshot;
+    FTokenValidator: IAefosMCPTokenValidator;
+    FUnixTimeProvider: TAefosMCPUnixTimeFunc;
     FTransportKind: TAefosMCPTransportKind;
     FStdioArguments: TStrings;
     FActive: Boolean;
@@ -103,9 +155,16 @@ type
     FOnAudit: TAefosMCPAuditEvent;
     FOnRequestPermission: TAefosMCPRequestPermissionEvent;
     FOnResolveScopes: TAefosMCPResolveScopesEvent;
+    FOnValidateToken: TAefosMCPValidateTokenEvent;
     procedure SetUsers(const AValue: TAefosMCPUserCollection);
+    procedure SetOAuth(const AValue: TAefosMCPOAuthSettings);
     function HasEnabledUser: Boolean;
     procedure ValidateUsers;
+    procedure ValidateOAuth;
+    function GetCurrentUnixTime: Int64;
+    function TryMatchStaticCredentials(const ARequest: TAefosMCPRequestContext;
+      const ASnapshot: TArray<TAefosMCPUserSnapshot>;
+      out APrincipal, AScopes: string): Boolean;
     procedure SetServerName(const AValue: string);
     procedure SetServerVersion(const AValue: string);
     procedure SetInstructions(const AValue: string);
@@ -128,6 +187,9 @@ type
       out APrincipal: string): Boolean;
     function DoAuthenticateWithScopes(const ARequest: TAefosMCPRequestContext;
       out APrincipal, AScopes: string): Boolean;
+    function DoAuthenticateHttp(const ARequest: TAefosMCPRequestContext;
+      out APrincipal, AScopes, AChallenge: string; out AHttpStatus: Integer): Boolean;
+    function DoTryGetResourceMetadata(const APath: string; out AJson: string): Boolean;
     function DoAuthorizeTool(const AToolName: string;
       const AContext: IAefosMCPToolContext; out AReason: string): Boolean;
     procedure DoRecordAudit(const AEntry: TAefosMCPAuditEntry);
@@ -139,6 +201,7 @@ type
     procedure Start;
     procedure Stop;
     procedure ReloadUsers;
+    procedure ReloadOAuth;
     procedure RunUntilClosed;
     procedure ValidateRegisteredTools;
     procedure RegisterTool(const ATool: IAefosMCPTool);
@@ -163,6 +226,8 @@ type
     function InstallClientConfig(ATarget: TAefosMCPClientTarget;
       const AKeyName: string = ''; const ACustomFilePath: string = ''): string;
     property Engine: TAefosMCPEngine read FEngine;
+    property TokenValidator: IAefosMCPTokenValidator read FTokenValidator write FTokenValidator;
+    property UnixTimeProvider: TAefosMCPUnixTimeFunc read FUnixTimeProvider write FUnixTimeProvider;
   published
     property ServerName: string read FServerName write SetServerName;
     property ServerVersion: string read FServerVersion write SetServerVersion;
@@ -176,6 +241,7 @@ type
     property AuthToken: string read FAuthToken write FAuthToken;
     property AllowUnauthenticatedNetwork: Boolean read FAllowUnauthenticatedNetwork write FAllowUnauthenticatedNetwork default False;
     property Users: TAefosMCPUserCollection read FUsers write SetUsers;
+    property OAuth: TAefosMCPOAuthSettings read FOAuth write SetOAuth;
     property TransportKind: TAefosMCPTransportKind read FTransportKind write FTransportKind default mtkHttp;
     property StdioArguments: TStrings read FStdioArguments write SetStdioArguments;
     property Active: Boolean read GetActive write SetActive default False;
@@ -186,6 +252,7 @@ type
     property OnAudit: TAefosMCPAuditEvent read FOnAudit write FOnAudit;
     property OnRequestPermission: TAefosMCPRequestPermissionEvent read FOnRequestPermission write SetOnRequestPermission;
     property OnResolveScopes: TAefosMCPResolveScopesEvent read FOnResolveScopes write FOnResolveScopes;
+    property OnValidateToken: TAefosMCPValidateTokenEvent read FOnValidateToken write FOnValidateToken;
   end;
 
 implementation
@@ -195,7 +262,9 @@ uses
 
 type
   TAefosMCPServerBridge = class(TInterfacedObject,
-    IAefosMCPAuthenticator, IAefosMCPAuthenticatorEx, IAefosMCPAuthorizer, IAefosMCPAuditSink)
+    IAefosMCPAuthenticator, IAefosMCPAuthenticatorEx,
+    IAefosMCPHttpAuthenticator, IAefosMCPResourceMetadataProvider,
+    IAefosMCPAuthorizer, IAefosMCPAuditSink)
   private
     FServer: TAefosMCPServer;
   public
@@ -203,6 +272,9 @@ type
     procedure Detach;
     function Authenticate(const ARequest: TAefosMCPRequestContext; out APrincipal: string): Boolean;
     function AuthenticateWithScopes(const ARequest: TAefosMCPRequestContext; out APrincipal, AScopes: string): Boolean;
+    function AuthenticateHttp(const ARequest: TAefosMCPRequestContext;
+      out APrincipal, AScopes, AChallenge: string; out AHttpStatus: Integer): Boolean;
+    function TryGetResourceMetadata(const APath: string; out AJson: string): Boolean;
     function AuthorizeTool(const AToolName: string; const AContext: IAefosMCPToolContext; out AReason: string): Boolean;
     procedure RecordCall(const AEntry: TAefosMCPAuditEntry);
   end;
@@ -278,6 +350,33 @@ begin
   begin
     APrincipal := '';
     AScopes := '';
+    Result := False;
+  end;
+end;
+
+function TAefosMCPServerBridge.AuthenticateHttp(const ARequest: TAefosMCPRequestContext;
+  out APrincipal, AScopes, AChallenge: string; out AHttpStatus: Integer): Boolean;
+begin
+  if Assigned(FServer) then
+    Result := FServer.DoAuthenticateHttp(ARequest, APrincipal, AScopes, AChallenge, AHttpStatus)
+  else
+  begin
+    APrincipal := '';
+    AScopes := '';
+    AChallenge := 'Bearer';
+    AHttpStatus := 401;
+    Result := False;
+  end;
+end;
+
+function TAefosMCPServerBridge.TryGetResourceMetadata(const APath: string;
+  out AJson: string): Boolean;
+begin
+  if Assigned(FServer) then
+    Result := FServer.DoTryGetResourceMetadata(APath, AJson)
+  else
+  begin
+    AJson := '';
     Result := False;
   end;
 end;
@@ -359,6 +458,55 @@ begin
   inherited SetItem(Index, AValue);
 end;
 
+{ TAefosMCPOAuthSettings }
+
+constructor TAefosMCPOAuthSettings.Create;
+begin
+  inherited Create;
+  FEnabled := False;
+  FResourceUri := '';
+  FAuthorizationServers := TStringList.Create;
+  FScopesSupported := '';
+  FRequiredScopes := '';
+  FExpectedIssuer := '';
+  FRequireExpiration := True;
+  FClockSkewSeconds := 60;
+end;
+
+destructor TAefosMCPOAuthSettings.Destroy;
+begin
+  FreeAndNil(FAuthorizationServers);
+  inherited Destroy;
+end;
+
+procedure TAefosMCPOAuthSettings.SetAuthorizationServers(const AValue: TStrings);
+begin
+  if Assigned(AValue) then
+    FAuthorizationServers.Assign(AValue)
+  else
+    FAuthorizationServers.Clear;
+end;
+
+procedure TAefosMCPOAuthSettings.Assign(Source: TPersistent);
+var
+  LSrc: TAefosMCPOAuthSettings;
+begin
+  if Source is TAefosMCPOAuthSettings then
+  begin
+    LSrc := TAefosMCPOAuthSettings(Source);
+    FEnabled := LSrc.Enabled;
+    FResourceUri := LSrc.ResourceUri;
+    FAuthorizationServers.Assign(LSrc.AuthorizationServers);
+    FScopesSupported := LSrc.ScopesSupported;
+    FRequiredScopes := LSrc.RequiredScopes;
+    FExpectedIssuer := LSrc.ExpectedIssuer;
+    FRequireExpiration := LSrc.RequireExpiration;
+    FClockSkewSeconds := LSrc.ClockSkewSeconds;
+  end
+  else
+    inherited Assign(Source);
+end;
+
 { TAefosMCPServer }
 
 constructor TAefosMCPServer.Create(AOwner: TComponent);
@@ -380,6 +528,7 @@ begin
   FAllowUnauthenticatedNetwork := False;
   FUsers := TAefosMCPUserCollection.Create(Self);
   FUsersLock := TCriticalSection.Create;
+  FOAuth := TAefosMCPOAuthSettings.Create;
   FTransportKind := mtkHttp;
   FStdioArguments := TStringList.Create;
   FActive := False;
@@ -427,6 +576,9 @@ begin
   FCustomTransport := nil;
   FActiveTransport := nil;
   FBridgeKeepAlive := nil;
+  FTokenValidator := nil;
+  FOAuthSnapshot.TokenValidator := nil;
+  FreeAndNil(FOAuth);
   FreeAndNil(FUsers);
   FreeAndNil(FUsersLock);
   FreeAndNil(FStdioArguments);
@@ -580,16 +732,17 @@ begin
 
   ValidateRegisteredTools;
   ReloadUsers;
+  ReloadOAuth;
   LHttp := nil;
 
   if (not Assigned(FCustomTransport)) and (FTransportKind = mtkHttp) and
     (not IsLoopbackHost(FHost)) and (FAuthToken = '') and
-    (not HasEnabledUser) and
+    (not HasEnabledUser) and (not FOAuth.Enabled) and
     (not Assigned(FOnAuthenticate)) and (not FAllowUnauthenticatedNetwork) then
   begin
     raise EAefosMCPInsecureBinding.CreateFmt(
       'Refusing to bind unauthenticated MCP server to non-loopback host "%s". ' +
-      'Set AuthToken, configure Users, assign OnAuthenticate, or set AllowUnauthenticatedNetwork to True.',
+      'Set AuthToken, configure Users, enable OAuth, assign OnAuthenticate, or set AllowUnauthenticatedNetwork to True.',
       [FHost]);
   end;
 
@@ -837,6 +990,12 @@ begin
     FUsers.Clear;
 end;
 
+procedure TAefosMCPServer.SetOAuth(const AValue: TAefosMCPOAuthSettings);
+begin
+  if Assigned(AValue) then
+    FOAuth.Assign(AValue);
+end;
+
 function TAefosMCPServer.HasEnabledUser: Boolean;
 var
   LIdx: Integer;
@@ -929,6 +1088,309 @@ begin
   end;
 end;
 
+function IsHttpOrHttpsUri(const AUri: string): Boolean;
+begin
+  Result := SameText(Copy(AUri, 1, 7), 'http://') or
+    SameText(Copy(AUri, 1, 8), 'https://');
+end;
+
+function HasQuotedHeaderBadChar(const AText: string): Boolean;
+begin
+  Result := (Pos('"', AText) > 0) or (Pos('\', AText) > 0);
+end;
+
+procedure SplitWhitespaceTokens(const AText: string; const AList: TStrings);
+var
+  LI: Integer;
+  LLen: Integer;
+  LStart: Integer;
+  LCh: Char;
+begin
+  AList.Clear;
+  LLen := Length(AText);
+  LI := 1;
+  while LI <= LLen do
+  begin
+    while LI <= LLen do
+    begin
+      LCh := AText[LI];
+      if (LCh = ' ') or (LCh = #9) or (LCh = #13) or (LCh = #10) then
+        Inc(LI)
+      else
+        Break;
+    end;
+    if LI > LLen then
+      Break;
+    LStart := LI;
+    while LI <= LLen do
+    begin
+      LCh := AText[LI];
+      if (LCh = ' ') or (LCh = #9) or (LCh = #13) or (LCh = #10) then
+        Break;
+      Inc(LI);
+    end;
+    AList.Add(Copy(AText, LStart, LI - LStart));
+  end;
+end;
+
+function BuildOAuth401Challenge(const ASnap: TAefosMCPOAuthSnapshot;
+  AInvalidToken: Boolean): string;
+begin
+  Result := 'Bearer resource_metadata="' + ASnap.MetadataUrl + '"';
+  if ASnap.ScopeHint <> '' then
+    Result := Result + ', scope="' + ASnap.ScopeHint + '"';
+  if AInvalidToken then
+    Result := Result + ', error="invalid_token"';
+end;
+
+function BuildOAuth403Challenge(const ASnap: TAefosMCPOAuthSnapshot): string;
+begin
+  Result := 'Bearer error="insufficient_scope", scope="' + ASnap.RequiredScopes +
+    '", resource_metadata="' + ASnap.MetadataUrl +
+    '", error_description="The access token lacks the scopes required by this server"';
+end;
+
+procedure TAefosMCPServer.ValidateOAuth;
+var
+  LResUri: string;
+  LIdx: Integer;
+  LServerUri: string;
+  LServerCount: Integer;
+begin
+  LResUri := Trim(FOAuth.ResourceUri);
+  if LResUri = '' then
+    raise EAefosMCPError.Create(AEFOS_MCP_ERR_INVALID_PARAMS,
+      'OAuth.ResourceUri cannot be empty when OAuth is enabled');
+  if not IsHttpOrHttpsUri(LResUri) then
+    raise EAefosMCPError.Create(AEFOS_MCP_ERR_INVALID_PARAMS,
+      'OAuth.ResourceUri must start with http:// or https://');
+  if Pos('#', LResUri) > 0 then
+    raise EAefosMCPError.Create(AEFOS_MCP_ERR_INVALID_PARAMS,
+      'OAuth.ResourceUri cannot contain a fragment (#)');
+  if HasQuotedHeaderBadChar(LResUri) then
+    raise EAefosMCPError.Create(AEFOS_MCP_ERR_INVALID_PARAMS,
+      'OAuth.ResourceUri cannot contain quotes or backslashes');
+
+  LServerCount := 0;
+  for LIdx := 0 to FOAuth.AuthorizationServers.Count - 1 do
+  begin
+    LServerUri := Trim(FOAuth.AuthorizationServers[LIdx]);
+    if LServerUri = '' then
+      Continue;
+    if not IsHttpOrHttpsUri(LServerUri) then
+      raise EAefosMCPError.CreateFmt(AEFOS_MCP_ERR_INVALID_PARAMS,
+        'OAuth.AuthorizationServers entry at index %d must start with http:// or https://', [LIdx]);
+    if HasQuotedHeaderBadChar(LServerUri) then
+      raise EAefosMCPError.CreateFmt(AEFOS_MCP_ERR_INVALID_PARAMS,
+        'OAuth.AuthorizationServers entry at index %d cannot contain quotes or backslashes', [LIdx]);
+    Inc(LServerCount);
+  end;
+  if LServerCount = 0 then
+    raise EAefosMCPError.Create(AEFOS_MCP_ERR_INVALID_PARAMS,
+      'OAuth.AuthorizationServers must contain at least one authorization server URL');
+
+  if (not Assigned(FTokenValidator)) and (not Assigned(FOnValidateToken)) then
+    raise EAefosMCPError.Create(AEFOS_MCP_ERR_INVALID_PARAMS,
+      'OAuth requires either TokenValidator or OnValidateToken to be assigned');
+
+  if (FOAuth.ClockSkewSeconds < 0) or (FOAuth.ClockSkewSeconds > 600) then
+    raise EAefosMCPError.Create(AEFOS_MCP_ERR_INVALID_PARAMS,
+      'OAuth.ClockSkewSeconds must be between 0 and 600');
+
+  if HasQuotedHeaderBadChar(FOAuth.ScopesSupported) then
+    raise EAefosMCPError.Create(AEFOS_MCP_ERR_INVALID_PARAMS,
+      'OAuth.ScopesSupported cannot contain quotes or backslashes');
+  if HasQuotedHeaderBadChar(FOAuth.RequiredScopes) then
+    raise EAefosMCPError.Create(AEFOS_MCP_ERR_INVALID_PARAMS,
+      'OAuth.RequiredScopes cannot contain quotes or backslashes');
+end;
+
+procedure TAefosMCPServer.ReloadOAuth;
+var
+  LSnap: TAefosMCPOAuthSnapshot;
+  LSepPos: Integer;
+  LAfter: string;
+  LSlashPos: Integer;
+  LQueryPos: Integer;
+  LAuthEnd: Integer;
+  LSchemeAuth: string;
+  LRest: string;
+  LResPath: string;
+  LIdx: Integer;
+  LServerUri: string;
+  LAuthCount: Integer;
+  LTokens: TStringList;
+  LScopesJoined: string;
+begin
+  LSnap.Enabled := False;
+  LSnap.CanonicalResourceUri := '';
+  LSnap.MetadataUrl := '';
+  LSnap.MetadataPath := '';
+  SetLength(LSnap.AuthorizationServers, 0);
+  SetLength(LSnap.ScopesSupportedTokens, 0);
+  LSnap.RequiredScopes := '';
+  LSnap.ScopeHint := '';
+  LSnap.ExpectedIssuer := '';
+  LSnap.RequireExpiration := True;
+  LSnap.ClockSkewSeconds := 60;
+  LSnap.TokenValidator := nil;
+  LSnap.ServerName := '';
+
+  if FOAuth.Enabled then
+  begin
+    if Assigned(FCustomTransport) or (FTransportKind <> mtkStdio) then
+      ValidateOAuth;
+
+    LSnap.Enabled := True;
+    LSnap.CanonicalResourceUri := AefosMCPCanonicalResourceUri(FOAuth.ResourceUri);
+
+    LSepPos := Pos('://', LSnap.CanonicalResourceUri);
+    if LSepPos > 0 then
+    begin
+      LAfter := Copy(LSnap.CanonicalResourceUri, LSepPos + 3, MaxInt);
+      LSlashPos := Pos('/', LAfter);
+      LQueryPos := Pos('?', LAfter);
+      if (LSlashPos > 0) and (LQueryPos > 0) then
+      begin
+        if LSlashPos < LQueryPos then
+          LAuthEnd := LSlashPos
+        else
+          LAuthEnd := LQueryPos;
+      end
+      else if LSlashPos > 0 then
+        LAuthEnd := LSlashPos
+      else if LQueryPos > 0 then
+        LAuthEnd := LQueryPos
+      else
+        LAuthEnd := Length(LAfter) + 1;
+
+      LSchemeAuth := Copy(LSnap.CanonicalResourceUri, 1, LSepPos + 2 + LAuthEnd - 1);
+      LRest := Copy(LSnap.CanonicalResourceUri, LSepPos + 2 + LAuthEnd, MaxInt);
+      LQueryPos := Pos('?', LRest);
+      if LQueryPos > 0 then
+        LResPath := Copy(LRest, 1, LQueryPos - 1)
+      else
+        LResPath := LRest;
+    end
+    else
+    begin
+      LSchemeAuth := '';
+      LResPath := '';
+    end;
+
+    LSnap.MetadataPath := '/.well-known/oauth-protected-resource' + LResPath;
+    LSnap.MetadataUrl := LSchemeAuth + LSnap.MetadataPath;
+
+    SetLength(LSnap.AuthorizationServers, FOAuth.AuthorizationServers.Count);
+    LAuthCount := 0;
+    for LIdx := 0 to FOAuth.AuthorizationServers.Count - 1 do
+    begin
+      LServerUri := Trim(FOAuth.AuthorizationServers[LIdx]);
+      if LServerUri <> '' then
+      begin
+        LSnap.AuthorizationServers[LAuthCount] := LServerUri;
+        Inc(LAuthCount);
+      end;
+    end;
+    SetLength(LSnap.AuthorizationServers, LAuthCount);
+
+    LTokens := TStringList.Create;
+    try
+      SplitWhitespaceTokens(FOAuth.ScopesSupported, LTokens);
+      for LIdx := LTokens.Count - 1 downto 0 do
+      begin
+        if LTokens[LIdx] = 'offline_access' then
+          LTokens.Delete(LIdx);
+      end;
+      SetLength(LSnap.ScopesSupportedTokens, LTokens.Count);
+      LScopesJoined := '';
+      for LIdx := 0 to LTokens.Count - 1 do
+      begin
+        LSnap.ScopesSupportedTokens[LIdx] := LTokens[LIdx];
+        if LScopesJoined <> '' then
+          LScopesJoined := LScopesJoined + ' ';
+        LScopesJoined := LScopesJoined + LTokens[LIdx];
+      end;
+    finally
+      LTokens.Free;
+    end;
+
+    LSnap.RequiredScopes := Trim(FOAuth.RequiredScopes);
+    if LSnap.RequiredScopes <> '' then
+      LSnap.ScopeHint := LSnap.RequiredScopes
+    else
+      LSnap.ScopeHint := LScopesJoined;
+
+    LSnap.ExpectedIssuer := FOAuth.ExpectedIssuer;
+    LSnap.RequireExpiration := FOAuth.RequireExpiration;
+    LSnap.ClockSkewSeconds := FOAuth.ClockSkewSeconds;
+    LSnap.TokenValidator := FTokenValidator;
+    LSnap.ServerName := FServerName;
+  end;
+
+  FUsersLock.Enter;
+  try
+    FOAuthSnapshot := LSnap;
+  finally
+    FUsersLock.Leave;
+  end;
+end;
+
+function TAefosMCPServer.GetCurrentUnixTime: Int64;
+var
+  LFileTime: TFileTime;
+  LTime64: Int64;
+begin
+  if Assigned(FUnixTimeProvider) then
+    Result := FUnixTimeProvider()
+  else
+  begin
+    GetSystemTimeAsFileTime(LFileTime);
+    LTime64 := Int64(LFileTime.dwLowDateTime) or (Int64(LFileTime.dwHighDateTime) shl 32);
+    Result := (LTime64 - Int64(116444736000000000)) div 10000000;
+  end;
+end;
+
+function TAefosMCPServer.TryMatchStaticCredentials(
+  const ARequest: TAefosMCPRequestContext;
+  const ASnapshot: TArray<TAefosMCPUserSnapshot>;
+  out APrincipal, AScopes: string): Boolean;
+var
+  LIdx: Integer;
+begin
+  APrincipal := '';
+  AScopes := '';
+  Result := False;
+
+  for LIdx := 0 to Length(ASnapshot) - 1 do
+  begin
+    if (ASnapshot[LIdx].Token <> '') and
+       (((ARequest.BearerToken <> '') and ConstantTimeEquals(ARequest.BearerToken, ASnapshot[LIdx].Token)) or
+        ((ARequest.ApiKey <> '') and ConstantTimeEquals(ARequest.ApiKey, ASnapshot[LIdx].Token))) then
+    begin
+      APrincipal := ASnapshot[LIdx].Name;
+      AScopes := ASnapshot[LIdx].Scopes;
+      Exit(True);
+    end;
+  end;
+
+  if FAuthToken <> '' then
+  begin
+    if (ARequest.BearerToken <> '') and ConstantTimeEquals(ARequest.BearerToken, FAuthToken) then
+    begin
+      APrincipal := 'bearer';
+      AScopes := '*';
+      Exit(True);
+    end
+    else if (ARequest.ApiKey <> '') and ConstantTimeEquals(ARequest.ApiKey, FAuthToken) then
+    begin
+      APrincipal := 'apikey';
+      AScopes := '*';
+      Exit(True);
+    end;
+  end;
+end;
+
 function TAefosMCPServer.DoAuthenticate(const ARequest: TAefosMCPRequestContext;
   out APrincipal: string): Boolean;
 var
@@ -941,7 +1403,6 @@ function TAefosMCPServer.DoAuthenticateWithScopes(const ARequest: TAefosMCPReque
   out APrincipal, AScopes: string): Boolean;
 var
   LHasEnabledUser: Boolean;
-  LIdx: Integer;
   LSnapshot: TArray<TAefosMCPUserSnapshot>;
 begin
   APrincipal := '';
@@ -964,37 +1425,7 @@ begin
     end;
 
     LHasEnabledUser := Length(LSnapshot) > 0;
-    if LHasEnabledUser then
-    begin
-      for LIdx := 0 to Length(LSnapshot) - 1 do
-      begin
-        if (LSnapshot[LIdx].Token <> '') and
-           (((ARequest.BearerToken <> '') and ConstantTimeEquals(ARequest.BearerToken, LSnapshot[LIdx].Token)) or
-            ((ARequest.ApiKey <> '') and ConstantTimeEquals(ARequest.ApiKey, LSnapshot[LIdx].Token))) then
-        begin
-          APrincipal := LSnapshot[LIdx].Name;
-          AScopes := LSnapshot[LIdx].Scopes;
-          Result := True;
-          Break;
-        end;
-      end;
-    end;
-
-    if (not Result) and (FAuthToken <> '') then
-    begin
-      if (ARequest.BearerToken <> '') and ConstantTimeEquals(ARequest.BearerToken, FAuthToken) then
-      begin
-        APrincipal := 'bearer';
-        AScopes := '*';
-        Result := True;
-      end
-      else if (ARequest.ApiKey <> '') and ConstantTimeEquals(ARequest.ApiKey, FAuthToken) then
-      begin
-        APrincipal := 'apikey';
-        AScopes := '*';
-        Result := True;
-      end;
-    end;
+    Result := TryMatchStaticCredentials(ARequest, LSnapshot, APrincipal, AScopes);
 
     if not Result then
     begin
@@ -1008,6 +1439,214 @@ begin
 
   if Assigned(FOnResolveScopes) then
     FOnResolveScopes(Self, ARequest, APrincipal, AScopes);
+end;
+
+function TAefosMCPServer.DoAuthenticateHttp(const ARequest: TAefosMCPRequestContext;
+  out APrincipal, AScopes, AChallenge: string; out AHttpStatus: Integer): Boolean;
+var
+  LUserSnap: TArray<TAefosMCPUserSnapshot>;
+  LOAuthSnap: TAefosMCPOAuthSnapshot;
+  LClaims: TAefosMCPTokenClaims;
+  LValError: string;
+  LValid: Boolean;
+  LNow: Int64;
+  LIdx: Integer;
+  LAudMatch: Boolean;
+begin
+  APrincipal := '';
+  AScopes := '';
+  AChallenge := 'Bearer';
+  AHttpStatus := 401;
+  Result := False;
+
+  FUsersLock.Enter;
+  try
+    LUserSnap := FUserSnapshot;
+    LOAuthSnap := FOAuthSnapshot;
+  finally
+    FUsersLock.Leave;
+  end;
+
+  if not LOAuthSnap.Enabled then
+  begin
+    Result := DoAuthenticateWithScopes(ARequest, APrincipal, AScopes);
+    if not Result then
+    begin
+      AHttpStatus := 401;
+      AChallenge := 'Bearer';
+    end;
+    Exit;
+  end;
+
+  // OAuth enabled
+  if Assigned(FOnAuthenticate) then
+  begin
+    FOnAuthenticate(Self, ARequest, APrincipal, Result);
+    if not Result then
+    begin
+      AHttpStatus := 401;
+      AChallenge := BuildOAuth401Challenge(LOAuthSnap, False);
+      Exit(False);
+    end;
+  end
+  else if TryMatchStaticCredentials(ARequest, LUserSnap, APrincipal, AScopes) then
+  begin
+    Result := True;
+  end
+  else if ARequest.BearerToken <> '' then
+  begin
+    LClaims.Subject := '';
+    LClaims.Issuer := '';
+    SetLength(LClaims.Audiences, 0);
+    LClaims.Scope := '';
+    LClaims.ExpiresAt := 0;
+    LClaims.NotBefore := 0;
+    LValError := '';
+    LValid := False;
+
+    try
+      if Assigned(LOAuthSnap.TokenValidator) then
+        LValid := LOAuthSnap.TokenValidator.ValidateToken(ARequest.BearerToken, LClaims, LValError)
+      else if Assigned(FOnValidateToken) then
+        FOnValidateToken(Self, ARequest.BearerToken, LClaims, LValid);
+    except
+      on E: Exception do
+        LValid := False;
+    end;
+
+    if (not LValid) or (Trim(LClaims.Subject) = '') then
+    begin
+      AHttpStatus := 401;
+      AChallenge := BuildOAuth401Challenge(LOAuthSnap, True);
+      Exit(False);
+    end;
+
+    if LOAuthSnap.RequireExpiration and (LClaims.ExpiresAt = 0) then
+    begin
+      AHttpStatus := 401;
+      AChallenge := BuildOAuth401Challenge(LOAuthSnap, True);
+      Exit(False);
+    end;
+
+    if (LClaims.ExpiresAt <> 0) or (LClaims.NotBefore <> 0) then
+    begin
+      LNow := GetCurrentUnixTime;
+      if (LClaims.ExpiresAt <> 0) and (LNow >= LClaims.ExpiresAt + LOAuthSnap.ClockSkewSeconds) then
+      begin
+        AHttpStatus := 401;
+        AChallenge := BuildOAuth401Challenge(LOAuthSnap, True);
+        Exit(False);
+      end;
+      if (LClaims.NotBefore <> 0) and (LNow + LOAuthSnap.ClockSkewSeconds < LClaims.NotBefore) then
+      begin
+        AHttpStatus := 401;
+        AChallenge := BuildOAuth401Challenge(LOAuthSnap, True);
+        Exit(False);
+      end;
+    end;
+
+    if (LOAuthSnap.ExpectedIssuer <> '') and (LClaims.Issuer <> LOAuthSnap.ExpectedIssuer) then
+    begin
+      AHttpStatus := 401;
+      AChallenge := BuildOAuth401Challenge(LOAuthSnap, True);
+      Exit(False);
+    end;
+
+    LAudMatch := False;
+    for LIdx := 0 to Length(LClaims.Audiences) - 1 do
+    begin
+      if AefosMCPCanonicalResourceUri(LClaims.Audiences[LIdx]) = LOAuthSnap.CanonicalResourceUri then
+      begin
+        LAudMatch := True;
+        Break;
+      end;
+    end;
+    if not LAudMatch then
+    begin
+      AHttpStatus := 401;
+      AChallenge := BuildOAuth401Challenge(LOAuthSnap, True);
+      Exit(False);
+    end;
+
+    APrincipal := LClaims.Subject;
+    AScopes := LClaims.Scope;
+    Result := True;
+  end
+  else
+  begin
+    AHttpStatus := 401;
+    AChallenge := BuildOAuth401Challenge(LOAuthSnap, False);
+    Exit(False);
+  end;
+
+  if Assigned(FOnResolveScopes) then
+    FOnResolveScopes(Self, ARequest, APrincipal, AScopes);
+
+  if (LOAuthSnap.RequiredScopes <> '') and
+     (not AefosMCPScopesSatisfied(AScopes, LOAuthSnap.RequiredScopes)) then
+  begin
+    APrincipal := '';
+    AScopes := '';
+    AHttpStatus := 403;
+    AChallenge := BuildOAuth403Challenge(LOAuthSnap);
+    Exit(False);
+  end;
+end;
+
+function TAefosMCPServer.DoTryGetResourceMetadata(const APath: string;
+  out AJson: string): Boolean;
+var
+  LOAuthSnap: TAefosMCPOAuthSnapshot;
+  LRoot: TJSONObject;
+  LAuthArr: TJSONArray;
+  LScopesArr: TJSONArray;
+  LBearerArr: TJSONArray;
+  LIdx: Integer;
+begin
+  AJson := '';
+  FUsersLock.Enter;
+  try
+    LOAuthSnap := FOAuthSnapshot;
+  finally
+    FUsersLock.Leave;
+  end;
+
+  if not LOAuthSnap.Enabled then
+    Exit(False);
+
+  if (APath <> LOAuthSnap.MetadataPath) and
+     (APath <> '/.well-known/oauth-protected-resource') then
+    Exit(False);
+
+  LRoot := TJSONObject.Create;
+  try
+    LRoot.AddPair('resource', LOAuthSnap.CanonicalResourceUri);
+
+    LAuthArr := TJSONArray.Create;
+    for LIdx := 0 to Length(LOAuthSnap.AuthorizationServers) - 1 do
+      LAuthArr.Add(LOAuthSnap.AuthorizationServers[LIdx]);
+    LRoot.AddPair('authorization_servers', LAuthArr);
+
+    if Length(LOAuthSnap.ScopesSupportedTokens) > 0 then
+    begin
+      LScopesArr := TJSONArray.Create;
+      for LIdx := 0 to Length(LOAuthSnap.ScopesSupportedTokens) - 1 do
+        LScopesArr.Add(LOAuthSnap.ScopesSupportedTokens[LIdx]);
+      LRoot.AddPair('scopes_supported', LScopesArr);
+    end;
+
+    LBearerArr := TJSONArray.Create;
+    LBearerArr.Add('header');
+    LRoot.AddPair('bearer_methods_supported', LBearerArr);
+
+    if LOAuthSnap.ServerName <> '' then
+      LRoot.AddPair('resource_name', LOAuthSnap.ServerName);
+
+    AJson := LRoot.ToJSON;
+  finally
+    LRoot.Free;
+  end;
+  Result := True;
 end;
 
 function TAefosMCPServer.DoAuthorizeTool(const AToolName: string;

@@ -14,6 +14,7 @@
 4. [Lado Servidor MCP](#4-lado-servidor-mcp)
    - [TAefosMCPServer](#taefosmcpserver)
    - [Escopos por usuário](#escopos-por-usuário)
+   - [Login com OAuth](#login-com-oauth)
    - [TAefosMCPToolSet](#taefosmcptoolset)
    - [TAefosMCPResourceSet](#taefosmcpresourceset)
    - [TAefosMCPPromptSet](#taefosmcppromptset)
@@ -37,7 +38,7 @@
 7. [Demos e Testes Unitários](#7-demos-e-testes-unitários)
    - [ErpMcpDemo (Console)](#erpmcpdemo-console)
    - [ErpMcpVisualDemo (VCL)](#erpmcpvisualdemo-vcl)
-   - [AefosComponentsTests (Suite com 34 Cenários)](#aefoscomponentstests-suite-com-34-cenários)
+   - [AefosComponentsTests (Suite com 35 Cenários)](#aefoscomponentstests-suite-com-35-cenários)
    - [Comandos de Compilação e Execução via Linha de Comando](#comandos-de-compilação-e-execução-via-linha-de-comando)
 8. [Licença — Incorporação em Produtos Comerciais e Fechados](#8-licença--incorporação-em-produtos-comerciais-e-fechados)
    - [O que a exceção cobre (o "Components Runtime")](#81-o-que-a-exceção-cobre-o-components-runtime)
@@ -332,6 +333,40 @@ LServer.Stop;
 - As chamadas são atendidas uma por vez, na ordem em que chegam.
 
 Exemplo pronto: `demos\ERP-MCP\ErpMcpDemo.exe --stdio`.
+
+#### Login com OAuth
+
+O `TAefosMCPServer` suporta autenticação OAuth 2.1 como **resource server** (protocolo MCP `2026-07-28`, RFC 9728 e RFC 8707).
+
+- **O que o servidor faz e NÃO faz**:
+  - Ele **apenas valida** tokens recebidos em `Authorization: Bearer <token>` (nunca na query string e nunca em `X-API-Key`).
+  - Ele **nunca** emite tokens, não exibe tela de login, não chama o servidor de autorização e não baixa chaves JWKS pela rede.
+- **Configuração (`Server.OAuth`)**:
+  - `Enabled: Boolean` (padrão `False`): ativa o modo OAuth no transporte HTTP (também conta como autenticação para liberar `Host` fora de loopback).
+  - `ResourceUri: string`: URL pública do endpoint MCP como vista pelos clientes (ex.: `https://mcp.minhaempresa.com/mcp`). É a audiência (`aud`) esperada.
+  - `AuthorizationServers: TStrings`: URLs dos servidores de autorização (uma por linha, `http://` ou `https://`).
+  - `ScopesSupported: string`: escopos separados por espaço anunciados nos metadados (`offline_access` é filtrado automaticamente).
+  - `RequiredScopes: string`: escopos obrigatórios em nível de servidor (se faltarem no token válido, responde `403 Forbidden`).
+  - `ExpectedIssuer: string`: quando preenchido, exige que a claim `iss` do token seja exatamente igual.
+  - `RequireExpiration: Boolean` (padrão `True`): rejeita tokens sem claim `exp`.
+  - `ClockSkewSeconds: Integer` (padrão `60`, faixa `0..600`): tolerância de relógio para `exp` e `nbf`.
+- **Descoberta de Metadados (RFC 9728)**:
+  - Quando `OAuth.Enabled = True`, o transporte HTTP responde `GET` sem autenticação em `/.well-known/oauth-protected-resource<caminho-do-recurso>` e também em `/.well-known/oauth-protected-resource` (`OPTIONS` responde `204` e outros verbos respondem `405`).
+- **Respostas `401` e `403`**:
+  - Sem token válido, expirado ou inválido: `401 Unauthorized` com `WWW-Authenticate: Bearer resource_metadata="<url>"` (mais `scope="..."` se houver dica e `error="invalid_token"` quando um token Bearer foi enviado e rejeitado).
+  - Token válido sem os escopos de `OAuth.RequiredScopes`: `403 Forbidden` com `WWW-Authenticate: Bearer error="insufficient_scope", scope="<required>", resource_metadata="<url>", error_description="..."`.
+- **Validação de Audiência (RFC 8707)**:
+  - Pelo menos uma audiência do token (`aud`) deve coincidir com `OAuth.ResourceUri` após normalização canônica (`AefosMCPCanonicalResourceUri`).
+- **Validador e `OnValidateToken`**:
+  - Atribua `Server.TokenValidator` (`IAefosMCPTokenValidator`) ou o evento `Server.OnValidateToken`. O validador verifica a assinatura e preenche `TAefosMCPTokenClaims`; o núcleo do servidor valida `exp`, `nbf`, `iss` e `aud`.
+  - **Atenção (concorrência)**: tanto `TokenValidator.ValidateToken` quanto `OnValidateToken` executam nas **threads de transporte**, nunca na Main Thread.
+- **Transporte `stdio`**:
+  - O transporte `mtkStdio` **ignora** `OAuth` (credenciais continuam vindo do ambiente), mantendo o comportamento existente.
+- **Adaptador JOSE opcional (somente Delphi)**:
+  - A unit opcional `components\source\optional\Aefos.Comp.MCP.OAuth.Jose.pas` implementa `TAefosMCPJoseTokenValidator` (`CreateHmac` e `CreateJwks`). Ela **não** faz parte dos pacotes da suite: adicione os fontes da biblioteca `delphi-jose-jwt` e essa unit manualmente ao seu projeto Delphi.
+  - `HS256` não precisa de DLLs externas; algoritmos assimétricos (`RS*`/`ES*`) exigem a OpenSSL configurada pela biblioteca JOSE.
+- **Nota para Lazarus / Free Pascal**:
+  - O adaptador JOSE não compila no FPC. No Lazarus, conecte sua própria verificação de JWT ou introspecção no evento `OnValidateToken` ou implemente `IAefosMCPTokenValidator`.
 
 #### Transporte HTTP Streamable (2025-06-18)
 
@@ -1453,11 +1488,11 @@ Demonstração interativa e visual rica para Delphi VCL:
   - Sem provedor de IA instalado o demo **continua abrindo e servindo MCP**: o chat
     avisa o que falta em uma linha, sem diálogo modal e sem exceção na tela.
 
-### AefosComponentsTests (Suite com 34 Cenários)
+### AefosComponentsTests (Suite com 35 Cenários)
 
 Suite completa de testes automatizados com cobertura rigorosa de regressão:
 - Localização: `components\tests\AefosComponentsTests.dpr`
-- 34 Cenários de teste integrados:
+- 35 Cenários de teste integrados:
   1. `Test 1`: Handshake, ping, unknown method, parse error...
   2. `Test 2`: TAefosMCPToolSet + validation + exceptions...
   3. `Test 3`: Component lifecycle safety (both destruction orders)...
@@ -1492,6 +1527,7 @@ Suite completa de testes automatizados com cobertura rigorosa de regressão:
   32. `Test 34`: Resource templates, binary and file resources...
   33. `Test 35`: Protocol 2026-07-28...
   34. `Test 36`: Per-user scopes...
+  35. `Test 37`: OAuth resource server...
 
 #### Totais Provados e Medidos em Teste
 

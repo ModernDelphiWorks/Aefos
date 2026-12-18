@@ -51,6 +51,7 @@ type
     [Test] procedure Case34_ResourceTemplatesAndFiles;
     [Test] procedure Case35_Protocol2026;
     [Test] procedure Case36_Scopes;
+    [Test] procedure Case37_OAuth;
   end;
 
 procedure TAefosComponentsFixture.RunCase(const AIndex: Integer);
@@ -237,6 +238,11 @@ end;
 procedure TAefosComponentsFixture.Case36_Scopes;
 begin
   RunCase(33);
+end;
+
+procedure TAefosComponentsFixture.Case37_OAuth;
+begin
+  RunCase(34);
 end;
 
 var

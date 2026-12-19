@@ -42,6 +42,12 @@ resources too.** Refused static or template resource reads return `-32002`
 
 ### Added
 
+- Components Suite: **Optional Delphi-only attribute-based tool registration**
+  (`components/source/optional/Aefos.Comp.MCP.Attributes.pas`, kept out of `.dpk`
+  packages) via `TAefosMCPAttributeTools.Register` and `EAefosMCPAttributeError`,
+  filling `TAefosMCPToolSet` with all-or-nothing validation, typed marshalling,
+  override resolution, and lifetime tracking; added tests
+  (`components/tests/attributes/`), demo (`components/demos/MCP-Attributes/`), and docs.
 - Components Suite: **IIS / Apache WebBroker hosting (`mtkHosted`) and socket-free HTTP
   dispatch**. Extracted the MCP HTTP protocol rules into `Aefos.Comp.MCP.Http.Dispatch`
   (`TAefosMCPHttpDispatcher`, `IAefosMCPHttpRequestProcessor`, `TAefosMCPHttpRequest`,

@@ -62,6 +62,19 @@ type
     property Scopes: string read FScopes;
   end;
 
+  MCPUiAttribute = class(TCustomAttribute)
+  private
+    FResourceUri: string;
+    FVisibility: string;
+    FHasVisibility: Boolean;
+  public
+    constructor Create(const AResourceUri: string); overload;
+    constructor Create(const AResourceUri, AVisibility: string); overload;
+    property ResourceUri: string read FResourceUri;
+    property Visibility: string read FVisibility;
+    property HasVisibility: Boolean read FHasVisibility;
+  end;
+
   MCPParamAttribute = class(TCustomAttribute)
   private
     FName: string;
@@ -190,6 +203,8 @@ type
     Idempotent: Boolean;
     OpenWorld: Boolean;
     RequiredScopes: string;
+    UiResourceUri: string;
+    UiVisibility: TAefosMCPUiVisibility;
     Params: TObjectList<TAttrParamSpec>;
     ReturnSpec: TAttrTypeSpec;
     constructor Create;
@@ -1218,6 +1233,22 @@ begin
   FScopes := AScopes;
 end;
 
+constructor MCPUiAttribute.Create(const AResourceUri: string);
+begin
+  inherited Create;
+  FResourceUri := AResourceUri;
+  FVisibility := '';
+  FHasVisibility := False;
+end;
+
+constructor MCPUiAttribute.Create(const AResourceUri, AVisibility: string);
+begin
+  inherited Create;
+  FResourceUri := AResourceUri;
+  FVisibility := AVisibility;
+  FHasVisibility := True;
+end;
+
 constructor MCPParamAttribute.Create(const ADescription: string);
 begin
   inherited Create;
@@ -1364,9 +1395,38 @@ begin
   begin
     LAttr := AAttrs[LIdx];
     if (LAttr is MCPTitleAttribute) or (LAttr is MCPIdempotentAttribute) or
-       (LAttr is MCPClosedWorldAttribute) or (LAttr is MCPScopesAttribute) then
+       (LAttr is MCPClosedWorldAttribute) or (LAttr is MCPScopesAttribute) or
+       (LAttr is MCPUiAttribute) then
       Exit(LAttr.ClassName);
   end;
+end;
+
+function ParseUiVisibilityString(const AClassName, AMethodName, AValue: string): TAefosMCPUiVisibility;
+var
+  LParts: TArray<string>;
+  LIdx: Integer;
+  LToken: string;
+begin
+  Result := [];
+  if Trim(AValue) = '' then
+    raise EAefosMCPAttributeError.CreateFmt(
+      '%s.%s: MCPUi visibility cannot be empty', [AClassName, AMethodName]);
+  LParts := AValue.Split([',']);
+  for LIdx := 0 to High(LParts) do
+  begin
+    LToken := LowerCase(Trim(LParts[LIdx]));
+    if LToken = 'model' then
+      Include(Result, muvModel)
+    else if LToken = 'app' then
+      Include(Result, muvApp)
+    else
+      raise EAefosMCPAttributeError.CreateFmt(
+        '%s.%s: invalid MCPUi visibility "%s" (expected model, app, or model,app)',
+        [AClassName, AMethodName, AValue]);
+  end;
+  if Result = [] then
+    raise EAefosMCPAttributeError.CreateFmt(
+      '%s.%s: MCPUi visibility cannot be empty', [AClassName, AMethodName]);
 end;
 
 function InspectMethod(const AClassName: string; AMethod: TRttiMethod;
@@ -1376,10 +1436,14 @@ var
   LAttrs: TArray<TCustomAttribute>;
   LToolAttr: MCPToolAttribute;
   LToolCount: Integer;
+  LUiAttr: MCPUiAttribute;
+  LUiCount: Integer;
   LTitle: string;
   LIdempotent: Boolean;
   LOpenWorld: Boolean;
   LScopes: string;
+  LUiUri: string;
+  LUiVisibility: TAefosMCPUiVisibility;
   LIdx: Integer;
   LAttr: TCustomAttribute;
   LOrphanAttr: string;
@@ -1404,10 +1468,14 @@ begin
   LAttrs := AMethod.GetAttributes;
   LToolAttr := nil;
   LToolCount := 0;
+  LUiAttr := nil;
+  LUiCount := 0;
   LTitle := '';
   LIdempotent := False;
   LOpenWorld := True;
   LScopes := '';
+  LUiUri := '';
+  LUiVisibility := [muvModel, muvApp];
 
   for LIdx := 0 to High(LAttrs) do
   begin
@@ -1425,12 +1493,23 @@ begin
     else if LAttr is MCPClosedWorldAttribute then
       LOpenWorld := False
     else if LAttr is MCPScopesAttribute then
-      LScopes := MCPScopesAttribute(LAttr).Scopes;
+      LScopes := MCPScopesAttribute(LAttr).Scopes
+    else if LAttr is MCPUiAttribute then
+    begin
+      Inc(LUiCount);
+      if LUiAttr = nil then
+        LUiAttr := MCPUiAttribute(LAttr);
+    end;
   end;
 
   if LToolCount > 1 then
     raise EAefosMCPAttributeError.CreateFmt(
       '%s.%s: multiple MCPTool attributes are not allowed on the same method',
+      [AClassName, AMethod.Name]);
+
+  if LUiCount > 1 then
+    raise EAefosMCPAttributeError.CreateFmt(
+      '%s.%s: multiple MCPUi attributes are not allowed on the same method',
       [AClassName, AMethod.Name]);
 
   LRttiParams := AMethod.GetParameters;
@@ -1487,6 +1566,19 @@ begin
   end;
   ASeenToolNames.Add(LToolAttr.Name);
 
+  if Assigned(LUiAttr) then
+  begin
+    LUiUri := Trim(LUiAttr.ResourceUri);
+    if Copy(LUiUri, 1, 5) <> 'ui://' then
+      raise EAefosMCPAttributeError.CreateFmt(
+        '%s.%s: MCPUi resource URI "%s" must start with "ui://"',
+        [AClassName, AMethod.Name, LUiAttr.ResourceUri]);
+    if LUiAttr.HasVisibility then
+      LUiVisibility := ParseUiVisibilityString(AClassName, AMethod.Name, LUiAttr.Visibility)
+    else
+      LUiVisibility := [muvModel, muvApp];
+  end;
+
   LSpec := TAttrMethodSpec.Create;
   LExposedNames := TList<string>.Create;
   try
@@ -1498,6 +1590,8 @@ begin
     LSpec.Idempotent := LIdempotent;
     LSpec.OpenWorld := LOpenWorld;
     LSpec.RequiredScopes := LScopes;
+    LSpec.UiResourceUri := LUiUri;
+    LSpec.UiVisibility := LUiVisibility;
 
     LContextCount := 0;
     for LIdx := 0 to High(LRttiParams) do
@@ -1872,6 +1966,8 @@ begin
             LToolItem.Idempotent := LSpec.Idempotent;
             LToolItem.OpenWorld := LSpec.OpenWorld;
             LToolItem.RequiredScopes := LSpec.RequiredScopes;
+            LToolItem.UiResourceUri := LSpec.UiResourceUri;
+            LToolItem.UiVisibility := LSpec.UiVisibility;
             LToolItem.Enabled := True;
             LToolItem.Fluent := True;
             LToolItem.OnExecute := LBinder.Execute;

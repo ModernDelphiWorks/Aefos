@@ -1787,6 +1787,103 @@ begin
   end;
 end;
 
+type
+  TUiValidTools = class
+  public
+    [MCPTool('ui_default', 'UI tool with default visibility', mrlReadOnly)]
+    [MCPUi('ui://demo/default')]
+    function DefaultVis: string;
+
+    [MCPTool('ui_app_only', 'UI tool with app visibility', mrlReadOnly)]
+    [MCPUi('ui://demo/app-only', 'app')]
+    function AppOnly: string;
+
+    [MCPTool('ui_model_only', 'UI tool with model visibility', mrlReadOnly)]
+    [MCPUi('ui://demo/model-only', 'model')]
+    function ModelOnly: string;
+
+    [MCPTool('ui_both', 'UI tool with explicit model,app visibility', mrlReadOnly)]
+    [MCPUi('ui://demo/both', 'model,app')]
+    function BothVis: string;
+  end;
+
+  TUiBadUriTool = class
+  public
+    [MCPTool('ui_bad_uri', 'Bad URI', mrlReadOnly)]
+    [MCPUi('http://not-ui')]
+    function BadUri: string;
+  end;
+
+  TUiBadVisTool = class
+  public
+    [MCPTool('ui_bad_vis', 'Bad visibility', mrlReadOnly)]
+    [MCPUi('ui://demo/bad', 'model,unknown')]
+    function BadVis: string;
+  end;
+
+  TUiEmptyVisTool = class
+  public
+    [MCPTool('ui_empty_vis', 'Empty visibility', mrlReadOnly)]
+    [MCPUi('ui://demo/empty', '')]
+    function EmptyVis: string;
+  end;
+
+function TUiValidTools.DefaultVis: string; begin Result := 'ok'; end;
+function TUiValidTools.AppOnly: string; begin Result := 'ok'; end;
+function TUiValidTools.ModelOnly: string; begin Result := 'ok'; end;
+function TUiValidTools.BothVis: string; begin Result := 'ok'; end;
+function TUiBadUriTool.BadUri: string; begin Result := 'ok'; end;
+function TUiBadVisTool.BadVis: string; begin Result := 'ok'; end;
+function TUiEmptyVisTool.EmptyVis: string; begin Result := 'ok'; end;
+
+procedure RunUiAttributeTests;
+var
+  LToolSet: TAefosMCPToolSet;
+  LValid: TUiValidTools;
+  LBadUri: TUiBadUriTool;
+  LBadVis: TUiBadVisTool;
+  LEmptyVis: TUiEmptyVisTool;
+  LItem: TAefosMCPToolItem;
+begin
+  WriteLn('--- MCPUiAttribute ---');
+  LToolSet := TAefosMCPToolSet.Create(nil);
+  LValid := TUiValidTools.Create;
+  LBadUri := TUiBadUriTool.Create;
+  LBadVis := TUiBadVisTool.Create;
+  LEmptyVis := TUiEmptyVisTool.Create;
+  try
+    TAefosMCPAttributeTools.Register(LToolSet, LValid);
+
+    LItem := LToolSet.Tools.FindByName('ui_default');
+    AssertTrue(LItem <> nil, 'ui_default registered');
+    AssertEquals('ui://demo/default', LItem.UiResourceUri, 'ui_default URI');
+    AssertTrue(LItem.UiVisibility = [muvModel, muvApp], 'ui_default visibility');
+
+    LItem := LToolSet.Tools.FindByName('ui_app_only');
+    AssertTrue(LItem <> nil, 'ui_app_only registered');
+    AssertEquals('ui://demo/app-only', LItem.UiResourceUri, 'ui_app_only URI');
+    AssertTrue(LItem.UiVisibility = [muvApp], 'ui_app_only visibility');
+
+    LItem := LToolSet.Tools.FindByName('ui_model_only');
+    AssertTrue(LItem <> nil, 'ui_model_only registered');
+    AssertTrue(LItem.UiVisibility = [muvModel], 'ui_model_only visibility');
+
+    LItem := LToolSet.Tools.FindByName('ui_both');
+    AssertTrue(LItem <> nil, 'ui_both registered');
+    AssertTrue(LItem.UiVisibility = [muvModel, muvApp], 'ui_both visibility');
+
+    ExpectRegError(LToolSet, LBadUri, 'TUiBadUriTool.BadUri', 'ui://', 'MCPUi bad URI');
+    ExpectRegError(LToolSet, LBadVis, 'TUiBadVisTool.BadVis', 'visibility', 'MCPUi bad visibility');
+    ExpectRegError(LToolSet, LEmptyVis, 'TUiEmptyVisTool.EmptyVis', 'visibility', 'MCPUi empty visibility');
+  finally
+    LEmptyVis.Free;
+    LBadVis.Free;
+    LBadUri.Free;
+    LValid.Free;
+    LToolSet.Free;
+  end;
+end;
+
 begin
   ReportMemoryLeaksOnShutdown := True;
   try
@@ -1794,6 +1891,7 @@ begin
     RunAllTypesAndServerTests;
     RunRegistrationErrorsAndAllOrNothingTests;
     RunInheritanceAndLifetimeTests;
+    RunUiAttributeTests;
     WriteLn('');
     WriteLn(Format('Summary: %d/%d assertions passed, %d failed.',
       [GPassedTests, GTotalTests, GFailedTests]));

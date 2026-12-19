@@ -42,6 +42,11 @@ resources too.** Refused static or template resource reads return `-32002`
 
 ### Added
 
+- Components Suite: **MCP Apps (`io.modelcontextprotocol/ui`) support** across
+  `Types`, `ToolSet`, `Fluent`, `Resources`, `Engine`, `Server`, and optional
+  `MCPUiAttribute`: `ui://` validation, `UiVisibility`, resource `_meta.ui`
+  (CSP, permissions, domain, `prefersBorder`), `Test41_McpApps`, and `MCP-Apps` demo.
+
 - Components Suite (Delphi IDE): **File > New > Other > Aefos AI > MCP Server Project**
   wizard (`Aefos.Comp.Wizard`, `Aefos.Comp.Wizard.Dialog`, `Aefos.Comp.Wizard.Generator`)
   for Console, Windows Service, ISAPI, and DataModule MCP projects (Fluent or Attributes)

@@ -16,6 +16,7 @@
    - [Escopos por usuário](#escopos-por-usuário)
    - [Login com OAuth](#login-com-oauth)
    - [HTTPS](#https)
+   - [IIS e Apache (WebBroker)](#iis-e-apache-webbroker)
    - [TAefosMCPToolSet](#taefosmcptoolset)
    - [TAefosMCPResourceSet](#taefosmcpresourceset)
    - [TAefosMCPPromptSet](#taefosmcppromptset)
@@ -39,7 +40,7 @@
 7. [Demos e Testes Unitários](#7-demos-e-testes-unitários)
    - [ErpMcpDemo (Console)](#erpmcpdemo-console)
    - [ErpMcpVisualDemo (VCL)](#erpmcpvisualdemo-vcl)
-   - [AefosComponentsTests (Suite com 36 Cenários)](#aefoscomponentstests-suite-com-36-cenários)
+   - [AefosComponentsTests (Suite com 37 Cenários)](#aefoscomponentstests-suite-com-37-cenários)
    - [Comandos de Compilação e Execução via Linha de Comando](#comandos-de-compilação-e-execução-via-linha-de-comando)
 8. [Licença — Incorporação em Produtos Comerciais e Fechados](#8-licença--incorporação-em-produtos-comerciais-e-fechados)
    - [O que a exceção cobre (o "Components Runtime")](#81-o-que-a-exceção-cobre-o-components-runtime)
@@ -427,6 +428,87 @@ O `TAefosMCPServer` fala simultaneamente a especificação legada **`2025-06-18`
 - **Código de acesso negado `-32010`**: no protocolo `2026-07-28`, recusas de autorização (`OnAuthorizeTool` ou `EAefosMCPError(-32002)`) retornam `-32010` (`AEFOS_MCP_ERR_ACCESS_DENIED`) em vez de `-32002`, e recurso não encontrado retorna `-32602` em vez de `-32003`.
 - **Sem sessão no `2026-07-28`**: como o protocolo `2026-07-28` não possui `Mcp-Session-Id`, o histórico de pré-requisitos (`mgkRequirePriorTool`) e as aprovações `"allow for this session"` são mantidos **por usuário autenticado** (`Principal`) — todos os clientes anônimos compartilham o mesmo contexto.
 - **O que NÃO implementamos da `2026-07-28`**: validação dos cabeçalhos `Mcp-Method` / `Mcp-Name`, assinaturas/escuta de recursos (`subscribe` / `listen`) e requisições do servidor para o cliente (MRTR / *elicitation* / *sampling* — o servidor nunca solicita entrada ao cliente).
+
+---
+
+### IIS e Apache (WebBroker)
+
+O `TAefosMCPServer` pode ser hospedado dentro do **IIS (ISAPI)** ou do **Apache 2.4** usando o adaptador WebBroker opcional (**somente Delphi**; suporte a Lazarus/FPC é planejado para o futuro).
+
+#### 1. Modo `mtkHosted` e o Adaptador WebBroker
+
+- Defina `TAefosMCPServer.TransportKind := mtkHosted`. Nesse modo, `Start` prepara ferramentas, usuários e OAuth sem abrir nenhum socket TCP próprio e cria o despachante HTTP em memória (`ProcessHttpRequest`).
+- **`GetEndpointUrl` e `InstallClientConfig`**: não se aplicam ao modo `mtkHosted` (permanecem inalterados), pois a URL pública é definida pelo site/virtual directory do IIS ou Apache.
+- **TLS**: o TLS é encerrado pelo IIS ou Apache. `Start` recusa `Tls.Enabled = True` quando `TransportKind = mtkHosted`.
+- **`MarshalToMainThread`**: deve ser `False` dentro de uma DLL (`IsLibrary = True`), pois IIS e Apache não possuem loop de mensagens de thread principal; `Start` recusa `MarshalToMainThread = True` em DLL. Em um executável standalone WebBroker (`.exe`), pode permanecer `True` se houver bombeamento de `CheckSynchronize`, mas `False` é o mais simples.
+- **Autenticação obrigatória**: como o servidor hospedado é alcançável pela rede, `Start` recusa iniciar sem `AuthToken`, `Users`, `OAuth` ou `OnAuthenticate` (a menos que `AllowUnauthenticatedNetwork := True`).
+- **Pacotes opcionais (Delphi)**:
+  - Runtime: `components\package\Delphi\Aefos.Components.WebBroker.dpk` (contém `Aefos.Comp.MCP.WebBroker` com `TAefosMCPWebBrokerDispatcher`).
+  - Designtime: `components\package\Delphi\dclAefosComponentsWebBroker.dpk` (registra `TAefosMCPWebBrokerDispatcher` na paleta **Aefos AI**).
+- Arraste `TAefosMCPWebBrokerDispatcher` para o `TWebModule` e ligue a propriedade `Server` ao `TAefosMCPServer`. Outras ações (`TWebActionItem`) do mesmo `TWebModule` continuam funcionando normalmente para caminhos que não pertencem ao MCP.
+- **Pool de módulos (ISAPI/Apache)**: o WebBroker cria e reutiliza várias instâncias de `TWebModule` por processo. **Não** chame `Server.Start` no `OnCreate` do `TWebModule` — mantenha uma única instância de `TAefosMCPServer` por processo, iniciada sob lock na primeira requisição e encerrada em `finalization`.
+
+#### 2. Demos Inclusos (`components\demos\MCP-WebBroker\`)
+
+- `Aefos.Demo.MCP.ServerModule.pas` / `.dfm`: `TDataModule` com `TAefosMCPServer` (`mtkHosted`) e `TAefosMCPToolSet`, instanciado e iniciado uma única vez por processo sob lock e encerrado em `finalization`.
+- `Aefos.Demo.MCP.WebModule.pas` / `.dfm`: módulo Web com `TAefosMCPWebBrokerDispatcher`, ligado ao servidor compartilhado de `ServerModule` no `OnCreate`.
+- `AefosMcpIsapi.dpr`: DLL ISAPI para IIS (`GetExtensionVersion`, `HttpExtensionProc`, `TerminateExtension`).
+- `AefosMcpApache.dpr`: módulo para Apache 2.4 (`aefos_mcp_module`, handler `aefos-mcp-handler`).
+- `AefosMcpStandalone.dpr`: executável de console com `TIdHTTPWebBrokerBridge` para testes locais sem IIS/Apache. O Indy recusa esquemas de `Authorization` diferentes de `Basic` a menos que `OnParseAuthentication` defina `VHandled := True` (o demo já faz isso) — qualquer projeto que hospede via `TIdHTTPWebBrokerBridge` precisa do mesmo manipulador.
+
+#### 3. Publicação no IIS (ISAPI)
+
+1. Habilite o recurso do Windows **ISAPI Extensions** (*Turn Windows features on or off* → *Internet Information Services* → *World Wide Web Services* → *Application Development Features* → *ISAPI Extensions*).
+2. No **IIS Manager**, configure o **Application Pool** com **No Managed Code** e **Enable 32-Bit Applications** = `True` se a DLL for Win32 (`False` para Win64) — a arquitetura do pool deve coincidir com a DLL compilada.
+3. No nível do servidor, abra **ISAPI and CGI Restrictions** e adicione o caminho completo de `AefosMcpIsapi.dll` como *Allowed*.
+4. No site/aplicação, abra **Handler Mappings** → *Edit Feature Permissions* → marque **Execute** (necessário para o manipulador nativo `ISAPI-dll`, sem criar um *Module Mapping*).
+5. Conceda permissão de leitura e execução na pasta da DLL para a identidade do pool (grupo `IIS_IUSRS`).
+6. O endereço final do endpoint será `http(s)://host/AefosMcpIsapi.dll/mcp`. Para substituir a DLL posteriormente, pare o **Application Pool** antes, pois o IIS mantém o arquivo bloqueado em memória.
+
+> **Requisições `Transfer-Encoding: chunked` no IIS:** adicione `Aefos.Comp.MCP.WebBroker.Isapi` ao `uses` do projeto ISAPI (essa unit não está incluída no pacote `Aefos.Components.WebBroker.dpk`); sem ela, requisições enviadas com `Transfer-Encoding: chunked` recebem `411 Length Required`.
+
+#### 4. Publicação no Apache 2.4
+
+No `httpd.conf` (usando a mesma arquitetura 32/64-bit do Apache):
+
+```apache
+LoadModule aefos_mcp_module "C:/caminho/para/AefosMcpApache.dll"
+<Location /mcp>
+    SetHandler aefos-mcp-handler
+</Location>
+```
+
+#### 5. Metadados OAuth na Raiz do Host
+
+Quando `OAuth.Enabled = True`, clientes MCP buscam `/.well-known/oauth-protected-resource/...` na **raiz do host**, mesmo que o módulo esteja montado em um subcaminho (ex.: `/api/AefosMcpIsapi.dll`).
+
+- **IIS (URL Rewrite em `web.config`)**: no ISAPI o módulo recebe o `PathInfo` após o nome da DLL, então encaminhe a rota com uma regra de rewrite:
+
+```xml
+<configuration>
+  <system.webServer>
+    <rewrite>
+      <rules>
+        <rule name="MCP OAuth Metadata" stopProcessing="true">
+          <match url="^\.well-known/oauth-protected-resource(.*)$" />
+          <action type="Rewrite" url="/api/AefosMcpIsapi.dll/.well-known/oauth-protected-resource{R:1}" />
+        </rule>
+      </rules>
+    </rewrite>
+  </system.webServer>
+</configuration>
+```
+
+- **Apache 2.4**: o Apache entrega ao módulo o `path_info` relativo à raiz do documento, então mapeie o caminho dos metadados diretamente para o handler do módulo (sem `mod_rewrite`):
+
+```apache
+<Location /mcp>
+    SetHandler aefos-mcp-handler
+</Location>
+<Location /.well-known/oauth-protected-resource>
+    SetHandler aefos-mcp-handler
+</Location>
+```
 
 ---
 
@@ -1514,11 +1596,11 @@ Demonstração interativa e visual rica para Delphi VCL:
   - Sem provedor de IA instalado o demo **continua abrindo e servindo MCP**: o chat
     avisa o que falta em uma linha, sem diálogo modal e sem exceção na tela.
 
-### AefosComponentsTests (Suite com 36 Cenários)
+### AefosComponentsTests (Suite com 37 Cenários)
 
 Suite completa de testes automatizados com cobertura rigorosa de regressão:
 - Localização: `components\tests\AefosComponentsTests.dpr`
-- 36 Cenários de teste integrados:
+- 37 Cenários de teste integrados:
   1. `Test 1`: Handshake, ping, unknown method, parse error...
   2. `Test 2`: TAefosMCPToolSet + validation + exceptions...
   3. `Test 3`: Component lifecycle safety (both destruction orders)...
@@ -1555,6 +1637,7 @@ Suite completa de testes automatizados com cobertura rigorosa de regressão:
   34. `Test 36`: Per-user scopes...
   35. `Test 37`: OAuth resource server...
   36. `Test 38`: HTTPS (Schannel)
+  37. `Test 39`: Hosted HTTP dispatch
 
 #### Totais Provados e Medidos em Teste
 

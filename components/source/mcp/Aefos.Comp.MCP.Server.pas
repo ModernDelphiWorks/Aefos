@@ -17,6 +17,7 @@ uses
   Aefos.Comp.MCP.Types,
   Aefos.Comp.MCP.Tls,
   Aefos.Comp.MCP.Engine,
+  Aefos.Comp.MCP.Http.Dispatch,
   Aefos.Comp.MCP.Transport.Http,
   Aefos.Comp.MCP.Transport.Stdio,
   Aefos.Comp.MCP.Provision;
@@ -143,6 +144,8 @@ type
     FEngine: TAefosMCPEngine;
     FCustomTransport: IAefosMCPTransport;
     FActiveTransport: IAefosMCPTransport;
+    FHostedProcessor: IAefosMCPHttpRequestProcessor;
+    FHostedLock: TCriticalSection;
     FBridgeObj: TObject;
     FBridgeKeepAlive: IInterface;
     FServerName: string;
@@ -243,6 +246,9 @@ type
     function ProcessFrame(const AFrame: string;
       const ARequest: TAefosMCPRequestContext): string; overload;
     function ProcessFrame(const AFrame: string): string; overload;
+    procedure ProcessHttpRequest(const ARequest: TAefosMCPHttpRequest;
+      out AResponse: TAefosMCPHttpResponse);
+    function HandlesHttpPath(const APath: string): Boolean;
     procedure SetCustomTransport(const ATransport: IAefosMCPTransport);
     function GetEndpointUrl: string;
     function BuildClientConfig(ATarget: TAefosMCPClientTarget;
@@ -586,6 +592,7 @@ begin
   FAllowUnauthenticatedNetwork := False;
   FUsers := TAefosMCPUserCollection.Create(Self);
   FUsersLock := TCriticalSection.Create;
+  FHostedLock := TCriticalSection.Create;
   FOAuth := TAefosMCPOAuthSettings.Create;
   FTls := TAefosMCPTlsSettings.Create;
   FTransportKind := mtkHttp;
@@ -634,6 +641,7 @@ begin
   FPermissionGuardIntf := nil;
   FCustomTransport := nil;
   FActiveTransport := nil;
+  FHostedProcessor := nil;
   FBridgeKeepAlive := nil;
   FTokenValidator := nil;
   FOAuthSnapshot.TokenValidator := nil;
@@ -641,6 +649,7 @@ begin
   FreeAndNil(FTls);
   FreeAndNil(FOAuth);
   FreeAndNil(FUsers);
+  FreeAndNil(FHostedLock);
   FreeAndNil(FUsersLock);
   FreeAndNil(FStdioArguments);
   inherited Destroy;
@@ -723,7 +732,14 @@ begin
   else if Assigned(FActiveTransport) then
     Result := FActiveTransport.IsRunning
   else
-    Result := False;
+  begin
+    FHostedLock.Enter;
+    try
+      Result := Assigned(FHostedProcessor);
+    finally
+      FHostedLock.Leave;
+    end;
+  end;
 end;
 
 procedure TAefosMCPServer.SetActive(AValue: Boolean);
@@ -774,11 +790,13 @@ procedure TAefosMCPServer.Start;
 var
   LHttp: TAefosMCPHttpTransport;
   LStdio: TAefosMCPStdioTransport;
+  LHosted: TAefosMCPHttpDispatcher;
   LTransport: IAefosMCPTransport;
   LAuth: IAefosMCPAuthenticator;
   LTlsProvider: IAefosMCPTlsProvider;
   LHasCertFile: Boolean;
   LHasCertThumb: Boolean;
+  LAlreadyHosted: Boolean;
 begin
   if csDesigning in ComponentState then
   begin
@@ -794,10 +812,52 @@ begin
     FActiveTransport := nil;
   end;
 
+  FHostedLock.Enter;
+  try
+    LAlreadyHosted := Assigned(FHostedProcessor);
+  finally
+    FHostedLock.Leave;
+  end;
+  if LAlreadyHosted then
+    Exit;
+
   ValidateRegisteredTools;
   ReloadUsers;
   ReloadOAuth;
   LHttp := nil;
+
+  if (not Assigned(FCustomTransport)) and (FTransportKind = mtkHosted) then
+  begin
+    if (FAuthToken = '') and (not HasEnabledUser) and (not FOAuth.Enabled) and
+       (not Assigned(FOnAuthenticate)) and (not FAllowUnauthenticatedNetwork) then
+    begin
+      raise EAefosMCPInsecureBinding.Create(
+        'Refusing to start unauthenticated MCP server in hosted mode. ' +
+        'Set AuthToken, configure Users, enable OAuth, assign OnAuthenticate, or set AllowUnauthenticatedNetwork to True.');
+    end;
+    if FTls.Enabled then
+      raise EAefosMCPError.Create(AEFOS_MCP_ERR_INVALID_PARAMS,
+        'TLS is handled by the host (IIS/Apache) when TransportKind is mtkHosted; set Tls.Enabled to False');
+    if IsLibrary and FMarshalToMainThread then
+      raise EAefosMCPError.Create(AEFOS_MCP_ERR_INVALID_PARAMS,
+        'MarshalToMainThread must be False when the server is hosted inside IIS or Apache (there is no main-thread message loop)');
+
+    LHosted := TAefosMCPHttpDispatcher.Create;
+    LHosted.EndpointPath := FEndpointPath;
+    LHosted.AllowedOrigins := FAllowedOrigins;
+    LHosted.SetFrameHandler(HandleTransportFrame);
+    LHosted.SetFrameStatusHandler(HandleTransportFrameStatus);
+    LHosted.SetAuthenticator(TAefosMCPServerBridge(FBridgeObj));
+
+    FHostedLock.Enter;
+    try
+      FHostedProcessor := LHosted;
+    finally
+      FHostedLock.Leave;
+    end;
+    FActive := True;
+    Exit;
+  end;
 
   if (not Assigned(FCustomTransport)) and (FTransportKind = mtkHttp) and
     (not IsLoopbackHost(FHost)) and (FAuthToken = '') and
@@ -882,6 +942,12 @@ begin
     finally
       FActiveTransport := nil;
     end;
+  end;
+  FHostedLock.Enter;
+  try
+    FHostedProcessor := nil;
+  finally
+    FHostedLock.Leave;
   end;
   FActive := False;
 end;
@@ -1689,6 +1755,59 @@ begin
   end;
 end;
 
+function MatchesOAuthMetadataPath(const APath: string;
+  const ASnap: TAefosMCPOAuthSnapshot): Boolean;
+begin
+  Result := ASnap.Enabled and
+    ((APath = ASnap.MetadataPath) or
+     (APath = '/.well-known/oauth-protected-resource'));
+end;
+
+function TAefosMCPServer.HandlesHttpPath(const APath: string): Boolean;
+var
+  LPath: string;
+  LExpectedPath: string;
+  LOAuthSnap: TAefosMCPOAuthSnapshot;
+begin
+  LPath := AefosMCPHttpStripQueryString(APath);
+  LExpectedPath := FEndpointPath;
+  if LExpectedPath = '' then
+    LExpectedPath := '/mcp';
+  if LPath = LExpectedPath then
+    Exit(True);
+
+  FUsersLock.Enter;
+  try
+    LOAuthSnap := FOAuthSnapshot;
+  finally
+    FUsersLock.Leave;
+  end;
+  Result := MatchesOAuthMetadataPath(LPath, LOAuthSnap);
+end;
+
+procedure TAefosMCPServer.ProcessHttpRequest(const ARequest: TAefosMCPHttpRequest;
+  out AResponse: TAefosMCPHttpResponse);
+var
+  LProcessor: IAefosMCPHttpRequestProcessor;
+begin
+  FHostedLock.Enter;
+  try
+    LProcessor := FHostedProcessor;
+  finally
+    FHostedLock.Leave;
+  end;
+
+  if Assigned(LProcessor) then
+    LProcessor.Process(ARequest, AResponse)
+  else
+  begin
+    AResponse.StatusCode := 503;
+    AResponse.ContentType := 'application/json';
+    AResponse.Body := '{"error":"MCP server not started"}';
+    SetLength(AResponse.Headers, 0);
+  end;
+end;
+
 function TAefosMCPServer.DoTryGetResourceMetadata(const APath: string;
   out AJson: string): Boolean;
 var
@@ -1707,11 +1826,7 @@ begin
     FUsersLock.Leave;
   end;
 
-  if not LOAuthSnap.Enabled then
-    Exit(False);
-
-  if (APath <> LOAuthSnap.MetadataPath) and
-     (APath <> '/.well-known/oauth-protected-resource') then
+  if not MatchesOAuthMetadataPath(APath, LOAuthSnap) then
     Exit(False);
 
   LRoot := TJSONObject.Create;

@@ -26,6 +26,7 @@ uses
   Aefos.Comp.MCP.Tls,
   Aefos.Comp.MCP.Tls.Schannel,
   Aefos.Comp.MCP.Engine,
+  Aefos.Comp.MCP.Http.Dispatch,
   Aefos.Comp.MCP.Transport.Http,
   Aefos.Comp.MCP.Transport.Stdio,
   Aefos.Comp.MCP.Provision,
@@ -13754,9 +13755,336 @@ begin
     '38: no private key left in the user key store');
 end;
 
+function FindRespHeader(const AResp: TAefosMCPHttpResponse;
+  const AName: string): string;
+var
+  LIdx: Integer;
+begin
+  Result := '';
+  for LIdx := 0 to Length(AResp.Headers) - 1 do
+  begin
+    if SameText(AResp.Headers[LIdx].Name, AName) then
+      Exit(AResp.Headers[LIdx].Value);
+  end;
+end;
+
+function MakeHostedPost(const APath, ABody: string): TAefosMCPHttpRequest;
+begin
+  Result.Method := 'POST';
+  Result.Path := APath;
+  Result.Body := ABody;
+  Result.RemoteAddress := '127.0.0.1';
+  Result.BearerToken := '';
+  Result.ApiKey := '';
+  Result.SessionId := '';
+  Result.Origin := '';
+  Result.ProtocolVersionHeader := '';
+end;
+
+type
+  TTest39WorkerThread = class(TThread)
+  private
+    FServer: TAefosMCPServer;
+    FWorkerIndex: Integer;
+    FToken: string;
+    FAllOk: Boolean;
+  protected
+    procedure Execute; override;
+  public
+    constructor Create(AServer: TAefosMCPServer; AWorkerIndex: Integer;
+      const AToken: string);
+    property AllOk: Boolean read FAllOk;
+  end;
+
+constructor TTest39WorkerThread.Create(AServer: TAefosMCPServer;
+  AWorkerIndex: Integer; const AToken: string);
+begin
+  FServer := AServer;
+  FWorkerIndex := AWorkerIndex;
+  FToken := AToken;
+  FAllOk := False;
+  inherited Create(False);
+end;
+
+procedure TTest39WorkerThread.Execute;
+var
+  LI: Integer;
+  LReq: TAefosMCPHttpRequest;
+  LResp: TAefosMCPHttpResponse;
+  LExpected: string;
+  LJsonVal: TJSONValue;
+  LText: string;
+begin
+  FAllOk := True;
+  for LI := 1 to 25 do
+  begin
+    LExpected := Format('w%d-n%d', [FWorkerIndex, LI]);
+    LReq := MakeHostedPost('/mcp',
+      Format('{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"echo","arguments":{"msg":"%s"}}}',
+        [LI, LExpected]));
+    LReq.BearerToken := FToken;
+    FServer.ProcessHttpRequest(LReq, LResp);
+    if LResp.StatusCode <> 200 then
+    begin
+      FAllOk := False;
+      Exit;
+    end;
+    LJsonVal := TJSONObject.ParseJSONValue(LResp.Body);
+    try
+      if not (LJsonVal is TJSONObject) then
+      begin
+        FAllOk := False;
+        Exit;
+      end;
+      LText := ExtractFirstTextContent(LResp.Body);
+      if LText <> LExpected then
+      begin
+        FAllOk := False;
+        Exit;
+      end;
+    finally
+      LJsonVal.Free;
+    end;
+  end;
+end;
+
+procedure Test39_HttpDispatch;
+var
+  LServer: TAefosMCPServer;
+  LToolSet: TAefosMCPToolSet;
+  LToolItem: TAefosMCPToolItem;
+  LHost: TTestHttpsHost;
+  LReq: TAefosMCPHttpRequest;
+  LResp: TAefosMCPHttpResponse;
+  LJsonVal: TJSONValue;
+  LStr: string;
+  LRaisedInsecure: Boolean;
+  LRaisedTls: Boolean;
+  LValidatorObj: TTestOAuthValidator;
+  LValidatorIntf: IAefosMCPTokenValidator;
+  LOAuthHost: TTestOAuthHost;
+  LThreads: array[0..3] of TTest39WorkerThread;
+  LIdx: Integer;
+  LResourceUri: string;
+begin
+  WriteLn('Test 39: Hosted HTTP dispatch...');
+
+  // AefosMCPHttpApplyHeader
+  LReq := MakeHostedPost('/mcp', '');
+  AefosMCPHttpApplyHeader(LReq, 'authorization', '  bearer  tok-abc  ');
+  AssertEquals('tok-abc', LReq.BearerToken, '39: ApplyHeader case-insensitive + bearer + trim');
+  AefosMCPHttpApplyHeader(LReq, 'x-api-key', '  key-123  ');
+  AssertEquals('key-123', LReq.ApiKey, '39: ApplyHeader X-API-Key');
+  AefosMCPHttpApplyHeader(LReq, 'mcp-session-id', '  sess-1  ');
+  AssertEquals('sess-1', LReq.SessionId, '39: ApplyHeader Mcp-Session-Id');
+  AefosMCPHttpApplyHeader(LReq, 'origin', '  https://app.example.com  ');
+  AssertEquals('https://app.example.com', LReq.Origin, '39: ApplyHeader Origin');
+  AefosMCPHttpApplyHeader(LReq, 'mcp-protocol-version', '  2026-07-28  ');
+  AssertEquals('2026-07-28', LReq.ProtocolVersionHeader, '39: ApplyHeader MCP-Protocol-Version');
+
+  LHost := TTestHttpsHost.Create;
+  LToolSet := TAefosMCPToolSet.Create(nil);
+  LServer := TAefosMCPServer.Create(nil);
+  try
+    LServer.TransportKind := mtkHosted;
+    LServer.MarshalToMainThread := False;
+    LServer.EndpointPath := '/mcp';
+    LServer.AllowedOrigins := 'https://allowed.example.com';
+
+    // Not started -> 503 JSON, no exception
+    LReq := MakeHostedPost('/mcp', '{"jsonrpc":"2.0","id":1,"method":"ping"}');
+    LServer.ProcessHttpRequest(LReq, LResp);
+    AssertEqualsInt(503, LResp.StatusCode, '39: not started returns 503');
+    AssertEquals('{"error":"MCP server not started"}', LResp.Body, '39: not started body');
+
+    // Start refusals: no auth
+    LRaisedInsecure := False;
+    try
+      LServer.Start;
+    except
+      on E: EAefosMCPInsecureBinding do
+        LRaisedInsecure := True;
+    end;
+    AssertTrue(LRaisedInsecure, '39: Start refuses unauthenticated hosted server');
+
+    // Start refusals: TLS enabled
+    LServer.AuthToken := 'secret-39';
+    LServer.Tls.Enabled := True;
+    LRaisedTls := False;
+    try
+      LServer.Start;
+    except
+      on E: EAefosMCPError do
+        LRaisedTls := E.Code = AEFOS_MCP_ERR_INVALID_PARAMS;
+    end;
+    AssertTrue(LRaisedTls, '39: Start refuses Tls.Enabled in mtkHosted');
+    LServer.Tls.Enabled := False;
+
+    LToolSet.Server := LServer;
+    LToolItem := LToolSet.Tools.Add;
+    LToolItem.Name := 'echo';
+    LToolItem.Params.Add.Name := 'msg';
+    LToolItem.OnExecute := LHost.OnEchoTool;
+
+    LServer.Start;
+    AssertTrue(LServer.Active, '39: server Active after hosted Start');
+    AssertTrue(LServer.HandlesHttpPath('/mcp'), '39: HandlesHttpPath endpoint True');
+    AssertTrue(not LServer.HandlesHttpPath('/other'), '39: HandlesHttpPath other False');
+
+    // AuthToken checks
+    LReq := MakeHostedPost('/mcp', '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}');
+    LServer.ProcessHttpRequest(LReq, LResp);
+    AssertEqualsInt(401, LResp.StatusCode, '39: missing auth returns 401');
+    AssertEquals('Bearer', FindRespHeader(LResp, 'WWW-Authenticate'), '39: 401 WWW-Authenticate');
+
+    // X-API-Key works
+    LReq.ApiKey := 'secret-39';
+    LServer.ProcessHttpRequest(LReq, LResp);
+    AssertEqualsInt(200, LResp.StatusCode, '39: X-API-Key 200');
+    AssertTrue(FindRespHeader(LResp, 'Mcp-Session-Id') <> '', '39: legacy request gets Mcp-Session-Id');
+    LJsonVal := TJSONObject.ParseJSONValue(LResp.Body);
+    try
+      AssertTrue(LJsonVal is TJSONObject, '39: initialize response is JSON');
+    finally
+      LJsonVal.Free;
+    end;
+
+    // Modern protocol version header -> no Mcp-Session-Id
+    LReq := MakeHostedPost('/mcp', '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"' +
+      AEFOS_MCP_PROTOCOL_VERSION_2026 + '","io.modelcontextprotocol/clientCapabilities":{}}}}');
+    LReq.BearerToken := 'secret-39';
+    LReq.ProtocolVersionHeader := AEFOS_MCP_PROTOCOL_VERSION_2026;
+    LServer.ProcessHttpRequest(LReq, LResp);
+    AssertEqualsInt(200, LResp.StatusCode, '39: tools/list modern 200');
+    AssertEquals('', FindRespHeader(LResp, 'Mcp-Session-Id'), '39: modern request gets no Mcp-Session-Id');
+    AssertEquals('echo', ExtractToolNamesCsv(LResp.Body), '39: tools/list contains echo');
+
+    // Notification -> 202 empty body
+    LReq := MakeHostedPost('/mcp', '{"jsonrpc":"2.0","method":"notifications/initialized"}');
+    LReq.BearerToken := 'secret-39';
+    LServer.ProcessHttpRequest(LReq, LResp);
+    AssertEqualsInt(202, LResp.StatusCode, '39: notification 202');
+    AssertEquals('', LResp.Body, '39: notification empty body');
+
+    // Empty body -> 400
+    LReq := MakeHostedPost('/mcp', '   ');
+    LReq.BearerToken := 'secret-39';
+    LServer.ProcessHttpRequest(LReq, LResp);
+    AssertEqualsInt(400, LResp.StatusCode, '39: empty body 400');
+
+    // Wrong path -> 404
+    LReq := MakeHostedPost('/wrong', '{}');
+    LServer.ProcessHttpRequest(LReq, LResp);
+    AssertEqualsInt(404, LResp.StatusCode, '39: wrong path 404');
+
+    // GET on endpoint -> 405 with Allow
+    LReq := MakeHostedPost('/mcp', '');
+    LReq.Method := 'GET';
+    LServer.ProcessHttpRequest(LReq, LResp);
+    AssertEqualsInt(405, LResp.StatusCode, '39: GET 405');
+    AssertEquals('POST, OPTIONS', FindRespHeader(LResp, 'Allow'), '39: 405 Allow header');
+
+    // OPTIONS allowed Origin -> 204 with CORS
+    LReq := MakeHostedPost('/mcp', '');
+    LReq.Method := 'OPTIONS';
+    LReq.Origin := 'https://allowed.example.com';
+    LServer.ProcessHttpRequest(LReq, LResp);
+    AssertEqualsInt(204, LResp.StatusCode, '39: OPTIONS allowed origin 204');
+    AssertEquals('https://allowed.example.com', FindRespHeader(LResp, 'Access-Control-Allow-Origin'), '39: CORS Allow-Origin');
+    AssertTrue(FindRespHeader(LResp, 'Access-Control-Allow-Methods') <> '', '39: CORS Allow-Methods');
+
+    // Disallowed Origin -> 403
+    LReq.Origin := 'https://evil.example.com';
+    LServer.ProcessHttpRequest(LReq, LResp);
+    AssertEqualsInt(403, LResp.StatusCode, '39: disallowed origin 403');
+
+    // 4 threads x 25 calls in parallel
+    for LIdx := 0 to 3 do
+      LThreads[LIdx] := TTest39WorkerThread.Create(LServer, LIdx, 'secret-39');
+    for LIdx := 0 to 3 do
+    begin
+      LThreads[LIdx].WaitFor;
+      AssertTrue(LThreads[LIdx].AllOk, Format('39: parallel worker %d all 25 calls ok', [LIdx]));
+      LThreads[LIdx].Free;
+    end;
+
+    // After Stop -> 503
+    LServer.Stop;
+    AssertTrue(not LServer.Active, '39: server not Active after Stop');
+    LReq := MakeHostedPost('/mcp', '{"jsonrpc":"2.0","id":3,"method":"ping"}');
+    LReq.BearerToken := 'secret-39';
+    LServer.ProcessHttpRequest(LReq, LResp);
+    AssertEqualsInt(503, LResp.StatusCode, '39: after Stop returns 503');
+
+    // OAuth in hosted mode
+    LResourceUri := 'https://erp.example.com/mcp';
+    LOAuthHost := TTestOAuthHost.Create;
+    LValidatorObj := TTestOAuthValidator.Create;
+    LValidatorIntf := LValidatorObj;
+    try
+      LOAuthHost.FixedNow := 1700000000;
+      LValidatorObj.AddToken('tok-no-scope', 'alice', 'https://auth.example.com',
+        [LResourceUri], 'mcp:read', 1700000300, 0);
+
+      LServer.AuthToken := '';
+      LServer.UnixTimeProvider := LOAuthHost.GetNow;
+      LServer.TokenValidator := LValidatorIntf;
+      LServer.OAuth.Enabled := True;
+      LServer.OAuth.ResourceUri := LResourceUri;
+      LServer.OAuth.AuthorizationServers.Add('https://auth.example.com');
+      LServer.OAuth.RequiredScopes := 'mcp:use';
+      LServer.OAuth.ExpectedIssuer := 'https://auth.example.com';
+
+      LServer.Start;
+      try
+        AssertTrue(LServer.HandlesHttpPath('/.well-known/oauth-protected-resource/mcp'),
+          '39: HandlesHttpPath metadata True when OAuth on');
+
+        LReq := MakeHostedPost('/.well-known/oauth-protected-resource/mcp', '');
+        LReq.Method := 'GET';
+        LServer.ProcessHttpRequest(LReq, LResp);
+        AssertEqualsInt(200, LResp.StatusCode, '39: OAuth metadata GET 200');
+        LJsonVal := TJSONObject.ParseJSONValue(LResp.Body);
+        try
+          AssertTrue((LJsonVal is TJSONObject) and
+            TJSONObject(LJsonVal).TryGetString('resource', LStr) and
+            (LStr = LResourceUri), '39: OAuth metadata JSON resource');
+        finally
+          LJsonVal.Free;
+        end;
+
+        // No token -> 401 with resource_metadata
+        LReq := MakeHostedPost('/mcp', '{"jsonrpc":"2.0","id":10,"method":"tools/list"}');
+        LServer.ProcessHttpRequest(LReq, LResp);
+        AssertEqualsInt(401, LResp.StatusCode, '39: OAuth no token 401');
+        AssertTrue(Pos('resource_metadata=', FindRespHeader(LResp, 'WWW-Authenticate')) > 0,
+          '39: OAuth 401 carries resource_metadata');
+
+        // Missing required scope -> 403 insufficient_scope
+        LReq.BearerToken := 'tok-no-scope';
+        LServer.ProcessHttpRequest(LReq, LResp);
+        AssertEqualsInt(403, LResp.StatusCode, '39: OAuth missing scope 403');
+        AssertTrue(Pos('insufficient_scope', FindRespHeader(LResp, 'WWW-Authenticate')) > 0,
+          '39: OAuth 403 carries insufficient_scope');
+      finally
+        LServer.Stop;
+      end;
+    finally
+      LServer.TokenValidator := nil;
+      LServer.UnixTimeProvider := nil;
+      LValidatorIntf := nil;
+      LOAuthHost.Free;
+    end;
+  finally
+    LToolSet.Free;
+    LServer.Free;
+    LHost.Free;
+  end;
+end;
+
 function TestCaseCount: Integer;
 begin
-  Result := 36;
+  Result := 37;
 end;
 
 function TestCaseName(const AIndex: Integer): string;
@@ -13798,6 +14126,7 @@ begin
     33: Result := 'Test 36: Per-user scopes...';
     34: Result := 'Test 37: OAuth resource server...';
     35: Result := 'Test 38: HTTPS (Schannel)';
+    36: Result := 'Test 39: Hosted HTTP dispatch';
   else
     Result := '';
   end;
@@ -13842,6 +14171,7 @@ begin
     33: Result := Test36_Scopes;
     34: Result := Test37_OAuth;
     35: Result := Test38_Https;
+    36: Result := Test39_HttpDispatch;
   else
     Result := nil;
   end;

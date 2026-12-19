@@ -42,6 +42,11 @@ resources too.** Refused static or template resource reads return `-32002`
 
 ### Added
 
+- Components Suite: **Per-tool result cache** (`CacheTtlSeconds`, fluent `.Cache`,
+  `[MCPCache]`, `IAefosMCPToolCache`, `ToolCacheMaxEntries`, `ClearToolCache`,
+  `InvalidateToolCache`) with canonical argument keys, principal isolation,
+  post-authorization lookup, `Test43_ToolResultCache`, and attribute tests.
+
 - Components Suite: **`TAefosMCPClient`** (`Aefos.Comp.MCP.Client`, registered on
   the `Aefos AI` palette) for consuming external MCP `2025-06-18` servers over
   Streamable HTTP (`mctHttp`, JSON + SSE) and `stdio` (`mctStdio`), with

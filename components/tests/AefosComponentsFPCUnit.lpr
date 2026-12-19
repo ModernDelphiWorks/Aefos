@@ -56,6 +56,7 @@ type
     procedure Case40_ChunkedBodies;
     procedure Case41_McpApps;
     procedure Case42_McpClientHttp;
+    procedure Case43_ToolResultCache;
   end;
 
 procedure TAefosComponentsTestCase.RunCase(const AIndex: Integer);
@@ -272,6 +273,11 @@ end;
 procedure TAefosComponentsTestCase.Case42_McpClientHttp;
 begin
   RunCase(39);
+end;
+
+procedure TAefosComponentsTestCase.Case43_ToolResultCache;
+begin
+  RunCase(40);
 end;
 
 var

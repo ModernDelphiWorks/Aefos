@@ -40,6 +40,7 @@ type
     function Scopes(const AScopes: string): IAefosMCPToolBuilder;
     function Ui(const AResourceUri: string): IAefosMCPToolBuilder;
     function UiVisibility(AVisibility: TAefosMCPUiVisibility): IAefosMCPToolBuilder;
+    function Cache(ASeconds: Integer): IAefosMCPToolBuilder;
   end;
 
   IAefosMCPParamBuilder = interface
@@ -84,6 +85,7 @@ type
     function EndObject: IAefosMCPParamBuilder;
     function Ui(const AResourceUri: string): IAefosMCPToolBuilder;
     function UiVisibility(AVisibility: TAefosMCPUiVisibility): IAefosMCPToolBuilder;
+    function Cache(ASeconds: Integer): IAefosMCPToolBuilder;
   end;
 
 function CreateMCPFluent(AToolSet: TComponent): IAefosMCPToolBuilder;
@@ -143,6 +145,7 @@ type
     function Scopes(const AScopes: string): IAefosMCPToolBuilder;
     function Ui(const AResourceUri: string): IAefosMCPToolBuilder;
     function UiVisibility(AVisibility: TAefosMCPUiVisibility): IAefosMCPToolBuilder;
+    function Cache(ASeconds: Integer): IAefosMCPToolBuilder;
   end;
 
   TAefosMCPParamBuilder = class(TInterfacedObject, IAefosMCPParamBuilder)
@@ -194,6 +197,7 @@ type
     function EndObject: IAefosMCPParamBuilder;
     function Ui(const AResourceUri: string): IAefosMCPToolBuilder;
     function UiVisibility(AVisibility: TAefosMCPUiVisibility): IAefosMCPToolBuilder;
+    function Cache(ASeconds: Integer): IAefosMCPToolBuilder;
   end;
 
 { TAefosMCPToolBuilder }
@@ -277,6 +281,17 @@ begin
   if AVisibility = [] then
     raise EAefosMCPFluentError.Create('UI visibility cannot be empty');
   FCurrentTool.UiVisibility := AVisibility;
+  Result := Self;
+end;
+
+function TAefosMCPToolBuilder.Cache(ASeconds: Integer): IAefosMCPToolBuilder;
+begin
+  if not Assigned(FCurrentTool) then
+    raise EAefosMCPFluentError.Create('Cannot set Cache: no tool has been added yet. Call Add first.');
+  if ASeconds <= 0 then
+    raise EAefosMCPFluentError.CreateFmt(
+      'Cache TTL must be greater than 0 seconds (got %d)', [ASeconds]);
+  FCurrentTool.CacheTtlSeconds := ASeconds;
   Result := Self;
 end;
 
@@ -657,6 +672,11 @@ end;
 function TAefosMCPParamBuilder.UiVisibility(AVisibility: TAefosMCPUiVisibility): IAefosMCPToolBuilder;
 begin
   Result := FToolBuilder.UiVisibility(AVisibility);
+end;
+
+function TAefosMCPParamBuilder.Cache(ASeconds: Integer): IAefosMCPToolBuilder;
+begin
+  Result := FToolBuilder.Cache(ASeconds);
 end;
 
 function CreateMCPFluent(AToolSet: TComponent): IAefosMCPToolBuilder;

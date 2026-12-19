@@ -75,6 +75,14 @@ type
     property HasVisibility: Boolean read FHasVisibility;
   end;
 
+  MCPCacheAttribute = class(TCustomAttribute)
+  private
+    FSeconds: Integer;
+  public
+    constructor Create(ASeconds: Integer);
+    property Seconds: Integer read FSeconds;
+  end;
+
   MCPParamAttribute = class(TCustomAttribute)
   private
     FName: string;
@@ -205,6 +213,7 @@ type
     RequiredScopes: string;
     UiResourceUri: string;
     UiVisibility: TAefosMCPUiVisibility;
+    CacheTtlSeconds: Integer;
     Params: TObjectList<TAttrParamSpec>;
     ReturnSpec: TAttrTypeSpec;
     constructor Create;
@@ -1249,6 +1258,12 @@ begin
   FHasVisibility := True;
 end;
 
+constructor MCPCacheAttribute.Create(ASeconds: Integer);
+begin
+  inherited Create;
+  FSeconds := ASeconds;
+end;
+
 constructor MCPParamAttribute.Create(const ADescription: string);
 begin
   inherited Create;
@@ -1396,7 +1411,7 @@ begin
     LAttr := AAttrs[LIdx];
     if (LAttr is MCPTitleAttribute) or (LAttr is MCPIdempotentAttribute) or
        (LAttr is MCPClosedWorldAttribute) or (LAttr is MCPScopesAttribute) or
-       (LAttr is MCPUiAttribute) then
+       (LAttr is MCPUiAttribute) or (LAttr is MCPCacheAttribute) then
       Exit(LAttr.ClassName);
   end;
 end;
@@ -1438,12 +1453,15 @@ var
   LToolCount: Integer;
   LUiAttr: MCPUiAttribute;
   LUiCount: Integer;
+  LCacheAttr: MCPCacheAttribute;
+  LCacheCount: Integer;
   LTitle: string;
   LIdempotent: Boolean;
   LOpenWorld: Boolean;
   LScopes: string;
   LUiUri: string;
   LUiVisibility: TAefosMCPUiVisibility;
+  LCacheSeconds: Integer;
   LIdx: Integer;
   LAttr: TCustomAttribute;
   LOrphanAttr: string;
@@ -1470,12 +1488,15 @@ begin
   LToolCount := 0;
   LUiAttr := nil;
   LUiCount := 0;
+  LCacheAttr := nil;
+  LCacheCount := 0;
   LTitle := '';
   LIdempotent := False;
   LOpenWorld := True;
   LScopes := '';
   LUiUri := '';
   LUiVisibility := [muvModel, muvApp];
+  LCacheSeconds := 0;
 
   for LIdx := 0 to High(LAttrs) do
   begin
@@ -1499,6 +1520,12 @@ begin
       Inc(LUiCount);
       if LUiAttr = nil then
         LUiAttr := MCPUiAttribute(LAttr);
+    end
+    else if LAttr is MCPCacheAttribute then
+    begin
+      Inc(LCacheCount);
+      if LCacheAttr = nil then
+        LCacheAttr := MCPCacheAttribute(LAttr);
     end;
   end;
 
@@ -1510,6 +1537,11 @@ begin
   if LUiCount > 1 then
     raise EAefosMCPAttributeError.CreateFmt(
       '%s.%s: multiple MCPUi attributes are not allowed on the same method',
+      [AClassName, AMethod.Name]);
+
+  if LCacheCount > 1 then
+    raise EAefosMCPAttributeError.CreateFmt(
+      '%s.%s: multiple MCPCache attributes are not allowed on the same method',
       [AClassName, AMethod.Name]);
 
   LRttiParams := AMethod.GetParameters;
@@ -1579,6 +1611,15 @@ begin
       LUiVisibility := [muvModel, muvApp];
   end;
 
+  if Assigned(LCacheAttr) then
+  begin
+    if LCacheAttr.Seconds <= 0 then
+      raise EAefosMCPAttributeError.CreateFmt(
+        '%s.%s: MCPCache TTL must be greater than 0 seconds (got %d)',
+        [AClassName, AMethod.Name, LCacheAttr.Seconds]);
+    LCacheSeconds := LCacheAttr.Seconds;
+  end;
+
   LSpec := TAttrMethodSpec.Create;
   LExposedNames := TList<string>.Create;
   try
@@ -1592,6 +1633,7 @@ begin
     LSpec.RequiredScopes := LScopes;
     LSpec.UiResourceUri := LUiUri;
     LSpec.UiVisibility := LUiVisibility;
+    LSpec.CacheTtlSeconds := LCacheSeconds;
 
     LContextCount := 0;
     for LIdx := 0 to High(LRttiParams) do
@@ -1968,6 +2010,7 @@ begin
             LToolItem.RequiredScopes := LSpec.RequiredScopes;
             LToolItem.UiResourceUri := LSpec.UiResourceUri;
             LToolItem.UiVisibility := LSpec.UiVisibility;
+            LToolItem.CacheTtlSeconds := LSpec.CacheTtlSeconds;
             LToolItem.Enabled := True;
             LToolItem.Fluent := True;
             LToolItem.OnExecute := LBinder.Execute;

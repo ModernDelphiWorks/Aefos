@@ -19,7 +19,7 @@ uses
   Aefos.Comp.AI.DataSet, Aefos.Comp.MCP.Transport.Stdio, 
   Aefos.Comp.MCP.Prompts, Aefos.Comp.MCP.Tls, Aefos.Comp.MCP.Tls.Schannel, 
   Aefos.Comp.MCP.Http.Dispatch, Aefos.Comp.MCP.Guards.Permission, 
-  Aefos.Comp.MCP.Client;
+  Aefos.Comp.MCP.Client, Aefos.Comp.MCP.Metrics;
 
 implementation
 

@@ -16,6 +16,7 @@ uses
   Aefos.Compat.Json,
   Aefos.Comp.MCP.Types,
   Aefos.Comp.MCP.Tls,
+  Aefos.Comp.MCP.Metrics,
   Aefos.Comp.MCP.Engine,
   Aefos.Comp.MCP.Http.Dispatch,
   Aefos.Comp.MCP.Transport.Http,
@@ -154,6 +155,9 @@ type
     FCacheTtlMs: Integer;
     FCachePublic: Boolean;
     FToolCacheMaxEntries: Integer;
+    FMetricsEnabled: Boolean;
+    FMetricsPath: string;
+    FMetricsToken: string;
     FHost: string;
     FPort: Word;
     FEndpointPath: string;
@@ -199,6 +203,11 @@ type
     procedure SetCacheTtlMs(AValue: Integer);
     procedure SetCachePublic(AValue: Boolean);
     procedure SetToolCacheMaxEntries(AValue: Integer);
+    procedure SetMetricsEnabled(AValue: Boolean);
+    function GetMetrics: TAefosMCPMetrics;
+    procedure ValidateMetrics;
+    function DoTryHandleMetricsRequest(const APath, AMethod, AOrigin, ABearerToken: string;
+      out AStatusCode: Integer; out AContentType, ABody, AAllow, AWwwAuthenticate: string): Boolean;
     procedure SetHost(const AValue: string);
     procedure SetPort(AValue: Word);
     procedure SetEndpointPath(const AValue: string);
@@ -260,6 +269,7 @@ type
     function InstallClientConfig(ATarget: TAefosMCPClientTarget;
       const AKeyName: string = ''; const ACustomFilePath: string = ''): string;
     property Engine: TAefosMCPEngine read FEngine;
+    property Metrics: TAefosMCPMetrics read GetMetrics;
     property TokenValidator: IAefosMCPTokenValidator read FTokenValidator write FTokenValidator;
     property UnixTimeProvider: TAefosMCPUnixTimeFunc read FUnixTimeProvider write FUnixTimeProvider;
     property TlsProvider: IAefosMCPTlsProvider read FTlsProvider write FTlsProvider;
@@ -270,6 +280,9 @@ type
     property CacheTtlMs: Integer read FCacheTtlMs write SetCacheTtlMs default 0;
     property CachePublic: Boolean read FCachePublic write SetCachePublic default False;
     property ToolCacheMaxEntries: Integer read FToolCacheMaxEntries write SetToolCacheMaxEntries default 1000;
+    property MetricsEnabled: Boolean read FMetricsEnabled write SetMetricsEnabled default False;
+    property MetricsPath: string read FMetricsPath write FMetricsPath;
+    property MetricsToken: string read FMetricsToken write FMetricsToken;
     property Host: string read FHost write SetHost;
     property Port: Word read FPort write SetPort default 8765;
     property EndpointPath: string read FEndpointPath write SetEndpointPath;
@@ -302,6 +315,7 @@ type
   TAefosMCPServerBridge = class(TInterfacedObject,
     IAefosMCPAuthenticator, IAefosMCPAuthenticatorEx,
     IAefosMCPHttpAuthenticator, IAefosMCPResourceMetadataProvider,
+    IAefosMCPMetricsEndpointProvider,
     IAefosMCPAuthorizer, IAefosMCPAuditSink)
   private
     FServer: TAefosMCPServer;
@@ -313,6 +327,8 @@ type
     function AuthenticateHttp(const ARequest: TAefosMCPRequestContext;
       out APrincipal, AScopes, AChallenge: string; out AHttpStatus: Integer): Boolean;
     function TryGetResourceMetadata(const APath: string; out AJson: string): Boolean;
+    function TryHandleMetricsRequest(const APath, AMethod, AOrigin, ABearerToken: string;
+      out AStatusCode: Integer; out AContentType, ABody, AAllow, AWwwAuthenticate: string): Boolean;
     function AuthorizeTool(const AToolName: string; const AContext: IAefosMCPToolContext; out AReason: string): Boolean;
     procedure RecordCall(const AEntry: TAefosMCPAuditEntry);
   end;
@@ -417,6 +433,17 @@ begin
     AJson := '';
     Result := False;
   end;
+end;
+
+function TAefosMCPServerBridge.TryHandleMetricsRequest(const APath, AMethod,
+  AOrigin, ABearerToken: string; out AStatusCode: Integer; out AContentType,
+  ABody, AAllow, AWwwAuthenticate: string): Boolean;
+begin
+  if Assigned(FServer) then
+    Result := FServer.DoTryHandleMetricsRequest(APath, AMethod, AOrigin,
+      ABearerToken, AStatusCode, AContentType, ABody, AAllow, AWwwAuthenticate)
+  else
+    Result := False;
 end;
 
 function TAefosMCPServerBridge.AuthorizeTool(const AToolName: string;
@@ -590,6 +617,9 @@ begin
   FCacheTtlMs := 0;
   FCachePublic := False;
   FToolCacheMaxEntries := 1000;
+  FMetricsEnabled := False;
+  FMetricsPath := '';
+  FMetricsToken := '';
   FHost := '127.0.0.1';
   FPort := 8765;
   FEndpointPath := '/mcp';
@@ -714,6 +744,49 @@ begin
   FToolCacheMaxEntries := AValue;
   if Assigned(FEngine) then
     FEngine.ToolCacheMaxEntries := AValue;
+end;
+
+procedure TAefosMCPServer.SetMetricsEnabled(AValue: Boolean);
+begin
+  FMetricsEnabled := AValue;
+  if Assigned(FEngine) then
+    FEngine.MetricsEnabled := AValue;
+end;
+
+function TAefosMCPServer.GetMetrics: TAefosMCPMetrics;
+begin
+  Result := FEngine.Metrics;
+end;
+
+procedure TAefosMCPServer.ValidateMetrics;
+var
+  LTrimPath: string;
+  LEndpoint: string;
+begin
+  if (FMetricsToken <> '') and (FAuthToken <> '') and
+     ConstantTimeEquals(FMetricsToken, FAuthToken) then
+    raise EAefosMCPError.Create(AEFOS_MCP_ERR_INVALID_PARAMS,
+      'MetricsToken must not be equal to AuthToken');
+
+  LTrimPath := Trim(FMetricsPath);
+  if LTrimPath <> '' then
+  begin
+    if not FMetricsEnabled then
+      raise EAefosMCPError.Create(AEFOS_MCP_ERR_INVALID_PARAMS,
+        'MetricsPath cannot be set when MetricsEnabled is False');
+    if LTrimPath[1] <> '/' then
+      raise EAefosMCPError.Create(AEFOS_MCP_ERR_INVALID_PARAMS,
+        'MetricsPath must start with "/"');
+    LEndpoint := Trim(FEndpointPath);
+    if LEndpoint = '' then
+      LEndpoint := '/mcp';
+    if LTrimPath = LEndpoint then
+      raise EAefosMCPError.Create(AEFOS_MCP_ERR_INVALID_PARAMS,
+        'MetricsPath cannot be equal to EndpointPath');
+    if Trim(FMetricsToken) = '' then
+      raise EAefosMCPError.Create(AEFOS_MCP_ERR_INVALID_PARAMS,
+        'MetricsPath requires MetricsToken to be set');
+  end;
 end;
 
 procedure TAefosMCPServer.SetHost(const AValue: string);
@@ -855,6 +928,7 @@ begin
     Exit;
 
   ValidateRegisteredTools;
+  ValidateMetrics;
   ReloadUsers;
   ReloadOAuth;
   LHttp := nil;
@@ -1812,6 +1886,7 @@ function TAefosMCPServer.HandlesHttpPath(const APath: string): Boolean;
 var
   LPath: string;
   LExpectedPath: string;
+  LMetricsPath: string;
   LOAuthSnap: TAefosMCPOAuthSnapshot;
 begin
   LPath := AefosMCPHttpStripQueryString(APath);
@@ -1821,6 +1896,10 @@ begin
   if LPath = LExpectedPath then
     Exit(True);
 
+  LMetricsPath := Trim(FMetricsPath);
+  if FMetricsEnabled and (LMetricsPath <> '') and (LPath = LMetricsPath) then
+    Exit(True);
+
   FUsersLock.Enter;
   try
     LOAuthSnap := FOAuthSnapshot;
@@ -1828,6 +1907,57 @@ begin
     FUsersLock.Leave;
   end;
   Result := MatchesOAuthMetadataPath(LPath, LOAuthSnap);
+end;
+
+function TAefosMCPServer.DoTryHandleMetricsRequest(const APath, AMethod,
+  AOrigin, ABearerToken: string; out AStatusCode: Integer; out AContentType,
+  ABody, AAllow, AWwwAuthenticate: string): Boolean;
+var
+  LMetricsPath: string;
+begin
+  AStatusCode := 200;
+  AContentType := '';
+  ABody := '';
+  AAllow := '';
+  AWwwAuthenticate := '';
+
+  LMetricsPath := Trim(FMetricsPath);
+  if (not FMetricsEnabled) or (LMetricsPath = '') or (APath <> LMetricsPath) then
+    Exit(False);
+
+  Result := True;
+
+  if AOrigin <> '' then
+  begin
+    AStatusCode := 403;
+    AContentType := 'application/json';
+    ABody := '{"error":"Forbidden"}';
+    Exit;
+  end;
+
+  if not SameText(AMethod, 'GET') then
+  begin
+    AStatusCode := 405;
+    AContentType := 'application/json';
+    ABody := '{"error":"Method Not Allowed"}';
+    AAllow := 'GET';
+    Exit;
+  end;
+
+  if (FMetricsToken = '') or (ABearerToken = '') or
+     (not ConstantTimeEquals(ABearerToken, FMetricsToken)) then
+  begin
+    AStatusCode := 401;
+    AContentType := 'application/json';
+    ABody := '{"error":"Unauthorized"}';
+    AWwwAuthenticate := 'Bearer';
+    Exit;
+  end;
+
+  AStatusCode := 200;
+  // The transports append "; charset=utf-8" to every content type.
+  AContentType := 'text/plain; version=0.0.4';
+  ABody := FEngine.Metrics.AsPrometheus;
 end;
 
 procedure TAefosMCPServer.ProcessHttpRequest(const ARequest: TAefosMCPHttpRequest;

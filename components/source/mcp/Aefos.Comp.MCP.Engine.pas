@@ -15,7 +15,8 @@ uses
   Winapi.Windows,
   {$ENDIF}
   Aefos.Compat.Json,
-  Aefos.Comp.MCP.Types;
+  Aefos.Comp.MCP.Types,
+  Aefos.Comp.MCP.Metrics;
 
 type
   TAefosMCPMarshalCallback = procedure(const AProc: TAefosMCPMainThreadProc) of object;
@@ -56,6 +57,8 @@ type
     FToolCache: TDictionary<string, TAefosMCPToolCacheEntry>;
     FToolCacheOrder: TList<string>;
     FToolCacheMaxEntries: Integer;
+    FMetrics: TAefosMCPMetrics;
+    FMetricsEnabled: Boolean;
   private const
     CMaxCallerHistory = 4096;
   private
@@ -71,6 +74,9 @@ type
     procedure SetCachePublic(AValue: Boolean);
     function GetToolCacheMaxEntries: Integer;
     procedure SetToolCacheMaxEntries(AValue: Integer);
+    function GetMetricsEnabled: Boolean;
+    procedure SetMetricsEnabled(AValue: Boolean);
+    function ElapsedMs(AStartTick: UInt64): Int64;
     function CanonicalizeJsonValue(const AValue: TJSONValue): TJSONValue;
     function CanonicalizeJsonObject(const AObj: TJSONObject): string;
     function BuildToolCacheKey(const AToolName: string; const AArgs: TJSONObject;
@@ -186,6 +192,8 @@ type
     property AuditSink: IAefosMCPAuditSink read GetAuditSink write SetAuditSink;
     property PermissionGuard: IAefosMCPToolGuard read GetPermissionGuard write SetPermissionGuard;
     property OnMarshalToMainThread: TAefosMCPMarshalCallback read GetOnMarshalToMainThread write SetOnMarshalToMainThread;
+    property MetricsEnabled: Boolean read GetMetricsEnabled write SetMetricsEnabled;
+    property Metrics: TAefosMCPMetrics read FMetrics;
   end;
 
 implementation
@@ -220,6 +228,8 @@ begin
   FToolCache := TDictionary<string, TAefosMCPToolCacheEntry>.Create;
   FToolCacheOrder := TList<string>.Create;
   FToolCacheMaxEntries := 1000;
+  FMetrics := TAefosMCPMetrics.Create;
+  FMetricsEnabled := False;
   FServerName := AServerName;
   FServerVersion := AServerVersion;
   FInstructions := '';
@@ -272,6 +282,7 @@ begin
   FreeAndNil(FResourceTemplates);
   FreeAndNil(FResourceOrder);
   FreeAndNil(FResources);
+  FreeAndNil(FMetrics);
   FreeAndNil(FLock);
   inherited Destroy;
 end;
@@ -384,6 +395,37 @@ begin
   finally
     FToolCacheLock.Leave;
   end;
+end;
+
+function TAefosMCPEngine.GetMetricsEnabled: Boolean;
+begin
+  FLock.Enter;
+  try
+    Result := FMetricsEnabled;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure TAefosMCPEngine.SetMetricsEnabled(AValue: Boolean);
+begin
+  FLock.Enter;
+  try
+    FMetricsEnabled := AValue;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+function TAefosMCPEngine.ElapsedMs(AStartTick: UInt64): Int64;
+var
+  LEndTick: UInt64;
+begin
+  LEndTick := GetTickCount64;
+  if LEndTick >= AStartTick then
+    Result := Int64(LEndTick - AStartTick)
+  else
+    Result := 0;
 end;
 
 procedure TAefosMCPEngine.SetToolCacheMaxEntries(AValue: Integer);
@@ -2036,14 +2078,20 @@ begin
     end;
 
     if not Assigned(LTool) then
+    begin
+      if GetMetricsEnabled then
+        FMetrics.RecordUnknownTool;
       Exit(BuildErrorResponseEx(AIdValue, AEFOS_MCP_ERR_INVALID_PARAMS,
         Format('Unknown tool: %s', [LToolName]), nil, AIsModern, AErrorCode));
+    end;
 
     LContext := BuildToolContext(ARequest, LArgs);
     LStartTick := GetTickCount64;
 
     if not ItemAllowedByScopes(LTool, ARequest.Scopes) then
     begin
+      if GetMetricsEnabled then
+        FMetrics.RecordToolDenied(LToolName);
       RecordAudit(LAuditSink, LToolName, LContext, LArgsJson, False, 'Insufficient scope', LStartTick);
       Exit(BuildErrorResponseEx(AIdValue, AEFOS_MCP_ERR_INVALID_PARAMS,
         Format('Unknown tool: %s', [LToolName]), nil, AIsModern, AErrorCode));
@@ -2053,6 +2101,8 @@ begin
     try
       if not ValidateArguments(LArgs, LSchema, LValidationMsg) then
       begin
+        if GetMetricsEnabled then
+          FMetrics.RecordToolError(LToolName, 0, False);
         RecordAudit(LAuditSink, LToolName, LContext, LArgsJson, False, LValidationMsg, LStartTick);
         Exit(BuildErrorResponseEx(AIdValue, AEFOS_MCP_ERR_INVALID_PARAMS, LValidationMsg, nil, AIsModern, AErrorCode));
       end;
@@ -2067,6 +2117,8 @@ begin
       begin
         if LDenyReason = '' then
           LDenyReason := Format('Tool "%s" execution is forbidden', [LToolName]);
+        if GetMetricsEnabled then
+          FMetrics.RecordToolDenied(LToolName);
         RecordAudit(LAuditSink, LToolName, LContext, LArgsJson, False, LDenyReason, LStartTick);
         Exit(BuildErrorResponseEx(AIdValue, AEFOS_MCP_ERR_FORBIDDEN, LDenyReason, nil, AIsModern, AErrorCode));
       end;
@@ -2078,6 +2130,8 @@ begin
       LGuardRes := LGuard.Check(LToolName, LArgs, LContext);
       if not LGuardRes.Allowed then
       begin
+        if GetMetricsEnabled then
+          FMetrics.RecordToolDenied(LToolName);
         RecordAudit(LAuditSink, LToolName, LContext, LArgsJson, False, LGuardRes.Message, LStartTick);
         LGuardData := TJSONObject.Create;
         LGuardData.AddPair('reason_code', LGuardRes.ReasonCode);
@@ -2101,6 +2155,8 @@ begin
         LCachedVal := TJSONObject.ParseJSONValue(LCachedResultJson);
         if Assigned(LCachedVal) and (LCachedVal is TJSONObject) then
         begin
+          if GetMetricsEnabled then
+            FMetrics.RecordToolSuccess(LToolName, ElapsedMs(LStartTick), True);
           RecordAudit(LAuditSink, LToolName, LContext, LArgsJson, True, '', LStartTick);
           Exit(BuildResultResponse(AIdValue, TJSONObject(LCachedVal), AIsModern, False));
         end;
@@ -2113,11 +2169,15 @@ begin
     except
       on E: EAefosMCPError do
       begin
+        if GetMetricsEnabled then
+          FMetrics.RecordToolError(LToolName, ElapsedMs(LStartTick), True);
         RecordAudit(LAuditSink, LToolName, LContext, LArgsJson, False, E.Message, LStartTick);
         Exit(BuildErrorResponseEx(AIdValue, E.Code, E.Message, nil, AIsModern, AErrorCode));
       end;
       on E: Exception do
       begin
+        if GetMetricsEnabled then
+          FMetrics.RecordToolError(LToolName, ElapsedMs(LStartTick), True);
         RecordAudit(LAuditSink, LToolName, LContext, LArgsJson, False, E.Message, LStartTick);
         Exit(BuildErrorResponseEx(AIdValue, AEFOS_MCP_ERR_INTERNAL,
           Format('Tool execution failed: %s', [E.Message]), nil, AIsModern, AErrorCode));
@@ -2150,6 +2210,8 @@ begin
           LValidationMsg := Format(
             'Tool "%s" was executed, but its answer does not match its output schema: structured content must be a JSON object',
             [LToolName]);
+          if GetMetricsEnabled then
+            FMetrics.RecordToolError(LToolName, ElapsedMs(LStartTick), True);
           RecordAudit(LAuditSink, LToolName, LContext, LArgsJson, False, LValidationMsg, LStartTick);
           Exit(BuildErrorResponseEx(AIdValue, AEFOS_MCP_ERR_INTERNAL, LValidationMsg, nil, AIsModern, AErrorCode));
         end;
@@ -2177,6 +2239,8 @@ begin
             LValidationMsg := Format(
               'Tool "%s" was executed, but its answer does not match its output schema: structured content must be a JSON object',
               [LToolName]);
+            if GetMetricsEnabled then
+              FMetrics.RecordToolError(LToolName, ElapsedMs(LStartTick), True);
             RecordAudit(LAuditSink, LToolName, LContext, LArgsJson, False, LValidationMsg, LStartTick);
             Exit(BuildErrorResponseEx(AIdValue, AEFOS_MCP_ERR_INTERNAL, LValidationMsg, nil, AIsModern, AErrorCode));
           end;
@@ -2186,6 +2250,8 @@ begin
             LValidationMsg := Format(
               'Tool "%s" was executed, but its answer does not match its output schema: %s',
               [LToolName, LValidationMsg]);
+            if GetMetricsEnabled then
+              FMetrics.RecordToolError(LToolName, ElapsedMs(LStartTick), True);
             RecordAudit(LAuditSink, LToolName, LContext, LArgsJson, False, LValidationMsg, LStartTick);
             Exit(BuildErrorResponseEx(AIdValue, AEFOS_MCP_ERR_INTERNAL, LValidationMsg, nil, AIsModern, AErrorCode));
           end;
@@ -2193,10 +2259,18 @@ begin
       end;
 
       if LToolResult.IsError then
+      begin
+        if GetMetricsEnabled then
+          FMetrics.RecordToolError(LToolName, ElapsedMs(LStartTick), True);
         RecordAudit(LAuditSink, LToolName, LContext, LArgsJson, False,
-          ExtractErrorAuditMessage(LToolResult), LStartTick)
+          ExtractErrorAuditMessage(LToolResult), LStartTick);
+      end
       else
+      begin
+        if GetMetricsEnabled then
+          FMetrics.RecordToolSuccess(LToolName, ElapsedMs(LStartTick), False);
         RecordAudit(LAuditSink, LToolName, LContext, LArgsJson, True, '', LStartTick);
+      end;
 
       LResultObj := TJSONObject.Create;
       try
@@ -2724,20 +2798,34 @@ var
   LErrorCode: Integer;
   LErrData: TJSONObject;
   LSuppArr: TJSONArray;
+  LMetricsEnabled: Boolean;
 begin
   AHttpStatus := 200;
   LErrorCode := 0;
+  LMetricsEnabled := GetMetricsEnabled;
 
   if Trim(AFrame) = '' then
+  begin
+    if LMetricsEnabled then
+      FMetrics.RecordInvalidRequest;
     Exit(BuildErrorResponse(nil, AEFOS_MCP_ERR_PARSE, 'Parse error: empty frame'));
+  end;
 
   LRootVal := TJSONObject.ParseJSONValue(AFrame);
   if not Assigned(LRootVal) then
+  begin
+    if LMetricsEnabled then
+      FMetrics.RecordInvalidRequest;
     Exit(BuildErrorResponse(nil, AEFOS_MCP_ERR_PARSE, 'Parse error: invalid JSON'));
+  end;
 
   try
     if not (LRootVal is TJSONObject) then
+    begin
+      if LMetricsEnabled then
+        FMetrics.RecordInvalidRequest;
       Exit(BuildErrorResponse(nil, AEFOS_MCP_ERR_INVALID_REQUEST, 'Invalid Request: root must be an object'));
+    end;
 
     LRootObj := TJSONObject(LRootVal);
     LIdVal := LRootObj.GetValue('id');
@@ -2746,11 +2834,22 @@ begin
     if Assigned(LRootObj.GetValue('jsonrpc')) then
     begin
       if (not LRootObj.TryGetString('jsonrpc', LJsonRpc)) or (LJsonRpc <> '2.0') then
+      begin
+        if LMetricsEnabled then
+          FMetrics.RecordInvalidRequest;
         Exit(BuildErrorResponse(LIdVal, AEFOS_MCP_ERR_INVALID_REQUEST, 'Invalid Request: jsonrpc must be "2.0"'));
+      end;
     end;
 
     if (not LRootObj.TryGetString('method', LMethod)) or (Trim(LMethod) = '') then
+    begin
+      if LMetricsEnabled then
+        FMetrics.RecordInvalidRequest;
       Exit(BuildErrorResponse(LIdVal, AEFOS_MCP_ERR_INVALID_REQUEST, 'Invalid Request: missing or invalid method'));
+    end;
+
+    if LMetricsEnabled then
+      FMetrics.RecordRequest(LMethod);
 
     LParamsVal := LRootObj.GetValue('params');
     if Assigned(LParamsVal) and (LParamsVal is TJSONObject) then

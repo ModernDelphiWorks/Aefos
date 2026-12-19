@@ -25,6 +25,7 @@ uses
   Aefos.Comp.MCP.Types,
   Aefos.Comp.MCP.Tls,
   Aefos.Comp.MCP.Tls.Schannel,
+  Aefos.Comp.MCP.Metrics,
   Aefos.Comp.MCP.Engine,
   Aefos.Comp.MCP.Http.Dispatch,
   Aefos.Comp.MCP.Transport.Http,
@@ -15680,9 +15681,521 @@ begin
   end;
 end;
 
+type
+  TTest44Host = class
+  public
+    procedure OnOkTool(Sender: TObject; const AParams: TJSONObject;
+      const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+    procedure OnErrorTool(Sender: TObject; const AParams: TJSONObject;
+      const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+    procedure OnExceptionTool(Sender: TObject; const AParams: TJSONObject;
+      const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+    procedure OnArgTool(Sender: TObject; const AParams: TJSONObject;
+      const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+    procedure OnDeniedTool(Sender: TObject; const AParams: TJSONObject;
+      const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+    procedure OnCachedTool(Sender: TObject; const AParams: TJSONObject;
+      const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+    procedure OnSlowTool(Sender: TObject; const AParams: TJSONObject;
+      const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+    procedure OnAuthorizeTool(Sender: TObject; const AToolName: string;
+      const AContext: IAefosMCPToolContext; var AAllowed: Boolean; var AReason: string);
+  end;
+
+  TTest44WorkerThread = class(TThread)
+  private
+    FMetrics: TAefosMCPMetrics;
+  protected
+    procedure Execute; override;
+  public
+    constructor Create(AMetrics: TAefosMCPMetrics);
+  end;
+
+procedure TTest44Host.OnOkTool(Sender: TObject; const AParams: TJSONObject;
+  const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+begin
+  AResult := TAefosMCPToolResult.Text('ok');
+end;
+
+procedure TTest44Host.OnErrorTool(Sender: TObject; const AParams: TJSONObject;
+  const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+begin
+  AResult := TAefosMCPToolResult.Error('tool error');
+end;
+
+procedure TTest44Host.OnExceptionTool(Sender: TObject; const AParams: TJSONObject;
+  const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+begin
+  raise Exception.Create('boom');
+end;
+
+procedure TTest44Host.OnArgTool(Sender: TObject; const AParams: TJSONObject;
+  const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+begin
+  AResult := TAefosMCPToolResult.Text('arg_ok');
+end;
+
+procedure TTest44Host.OnDeniedTool(Sender: TObject; const AParams: TJSONObject;
+  const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+begin
+  AResult := TAefosMCPToolResult.Text('should_not_run');
+end;
+
+procedure TTest44Host.OnCachedTool(Sender: TObject; const AParams: TJSONObject;
+  const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+begin
+  AResult := TAefosMCPToolResult.Text('cached');
+end;
+
+procedure TTest44Host.OnSlowTool(Sender: TObject; const AParams: TJSONObject;
+  const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+begin
+  Sleep(30);
+  AResult := TAefosMCPToolResult.Text('slow');
+end;
+
+procedure TTest44Host.OnAuthorizeTool(Sender: TObject; const AToolName: string;
+  const AContext: IAefosMCPToolContext; var AAllowed: Boolean; var AReason: string);
+begin
+  if AToolName = 'denied_tool' then
+  begin
+    AAllowed := False;
+    AReason := 'denied by test';
+  end
+  else
+    AAllowed := True;
+end;
+
+constructor TTest44WorkerThread.Create(AMetrics: TAefosMCPMetrics);
+begin
+  FMetrics := AMetrics;
+  FreeOnTerminate := False;
+  inherited Create(False);
+end;
+
+procedure TTest44WorkerThread.Execute;
+var
+  LIdx: Integer;
+begin
+  for LIdx := 1 to 250 do
+    FMetrics.RecordToolSuccess('concurrent_tool', 1, False);
+end;
+
+function Test44FindTool(const ASnap: TAefosMCPMetricsSnapshot;
+  const AName: string; out AMetric: TAefosMCPToolMetricSnapshot): Boolean;
+var
+  LIdx: Integer;
+begin
+  for LIdx := 0 to Length(ASnap.Tools) - 1 do
+  begin
+    if ASnap.Tools[LIdx].ToolName = AName then
+    begin
+      AMetric := ASnap.Tools[LIdx];
+      Exit(True);
+    end;
+  end;
+  Result := False;
+end;
+
+function Test44FindMethod(const ASnap: TAefosMCPMetricsSnapshot;
+  const AMethod: string; out ACount: Int64): Boolean;
+var
+  LIdx: Integer;
+begin
+  for LIdx := 0 to Length(ASnap.Methods) - 1 do
+  begin
+    if ASnap.Methods[LIdx].Method = AMethod then
+    begin
+      ACount := ASnap.Methods[LIdx].Count;
+      Exit(True);
+    end;
+  end;
+  ACount := 0;
+  Result := False;
+end;
+
+function Test44FindHeader(const AResp: TAefosMCPHttpResponse;
+  const AName: string): string;
+var
+  LIdx: Integer;
+begin
+  Result := '';
+  for LIdx := 0 to Length(AResp.Headers) - 1 do
+  begin
+    if SameText(AResp.Headers[LIdx].Name, AName) then
+      Exit(AResp.Headers[LIdx].Value);
+  end;
+end;
+
+procedure Test44InitHttpRequest(out AReq: TAefosMCPHttpRequest;
+  const AMethod, APath, AToken, AOrigin, ABody: string);
+begin
+  AReq.Method := AMethod;
+  AReq.Path := APath;
+  AReq.Body := ABody;
+  AReq.RemoteAddress := '127.0.0.1';
+  AReq.BearerToken := AToken;
+  AReq.ApiKey := '';
+  AReq.SessionId := '';
+  AReq.Origin := AOrigin;
+  AReq.ProtocolVersionHeader := '';
+end;
+
+procedure Test44_MetricsOverSocket;
+var
+  LServer: TAefosMCPServer;
+  LHeaders: TArray<TAefosAIHeader>;
+  LResp: TTestHttpResponse;
+begin
+  LServer := TAefosMCPServer.Create(nil);
+  try
+    LServer.TransportKind := mtkHttp;
+    LServer.Port := 18993;
+    LServer.MarshalToMainThread := False;
+    LServer.MetricsEnabled := True;
+    LServer.MetricsPath := '/metrics';
+    LServer.MetricsToken := 'metrics-secret-token';
+    LServer.Start;
+    try
+      SetLength(LHeaders, 1);
+      LHeaders[0].Name := 'Authorization';
+      LHeaders[0].Value := 'Bearer metrics-secret-token';
+      LResp := TTestHttpClient.Get('http://127.0.0.1:18993/metrics', LHeaders);
+      AssertEqualsInt(200, LResp.StatusCode, '44: socket metrics GET returns 200');
+      AssertEquals('text/plain; version=0.0.4; charset=utf-8', LResp.HeaderValue('Content-Type'),
+        '44: socket metrics Content-Type has one charset');
+      LResp := TTestHttpClient.Get('http://127.0.0.1:18993/metrics');
+      AssertEqualsInt(401, LResp.StatusCode, '44: socket metrics without token returns 401');
+    finally
+      LServer.Stop;
+    end;
+  finally
+    LServer.Free;
+  end;
+end;
+
+procedure Test44_UsageMetrics;
+var
+  LHost: TTest44Host;
+  LServer: TAefosMCPServer;
+  LToolSet: TAefosMCPToolSet;
+  LSnap: TAefosMCPMetricsSnapshot;
+  LToolM: TAefosMCPToolMetricSnapshot;
+  LMethodCount: Int64;
+  LIdx: Integer;
+  LDirect: TAefosMCPMetrics;
+  LOldDecSep: Char;
+  LProm: string;
+  LThreads: array[0..3] of TTest44WorkerThread;
+  LHttpReq: TAefosMCPHttpRequest;
+  LHttpResp: TAefosMCPHttpResponse;
+  LRefused: Boolean;
+  LErrMsg: string;
+begin
+  WriteLn('Test 44: Usage metrics (counters, histogram, bounded memory, Prometheus, HTTP endpoint, refusals)...');
+  LHost := TTest44Host.Create;
+  LServer := TAefosMCPServer.Create(nil);
+  LToolSet := TAefosMCPToolSet.Create(nil);
+  try
+    LServer.TransportKind := mtkHosted;
+    LServer.MarshalToMainThread := False;
+    LServer.AllowUnauthenticatedNetwork := True;
+    LServer.OnAuthorizeTool := LHost.OnAuthorizeTool;
+    LToolSet.Server := LServer;
+
+    LToolSet.Fluent
+      .Add('ok_tool', 'OK tool').Risk(mrlReadOnly).Execute(LHost.OnOkTool)
+      .Add('err_tool', 'Error tool').Risk(mrlReadOnly).Execute(LHost.OnErrorTool)
+      .Add('exc_tool', 'Exception tool').Risk(mrlReadOnly).Execute(LHost.OnExceptionTool)
+      .Add('arg_tool', 'Arg tool').Risk(mrlReadOnly).Param('x', 'X').AsInteger.Required.Execute(LHost.OnArgTool)
+      .Add('denied_tool', 'Denied tool').Risk(mrlReadOnly).Execute(LHost.OnDeniedTool)
+      .Add('cached_tool', 'Cached tool').Risk(mrlReadOnly).Cache(60).Execute(LHost.OnCachedTool)
+      .Add('slow_tool', 'Slow tool').Risk(mrlReadOnly).Execute(LHost.OnSlowTool);
+
+    // 1. MetricsEnabled False -> everything stays zero
+    AssertTrue(not LServer.MetricsEnabled, '44: MetricsEnabled defaults to False');
+    AssertTrue(Assigned(LServer.Metrics), '44: Metrics is always assigned');
+    LServer.ProcessFrame('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"ok_tool","arguments":{}}}');
+    LServer.ProcessFrame('{"jsonrpc":"2.0","id":2,"method":"unknown/method"}');
+    LServer.ProcessFrame('{bad json');
+    LSnap := LServer.Metrics.Snapshot;
+    AssertEqualsInt(0, Length(LSnap.Methods), '44: disabled records no methods');
+    AssertEqualsInt(0, Length(LSnap.Tools), '44: disabled records no tools');
+
+    // 2. Enable metrics and exercise all outcomes
+    LServer.MetricsEnabled := True;
+    LServer.Metrics.Reset;
+
+    LServer.ProcessFrame('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"ok_tool","arguments":{}}}');
+    LServer.ProcessFrame('{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"ok_tool","arguments":{}}}');
+    LServer.ProcessFrame('{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"err_tool","arguments":{}}}');
+    LServer.ProcessFrame('{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"exc_tool","arguments":{}}}');
+    LServer.ProcessFrame('{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"arg_tool","arguments":{}}}');
+    LServer.ProcessFrame('{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"denied_tool","arguments":{}}}');
+    LServer.ProcessFrame('{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"cached_tool","arguments":{}}}');
+    LServer.ProcessFrame('{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"cached_tool","arguments":{}}}');
+
+    for LIdx := 0 to 49 do
+      LServer.ProcessFrame(Format('{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"unknown_%d","arguments":{}}}', [100 + LIdx, LIdx]));
+
+    for LIdx := 0 to 49 do
+      LServer.ProcessFrame(Format('{"jsonrpc":"2.0","id":%d,"method":"custom/m%d"}', [200 + LIdx, LIdx]));
+
+    LServer.ProcessFrame('{invalid json');
+
+    LSnap := LServer.Metrics.Snapshot;
+
+    AssertTrue(Test44FindTool(LSnap, 'ok_tool', LToolM), '44: ok_tool recorded');
+    AssertEqualsInt(2, Integer(LToolM.Calls), '44: ok_tool calls=2');
+    AssertEqualsInt(0, Integer(LToolM.Errors), '44: ok_tool errors=0');
+    AssertEqualsInt(0, Integer(LToolM.Denied), '44: ok_tool denied=0');
+    AssertEqualsInt(2, Integer(LToolM.DurationCount), '44: ok_tool durationCount=2');
+
+    AssertTrue(Test44FindTool(LSnap, 'err_tool', LToolM), '44: err_tool recorded');
+    AssertEqualsInt(1, Integer(LToolM.Calls), '44: err_tool calls=1');
+    AssertEqualsInt(1, Integer(LToolM.Errors), '44: err_tool errors=1');
+    AssertEqualsInt(1, Integer(LToolM.DurationCount), '44: err_tool durationCount=1');
+
+    AssertTrue(Test44FindTool(LSnap, 'exc_tool', LToolM), '44: exc_tool recorded');
+    AssertEqualsInt(1, Integer(LToolM.Calls), '44: exc_tool calls=1');
+    AssertEqualsInt(1, Integer(LToolM.Errors), '44: exc_tool errors=1');
+    AssertEqualsInt(1, Integer(LToolM.DurationCount), '44: exc_tool durationCount=1');
+
+    AssertTrue(Test44FindTool(LSnap, 'arg_tool', LToolM), '44: arg_tool recorded');
+    AssertEqualsInt(1, Integer(LToolM.Calls), '44: arg_tool calls=1');
+    AssertEqualsInt(1, Integer(LToolM.Errors), '44: arg_tool errors=1');
+    AssertEqualsInt(0, Integer(LToolM.DurationCount), '44: arg_tool durationCount=0');
+    AssertEqualsInt(0, Integer(LToolM.TotalMs), '44: arg_tool totalMs=0');
+    AssertEqualsInt(0, Integer(LToolM.MaxMs), '44: arg_tool maxMs=0');
+
+    AssertTrue(Test44FindTool(LSnap, 'denied_tool', LToolM), '44: denied_tool recorded');
+    AssertEqualsInt(1, Integer(LToolM.Calls), '44: denied_tool calls=1');
+    AssertEqualsInt(0, Integer(LToolM.Errors), '44: denied_tool errors=0');
+    AssertEqualsInt(1, Integer(LToolM.Denied), '44: denied_tool denied=1');
+    AssertEqualsInt(0, Integer(LToolM.DurationCount), '44: denied_tool durationCount=0');
+    AssertEqualsInt(0, Integer(LToolM.TotalMs), '44: denied_tool totalMs=0');
+
+    AssertTrue(Test44FindTool(LSnap, 'cached_tool', LToolM), '44: cached_tool recorded');
+    AssertEqualsInt(2, Integer(LToolM.Calls), '44: cached_tool calls=2');
+    AssertEqualsInt(1, Integer(LToolM.CacheHits), '44: cached_tool cacheHits=1');
+
+    AssertTrue(Test44FindTool(LSnap, '_unknown', LToolM), '44: _unknown recorded');
+    AssertEqualsInt(50, Integer(LToolM.Calls), '44: _unknown calls=50');
+    AssertTrue(not Test44FindTool(LSnap, 'unknown_0', LToolM), '44: unknown_0 not created');
+
+    AssertTrue(Test44FindMethod(LSnap, '_other', LMethodCount), '44: _other recorded');
+    AssertEqualsInt(50, Integer(LMethodCount), '44: _other count=50');
+    AssertTrue(not Test44FindMethod(LSnap, 'custom/m0', LMethodCount), '44: custom/m0 not created');
+
+    AssertTrue(Test44FindMethod(LSnap, '_invalid', LMethodCount), '44: _invalid recorded');
+    AssertEqualsInt(1, Integer(LMethodCount), '44: _invalid count=1');
+
+    AssertTrue(Test44FindMethod(LSnap, 'tools/call', LMethodCount), '44: tools/call recorded');
+    AssertEqualsInt(58, Integer(LMethodCount), '44: tools/call count=58');
+
+    // 3. Reset clears all
+    LServer.Metrics.Reset;
+    LSnap := LServer.Metrics.Snapshot;
+    AssertEqualsInt(0, Length(LSnap.Methods), '44: Reset clears methods');
+    AssertEqualsInt(0, Length(LSnap.Tools), '44: Reset clears tools');
+
+    // 4. Slow handler (30 ms) lands above 25 ms bucket
+    LServer.ProcessFrame('{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"slow_tool","arguments":{}}}');
+    LSnap := LServer.Metrics.Snapshot;
+    AssertTrue(Test44FindTool(LSnap, 'slow_tool', LToolM), '44: slow_tool recorded');
+    AssertEqualsInt(0, Integer(LToolM.Buckets[2]), '44: slow_tool 25ms bucket is 0');
+    AssertEqualsInt(Integer(LToolM.DurationCount), Integer(LToolM.Buckets[AEFOS_MCP_METRICS_BUCKET_COUNT]),
+      '44: slow_tool +Inf equals DurationCount');
+    for LIdx := 0 to AEFOS_MCP_METRICS_BUCKET_COUNT - 1 do
+      AssertTrue(LToolM.Buckets[LIdx] <= LToolM.Buckets[LIdx + 1], '44: cumulative buckets never decrease');
+
+    // 5. Direct unit test of TAefosMCPMetrics
+    LDirect := TAefosMCPMetrics.Create;
+    try
+      LDirect.RecordToolSuccess('a\b"c' + #10 + 'd', 5, False);
+      LDirect.RecordToolSuccess('a\b"c' + #10 + 'd', 6, False);
+      LDirect.RecordToolSuccess('a\b"c' + #10 + 'd', 10001, False);
+
+      LSnap := LDirect.Snapshot;
+      AssertTrue(Test44FindTool(LSnap, 'a\b"c' + #10 + 'd', LToolM), '44: direct tool found');
+      AssertEqualsInt(3, Integer(LToolM.Calls), '44: direct calls=3');
+      AssertEqualsInt(10012, Integer(LToolM.TotalMs), '44: direct totalMs=10012');
+      AssertEqualsInt(10001, Integer(LToolM.MaxMs), '44: direct maxMs=10001');
+      AssertEqualsInt(1, Integer(LToolM.Buckets[0]), '44: 5ms lands in first bucket');
+      AssertEqualsInt(2, Integer(LToolM.Buckets[1]), '44: 6ms lands in second bucket');
+      AssertEqualsInt(2, Integer(LToolM.Buckets[10]), '44: 10001ms not in 10s bucket');
+      AssertEqualsInt(3, Integer(LToolM.Buckets[11]), '44: 10001ms lands in +Inf');
+
+      {$IFDEF FPC}
+      LOldDecSep := DefaultFormatSettings.DecimalSeparator;
+      DefaultFormatSettings.DecimalSeparator := ',';
+      {$ELSE}
+      LOldDecSep := FormatSettings.DecimalSeparator;
+      FormatSettings.DecimalSeparator := ',';
+      {$ENDIF}
+      try
+        LProm := LDirect.AsPrometheus;
+      finally
+        {$IFDEF FPC}
+        DefaultFormatSettings.DecimalSeparator := LOldDecSep;
+        {$ELSE}
+        FormatSettings.DecimalSeparator := LOldDecSep;
+        {$ENDIF}
+      end;
+
+      AssertTrue(Pos('tool="a\\b\"c\nd"', LProm) > 0, '44: Prometheus escapes backslash, quote and LF');
+      AssertTrue(Pos('aefos_mcp_tool_duration_seconds_sum{tool="a\\b\"c\nd"} 10.012', LProm) > 0,
+        '44: Prometheus uses dot decimal even when global separator is comma');
+      AssertTrue((Length(LProm) > 0) and (LProm[Length(LProm)] = #10), '44: Prometheus ends with LF');
+      AssertTrue(Pos(#13, LProm) = 0, '44: Prometheus has no CR');
+
+      // 4 threads x 250 records -> 1000
+      for LIdx := 0 to 3 do
+        LThreads[LIdx] := TTest44WorkerThread.Create(LDirect);
+      for LIdx := 0 to 3 do
+      begin
+        LThreads[LIdx].WaitFor;
+        LThreads[LIdx].Free;
+      end;
+      LSnap := LDirect.Snapshot;
+      AssertTrue(Test44FindTool(LSnap, 'concurrent_tool', LToolM), '44: concurrent_tool found');
+      AssertEqualsInt(1000, Integer(LToolM.Calls), '44: 4 threads x 250 = 1000');
+    finally
+      LDirect.Free;
+    end;
+
+    Test44_MetricsOverSocket;
+
+    // 6. HTTP endpoint via hosted dispatcher
+    LServer.AuthToken := 'mcp-secret-token';
+    LServer.MetricsPath := '';
+    LServer.MetricsToken := '';
+    LServer.Start;
+    try
+      Test44InitHttpRequest(LHttpReq, 'GET', '/metrics', '', '', '');
+      LServer.ProcessHttpRequest(LHttpReq, LHttpResp);
+      AssertEqualsInt(404, LHttpResp.StatusCode, '44: empty MetricsPath returns 404');
+    finally
+      LServer.Stop;
+    end;
+
+    LServer.MetricsEnabled := True;
+    LServer.MetricsPath := '/metrics';
+    LServer.MetricsToken := 'metrics-secret-token';
+    LServer.Start;
+    try
+      Test44InitHttpRequest(LHttpReq, 'GET', '/metrics', 'metrics-secret-token', '', '');
+      LServer.ProcessHttpRequest(LHttpReq, LHttpResp);
+      AssertEqualsInt(200, LHttpResp.StatusCode, '44: metrics GET with valid token returns 200');
+      AssertEquals('text/plain; version=0.0.4', LHttpResp.ContentType,
+        '44: metrics Content-Type');
+      AssertTrue(Pos('aefos_mcp_uptime_seconds', LHttpResp.Body) > 0, '44: metrics body has uptime');
+
+      Test44InitHttpRequest(LHttpReq, 'GET', '/metrics', '', '', '');
+      LServer.ProcessHttpRequest(LHttpReq, LHttpResp);
+      AssertEqualsInt(401, LHttpResp.StatusCode, '44: metrics missing token -> 401');
+      AssertEquals('Bearer', Test44FindHeader(LHttpResp, 'WWW-Authenticate'), '44: metrics 401 WWW-Authenticate');
+
+      Test44InitHttpRequest(LHttpReq, 'GET', '/metrics', 'mcp-secret-token', '', '');
+      LServer.ProcessHttpRequest(LHttpReq, LHttpResp);
+      AssertEqualsInt(401, LHttpResp.StatusCode, '44: metrics rejects MCP token -> 401');
+
+      Test44InitHttpRequest(LHttpReq, 'POST', '/mcp', 'metrics-secret-token', '',
+        '{"jsonrpc":"2.0","id":1,"method":"ping"}');
+      LServer.ProcessHttpRequest(LHttpReq, LHttpResp);
+      AssertEqualsInt(401, LHttpResp.StatusCode, '44: MCP endpoint rejects MetricsToken -> 401');
+
+      Test44InitHttpRequest(LHttpReq, 'POST', '/metrics', 'metrics-secret-token', '', '');
+      LServer.ProcessHttpRequest(LHttpReq, LHttpResp);
+      AssertEqualsInt(405, LHttpResp.StatusCode, '44: metrics POST -> 405');
+      AssertEquals('GET', Test44FindHeader(LHttpResp, 'Allow'), '44: metrics 405 Allow: GET');
+
+      Test44InitHttpRequest(LHttpReq, 'GET', '/metrics', 'metrics-secret-token', 'https://evil.example', '');
+      LServer.ProcessHttpRequest(LHttpReq, LHttpResp);
+      AssertEqualsInt(403, LHttpResp.StatusCode, '44: metrics with Origin -> 403');
+      AssertEquals('', Test44FindHeader(LHttpResp, 'Access-Control-Allow-Origin'),
+        '44: metrics 403 has no CORS headers');
+    finally
+      LServer.Stop;
+    end;
+
+    // 7. Start refusals
+    // 7a. MetricsPath set with empty MetricsToken
+    LServer.MetricsEnabled := True;
+    LServer.MetricsPath := '/metrics';
+    LServer.MetricsToken := '';
+    LRefused := False;
+    try
+      LServer.Start;
+    except
+      on E: EAefosMCPError do
+        LRefused := True;
+    end;
+    AssertTrue(LRefused, '44: Start refuses MetricsPath with empty MetricsToken');
+
+    // 7b. MetricsPath not starting with '/'
+    LServer.MetricsPath := 'metrics';
+    LServer.MetricsToken := 'metrics-secret-token';
+    LRefused := False;
+    try
+      LServer.Start;
+    except
+      on E: EAefosMCPError do
+        LRefused := True;
+    end;
+    AssertTrue(LRefused, '44: Start refuses MetricsPath without leading slash');
+
+    // 7c. MetricsPath equal to EndpointPath
+    LServer.MetricsPath := '/mcp';
+    LRefused := False;
+    try
+      LServer.Start;
+    except
+      on E: EAefosMCPError do
+        LRefused := True;
+    end;
+    AssertTrue(LRefused, '44: Start refuses MetricsPath equal to EndpointPath');
+
+    // 7d. MetricsPath set with MetricsEnabled False
+    LServer.MetricsEnabled := False;
+    LServer.MetricsPath := '/metrics';
+    LRefused := False;
+    try
+      LServer.Start;
+    except
+      on E: EAefosMCPError do
+        LRefused := True;
+    end;
+    AssertTrue(LRefused, '44: Start refuses MetricsPath when MetricsEnabled is False');
+
+    // 7e. MetricsToken equal to AuthToken (and token not in error message)
+    LServer.MetricsEnabled := True;
+    LServer.MetricsPath := '/metrics';
+    LServer.AuthToken := 'shared-secret-value';
+    LServer.MetricsToken := 'shared-secret-value';
+    LRefused := False;
+    LErrMsg := '';
+    try
+      LServer.Start;
+    except
+      on E: EAefosMCPError do
+      begin
+        LRefused := True;
+        LErrMsg := E.Message;
+      end;
+    end;
+    AssertTrue(LRefused, '44: Start refuses MetricsToken equal to AuthToken');
+    AssertTrue(Pos('shared-secret-value', LErrMsg) = 0, '44: token never appears in error message');
+  finally
+    LToolSet.Free;
+    LServer.Free;
+    LHost.Free;
+  end;
+end;
+
 function TestCaseCount: Integer;
 begin
-  Result := 41;
+  Result := 42;
 end;
 
 function TestCaseName(const AIndex: Integer): string;
@@ -15729,6 +16242,7 @@ begin
     38: Result := 'Test 41: MCP Apps (UI resources, tool _meta, visibility, CSP, refusals)';
     39: Result := 'Test 42: MCP Client HTTP (connect, tools, resources, prompts, SSE, 401, threads)';
     40: Result := 'Test 43: Per-tool result cache (TTL, canonical args, eviction, invalidation, principal, denial)';
+    41: Result := 'Test 44: Usage metrics (counters, histogram, bounded memory, Prometheus, HTTP endpoint, refusals)';
   else
     Result := '';
   end;
@@ -15778,6 +16292,7 @@ begin
     38: Result := Test41_McpApps;
     39: Result := Test42_McpClientHttp;
     40: Result := Test43_ToolResultCache;
+    41: Result := Test44_UsageMetrics;
   else
     Result := nil;
   end;

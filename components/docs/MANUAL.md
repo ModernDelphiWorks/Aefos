@@ -401,6 +401,7 @@ O componente `TAefosMCPHttpTransport` implementa a especificação oficial de tr
 - **Proteção contra chamadas do navegador**: requisição com cabeçalho `Origin` fora de `AllowedOrigins` recebe `403 Forbidden` antes de qualquer ferramenta rodar. Clientes de linha de comando não enviam `Origin` e continuam funcionando sem configurar nada.
 - CORS (`OPTIONS` e respostas) só para as origens autorizadas, devolvendo a origem exata, nunca `*`.
 - Cabeçalho de sessão `Mcp-Session-Id`: quem chega sem ele recebe um identificador novo e aleatório; quem o envia recebe o mesmo de volta.
+- **Corpos de requisição (`Content-Length` e `Transfer-Encoding: chunked`)**: o servidor HTTP embarcado aceita `Transfer-Encoding: chunked` (RFC 9112 §7.1) além de `Content-Length`, com limite máximo de **16 MB** para o corpo decodificado e prazo total de 60 segundos para corpos chunked (`408 Request Timeout`). Requisições com `Content-Length` acima de 16 MB ou chunks que excedam o limite respondem `413 Payload Too Large`; combinações de `Content-Length` com `Transfer-Encoding` respondem `400 Bad Request`; outros valores de `Transfer-Encoding` respondem `501 Not Implemented`.
 - Suporte a pool interno de sockets com encerramento gracioso via cancel events.
 
 Para liberar um cliente MCP que roda dentro do navegador:

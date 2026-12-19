@@ -12484,6 +12484,7 @@ end;
 type
   TTestHttpsHost = class
   public
+    CallCount: Integer;
     procedure OnEchoTool(Sender: TObject; const AParams: TJSONObject;
       const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
   end;
@@ -12514,6 +12515,7 @@ type
 procedure TTestHttpsHost.OnEchoTool(Sender: TObject; const AParams: TJSONObject;
   const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
 begin
+  Inc(CallCount);
   AResult := TAefosMCPToolResult.Text(AContext.AsString('msg'));
 end;
 
@@ -14082,9 +14084,568 @@ begin
   end;
 end;
 
+procedure Test40_ChunkedBodies;
+var
+  LDec: TAefosMCPChunkedDecoder;
+  LBytes: TBytes;
+  LI: Integer;
+  LBigLine: string;
+  LPort: Word;
+  LServer: TAefosMCPServer;
+  LToolSet: TAefosMCPToolSet;
+  LToolItem: TAefosMCPToolItem;
+  LHost: TTestHttpsHost;
+  LJsonReq: string;
+  LUtf8Body: TBytes;
+  LChunkedPayload: TBytes;
+  LBigBody: TBytes;
+  LRawReq: TBytes;
+  LClResp: string;
+  LChunkResp: string;
+  LStatusCode: Integer;
+  LJsonVal: TJSONValue;
+
+  function MakeChunkedPayload(const AData: TBytes; ASplitAt: Integer): TBytes;
+  var
+    LPart1: TBytes;
+    LPart2: TBytes;
+    LHdr1: TBytes;
+    LHdr2: TBytes;
+    LEnd: TBytes;
+    LCrlf: TBytes;
+    LPos: Integer;
+  begin
+    LCrlf := TEncoding.ASCII.GetBytes(#13#10);
+    if (ASplitAt <= 0) or (ASplitAt >= Length(AData)) then
+    begin
+      LHdr1 := TEncoding.ASCII.GetBytes(IntToHex(Length(AData), 1) + #13#10);
+      LEnd := TEncoding.ASCII.GetBytes('0'#13#10#13#10);
+      SetLength(Result, Length(LHdr1) + Length(AData) + Length(LCrlf) + Length(LEnd));
+      LPos := 0;
+      Move(LHdr1[0], Result[LPos], Length(LHdr1)); Inc(LPos, Length(LHdr1));
+      if Length(AData) > 0 then
+      begin
+        Move(AData[0], Result[LPos], Length(AData)); Inc(LPos, Length(AData));
+      end;
+      Move(LCrlf[0], Result[LPos], Length(LCrlf)); Inc(LPos, Length(LCrlf));
+      Move(LEnd[0], Result[LPos], Length(LEnd));
+    end
+    else
+    begin
+      SetLength(LPart1, ASplitAt);
+      Move(AData[0], LPart1[0], ASplitAt);
+      SetLength(LPart2, Length(AData) - ASplitAt);
+      Move(AData[ASplitAt], LPart2[0], Length(LPart2));
+      LHdr1 := TEncoding.ASCII.GetBytes(IntToHex(Length(LPart1), 1) + #13#10);
+      LHdr2 := TEncoding.ASCII.GetBytes(IntToHex(Length(LPart2), 1) + #13#10);
+      LEnd := TEncoding.ASCII.GetBytes('0'#13#10#13#10);
+      SetLength(Result, Length(LHdr1) + Length(LPart1) + Length(LCrlf) +
+        Length(LHdr2) + Length(LPart2) + Length(LCrlf) + Length(LEnd));
+      LPos := 0;
+      Move(LHdr1[0], Result[LPos], Length(LHdr1)); Inc(LPos, Length(LHdr1));
+      Move(LPart1[0], Result[LPos], Length(LPart1)); Inc(LPos, Length(LPart1));
+      Move(LCrlf[0], Result[LPos], Length(LCrlf)); Inc(LPos, Length(LCrlf));
+      Move(LHdr2[0], Result[LPos], Length(LHdr2)); Inc(LPos, Length(LHdr2));
+      Move(LPart2[0], Result[LPos], Length(LPart2)); Inc(LPos, Length(LPart2));
+      Move(LCrlf[0], Result[LPos], Length(LCrlf)); Inc(LPos, Length(LCrlf));
+      Move(LEnd[0], Result[LPos], Length(LEnd));
+    end;
+  end;
+
+  function RawLoopbackExchange(APort: Word; const ARequestBytes: TBytes;
+    AShutdownSend: Boolean; out AStatus: Integer; out ABody: string): Boolean;
+  var
+    LWsa: TWSAData;
+    LSock: TSocket;
+    LAddr: TSockAddrIn;
+    LSent: Integer;
+    LOff: Integer;
+    LBuf: array[0..4095] of Byte;
+    LRecvd: Integer;
+    LAll: TBytes;
+    LTotal: Integer;
+    LRawStr: string;
+    LHdrEnd: Integer;
+    LSp1: Integer;
+    LSp2: Integer;
+  begin
+    Result := False;
+    AStatus := 0;
+    ABody := '';
+    if WSAStartup($0202, LWsa) <> 0 then
+      Exit;
+    try
+      LSock := socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+      if LSock = INVALID_SOCKET then
+        Exit;
+      try
+        FillChar(LAddr, SizeOf(LAddr), 0);
+        LAddr.sin_family := AF_INET;
+        LAddr.sin_port := htons(APort);
+        LAddr.sin_addr.S_addr := inet_addr('127.0.0.1');
+        if connect(LSock, PSockAddr(@LAddr)^, SizeOf(LAddr)) = SOCKET_ERROR then
+          Exit;
+        LOff := 0;
+        while LOff < Length(ARequestBytes) do
+        begin
+          LSent := send(LSock, ARequestBytes[LOff], Length(ARequestBytes) - LOff, 0);
+          if LSent <= 0 then
+            Exit;
+          Inc(LOff, LSent);
+        end;
+        if AShutdownSend then
+          shutdown(LSock, SD_SEND);
+        LTotal := 0;
+        SetLength(LAll, 0);
+        repeat
+          LRecvd := recv(LSock, LBuf[0], SizeOf(LBuf), 0);
+          if LRecvd > 0 then
+          begin
+            SetLength(LAll, LTotal + LRecvd);
+            Move(LBuf[0], LAll[LTotal], LRecvd);
+            Inc(LTotal, LRecvd);
+          end;
+        until LRecvd <= 0;
+        if LTotal = 0 then
+          Exit;
+        LRawStr := TEncoding.UTF8.GetString(LAll);
+        LHdrEnd := Pos(#13#10#13#10, LRawStr);
+        if LHdrEnd <= 0 then
+          Exit;
+        LSp1 := Pos(' ', LRawStr);
+        if LSp1 <= 0 then
+          Exit;
+        LSp2 := Pos(' ', Copy(LRawStr, LSp1 + 1, MaxInt));
+        if LSp2 > 0 then
+          AStatus := StrToIntDef(Copy(LRawStr, LSp1 + 1, LSp2 - 1), 0)
+        else
+          AStatus := StrToIntDef(Copy(LRawStr, LSp1 + 1, MaxInt), 0);
+        ABody := Copy(LRawStr, LHdrEnd + 4, MaxInt);
+        Result := True;
+      finally
+        closesocket(LSock);
+      end;
+    finally
+      WSACleanup;
+    end;
+  end;
+
+  procedure SendHalfAndClose(APort: Word; const APartialBytes: TBytes);
+  var
+    LWsa: TWSAData;
+    LSock: TSocket;
+    LAddr: TSockAddrIn;
+  begin
+    if WSAStartup($0202, LWsa) <> 0 then
+      Exit;
+    try
+      LSock := socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+      if LSock = INVALID_SOCKET then
+        Exit;
+      try
+        FillChar(LAddr, SizeOf(LAddr), 0);
+        LAddr.sin_family := AF_INET;
+        LAddr.sin_port := htons(APort);
+        LAddr.sin_addr.S_addr := inet_addr('127.0.0.1');
+        if connect(LSock, PSockAddr(@LAddr)^, SizeOf(LAddr)) = 0 then
+        begin
+          if Length(APartialBytes) > 0 then
+            send(LSock, APartialBytes[0], Length(APartialBytes), 0);
+        end;
+      finally
+        closesocket(LSock);
+      end;
+    finally
+      WSACleanup;
+    end;
+  end;
+
+  function ExpectDecoderError(const APayload: string; AMaxBytes: Integer): Integer;
+  var
+    LD: TAefosMCPChunkedDecoder;
+    LB: TBytes;
+  begin
+    LD := TAefosMCPChunkedDecoder.Create(AMaxBytes);
+    try
+      LB := TEncoding.ASCII.GetBytes(APayload);
+      LD.Feed(LB, 0, Length(LB));
+      Result := LD.ErrorStatus;
+    finally
+      LD.Free;
+    end;
+  end;
+
+  function BuildRawHeadersBytes(const AHdrs, ABodyUtf8: TBytes): TBytes;
+  begin
+    SetLength(Result, Length(AHdrs) + Length(ABodyUtf8));
+    if Length(AHdrs) > 0 then
+      Move(AHdrs[0], Result[0], Length(AHdrs));
+    if Length(ABodyUtf8) > 0 then
+      Move(ABodyUtf8[0], Result[Length(AHdrs)], Length(ABodyUtf8));
+  end;
+
+begin
+  WriteLn('Test 40: Chunked request bodies...');
+
+  // 1. Decoder: one piece
+  LDec := TAefosMCPChunkedDecoder.Create(1024);
+  try
+    LBytes := TEncoding.ASCII.GetBytes('5'#13#10'hello'#13#10'6'#13#10' world'#13#10'0'#13#10#13#10);
+    LDec.Feed(LBytes, 0, Length(LBytes));
+    AssertTrue(LDec.Finished, '40: one-piece finished');
+    AssertEqualsInt(0, LDec.ErrorStatus, '40: one-piece status 0');
+    AssertEquals('hello world', TEncoding.ASCII.GetString(LDec.Body), '40: one-piece body');
+  finally
+    LDec.Free;
+  end;
+
+  // 2. Decoder: byte by byte (splits CR/LF and every boundary)
+  LDec := TAefosMCPChunkedDecoder.Create(1024);
+  try
+    LBytes := TEncoding.ASCII.GetBytes('5'#13#10'hello'#13#10'6'#13#10' world'#13#10'0'#13#10#13#10);
+    for LI := 0 to Length(LBytes) - 1 do
+      LDec.Feed(LBytes, LI, 1);
+    AssertTrue(LDec.Finished, '40: byte-by-byte finished');
+    AssertEqualsInt(0, LDec.ErrorStatus, '40: byte-by-byte status 0');
+    AssertEquals('hello world', TEncoding.ASCII.GetString(LDec.Body), '40: byte-by-byte body');
+  finally
+    LDec.Free;
+  end;
+
+  // 3. Uppercase hex and leading zeros
+  LDec := TAefosMCPChunkedDecoder.Create(1024);
+  try
+    LBytes := TEncoding.ASCII.GetBytes('000A'#13#10'0123456789'#13#10'0000'#13#10#13#10);
+    LDec.Feed(LBytes, 0, Length(LBytes));
+    AssertTrue(LDec.Finished, '40: uppercase+leading zeros finished');
+    AssertEqualsInt(0, LDec.ErrorStatus, '40: uppercase+leading zeros status 0');
+    AssertEquals('0123456789', TEncoding.ASCII.GetString(LDec.Body), '40: uppercase+leading zeros body');
+  finally
+    LDec.Free;
+  end;
+
+  // 4. Extensions (including optional space/tab before ';')
+  LDec := TAefosMCPChunkedDecoder.Create(1024);
+  try
+    LBytes := TEncoding.ASCII.GetBytes('5;foo=bar'#13#10'abcde'#13#10'3 '#9';ext=1;x'#13#10'fgh'#13#10'0;last=1'#13#10#13#10);
+    LDec.Feed(LBytes, 0, Length(LBytes));
+    AssertTrue(LDec.Finished, '40: extensions finished');
+    AssertEqualsInt(0, LDec.ErrorStatus, '40: extensions status 0');
+    AssertEquals('abcdefgh', TEncoding.ASCII.GetString(LDec.Body), '40: extensions body');
+  finally
+    LDec.Free;
+  end;
+
+  // 5. Trailers
+  LDec := TAefosMCPChunkedDecoder.Create(1024);
+  try
+    LBytes := TEncoding.ASCII.GetBytes('3'#13#10'xyz'#13#10'0'#13#10'X-Trailer: val'#13#10'X-Two: 2'#13#10#13#10);
+    LDec.Feed(LBytes, 0, Length(LBytes));
+    AssertTrue(LDec.Finished, '40: trailers finished');
+    AssertEqualsInt(0, LDec.ErrorStatus, '40: trailers status 0');
+    AssertEquals('xyz', TEncoding.ASCII.GetString(LDec.Body), '40: trailers body');
+  finally
+    LDec.Free;
+  end;
+
+  // 6. Empty body
+  LDec := TAefosMCPChunkedDecoder.Create(1024);
+  try
+    LBytes := TEncoding.ASCII.GetBytes('0'#13#10#13#10);
+    LDec.Feed(LBytes, 0, Length(LBytes));
+    AssertTrue(LDec.Finished, '40: empty body finished');
+    AssertEqualsInt(0, LDec.ErrorStatus, '40: empty body status 0');
+    AssertEqualsInt(0, Length(LDec.Body), '40: empty body length 0');
+  finally
+    LDec.Free;
+  end;
+
+  // 7. Data bytes containing CRLF
+  LDec := TAefosMCPChunkedDecoder.Create(1024);
+  try
+    LBytes := TEncoding.ASCII.GetBytes('6'#13#10'ab'#13#10'cd'#13#10'0'#13#10#13#10);
+    LDec.Feed(LBytes, 0, Length(LBytes));
+    AssertTrue(LDec.Finished, '40: data with CRLF finished');
+    AssertEqualsInt(0, LDec.ErrorStatus, '40: data with CRLF status 0');
+    AssertEquals('ab'#13#10'cd', TEncoding.ASCII.GetString(LDec.Body), '40: data with CRLF body');
+  finally
+    LDec.Free;
+  end;
+
+  // 8. Every 400 rule
+  AssertEqualsInt(400, ExpectDecoderError(#13#10'0'#13#10#13#10, 1024), '40: empty size line -> 400');
+  AssertEqualsInt(400, ExpectDecoderError('$5'#13#10'hello'#13#10'0'#13#10#13#10, 1024), '40: $ prefix -> 400');
+  AssertEqualsInt(400, ExpectDecoderError('0x5'#13#10'hello'#13#10'0'#13#10#13#10, 1024), '40: 0x prefix -> 400');
+  AssertEqualsInt(400, ExpectDecoderError('-1'#13#10'0'#13#10#13#10, 1024), '40: negative sign -> 400');
+  AssertEqualsInt(400, ExpectDecoderError(' 5'#13#10'hello'#13#10'0'#13#10#13#10, 1024), '40: leading space -> 400');
+  AssertEqualsInt(400, ExpectDecoderError('5 '#13#10'hello'#13#10'0'#13#10#13#10, 1024), '40: trailing space without ext -> 400');
+  AssertEqualsInt(400, ExpectDecoderError('5'#10'hello'#13#10'0'#13#10#13#10, 1024), '40: bare LF size -> 400');
+  AssertEqualsInt(400, ExpectDecoderError('5'#13'hello'#13#10'0'#13#10#13#10, 1024), '40: bare CR size -> 400');
+  AssertEqualsInt(400, ExpectDecoderError('5;a'#10'hello'#13#10'0'#13#10#13#10, 1024), '40: bare LF ext -> 400');
+  AssertEqualsInt(400, ExpectDecoderError('5'#13#10'hello0'#13#10#13#10, 1024), '40: missing CRLF after data -> 400');
+  AssertEqualsInt(400, ExpectDecoderError('5'#13#10'hello'#10'0'#13#10#13#10, 1024), '40: bare LF after data -> 400');
+  AssertEqualsInt(400, ExpectDecoderError('5'#13#10'hello'#13'0'#13#10#13#10, 1024), '40: bare CR after data -> 400');
+  AssertEqualsInt(400, ExpectDecoderError('5'#13#10'helloX'#10'0'#13#10#13#10, 1024), '40: non-CR byte before LF after data -> 400');
+  AssertEqualsInt(400, ExpectDecoderError('5'#13#10'hello'#13'X0'#13#10#13#10, 1024), '40: non-LF byte after CR after data -> 400');
+  AssertEqualsInt(400, ExpectDecoderError('0'#13#10'X-T: 1'#10#13#10, 1024), '40: bare LF trailer -> 400');
+  AssertEqualsInt(400, ExpectDecoderError('0'#13#10#13'x', 1024), '40: bare CR final -> 400');
+  LBigLine := '1;' + StringOfChar('a', 4100) + #13#10'x'#13#10'0'#13#10#13#10;
+  AssertEqualsInt(400, ExpectDecoderError(LBigLine, 1024), '40: size line > 4096 -> 400');
+  LBigLine := '0'#13#10'X-Big: ' + StringOfChar('b', 16400) + #13#10#13#10;
+  AssertEqualsInt(400, ExpectDecoderError(LBigLine, 1024), '40: trailers > 16384 -> 400');
+
+  // 9. 413 by sum and by huge single size
+  AssertEqualsInt(413, ExpectDecoderError('6'#13#10'123456'#13#10'5'#13#10'12345'#13#10'0'#13#10#13#10, 10),
+    '40: 413 by sum');
+  AssertEqualsInt(413, ExpectDecoderError('ffffffffffffffff'#13#10, 1024),
+    '40: 413 by ffffffffffffffff');
+  AssertEqualsInt(413, ExpectDecoderError('100000000000000005'#13#10, 1024),
+    '40: 413 by 100000000000000005');
+
+  // 10. Limit exactly reached is accepted
+  LDec := TAefosMCPChunkedDecoder.Create(10);
+  try
+    LBytes := TEncoding.ASCII.GetBytes('4'#13#10'abcd'#13#10'6'#13#10'efghij'#13#10'0'#13#10#13#10);
+    LDec.Feed(LBytes, 0, Length(LBytes));
+    AssertTrue(LDec.Finished, '40: exact limit finished');
+    AssertEqualsInt(0, LDec.ErrorStatus, '40: exact limit status 0');
+    AssertEquals('abcdefghij', TEncoding.ASCII.GetString(LDec.Body), '40: exact limit body');
+  finally
+    LDec.Free;
+  end;
+
+  // 11. Bytes after the end are ignored (and Feed after Finished or Error does nothing)
+  LDec := TAefosMCPChunkedDecoder.Create(1024);
+  try
+    LBytes := TEncoding.ASCII.GetBytes('3'#13#10'abc'#13#10'0'#13#10#13#10'GARBAGE');
+    LDec.Feed(LBytes, 0, Length(LBytes));
+    LBytes := TEncoding.ASCII.GetBytes('MORE');
+    LDec.Feed(LBytes, 0, Length(LBytes));
+    AssertTrue(LDec.Finished, '40: trailing bytes ignored finished');
+    AssertEqualsInt(0, LDec.ErrorStatus, '40: trailing bytes ignored status 0');
+    AssertEquals('abc', TEncoding.ASCII.GetString(LDec.Body), '40: trailing bytes ignored body');
+  finally
+    LDec.Free;
+  end;
+
+  // 11b. Size-line length counter resets between chunks (3000 x 1-byte chunks)
+  LDec := TAefosMCPChunkedDecoder.Create(4000);
+  try
+    SetLength(LBytes, 3000 * 6 + 5);
+    for LI := 0 to 2999 do
+    begin
+      LBytes[LI * 6 + 0] := Ord('1');
+      LBytes[LI * 6 + 1] := 13;
+      LBytes[LI * 6 + 2] := 10;
+      LBytes[LI * 6 + 3] := Ord('a');
+      LBytes[LI * 6 + 4] := 13;
+      LBytes[LI * 6 + 5] := 10;
+    end;
+    LBytes[18000] := Ord('0');
+    LBytes[18001] := 13;
+    LBytes[18002] := 10;
+    LBytes[18003] := 13;
+    LBytes[18004] := 10;
+    LDec.Feed(LBytes, 0, Length(LBytes));
+    AssertTrue(LDec.Finished, '40: 3000 chunks finished');
+    AssertEqualsInt(0, LDec.ErrorStatus, '40: 3000 chunks status 0');
+    AssertEqualsInt(3000, Length(LDec.Body), '40: 3000 chunks body length 3000');
+  finally
+    LDec.Free;
+  end;
+
+  // 12. Live server over raw loopback socket
+  LPort := TAefosMCPHttpTransport.FindFreePort('127.0.0.1');
+  LHost := TTestHttpsHost.Create;
+  LToolSet := TAefosMCPToolSet.Create(nil);
+  LServer := TAefosMCPServer.Create(nil);
+  try
+    LServer.Host := '127.0.0.1';
+    LServer.Port := LPort;
+    LServer.AuthToken := 'tok-40';
+    LServer.MarshalToMainThread := False;
+    LToolSet.Server := LServer;
+    LToolItem := LToolSet.Tools.Add;
+    LToolItem.Name := 'echo';
+    LToolItem.Params.Add.Name := 'msg';
+    LToolItem.OnExecute := LHost.OnEchoTool;
+    LServer.Start;
+
+    LJsonReq := '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"echo","arguments":{"msg":"Ol' +
+      #$00E1 + ', mundo! Aefos ' + #$20AC + '"}}}';
+    LUtf8Body := TEncoding.UTF8.GetBytes(LJsonReq);
+
+    // Content-Length baseline
+    LRawReq := BuildRawHeadersBytes(
+      TEncoding.ASCII.GetBytes(
+        'POST /mcp HTTP/1.1'#13#10 +
+        'Host: 127.0.0.1'#13#10 +
+        'Authorization: Bearer tok-40'#13#10 +
+        'Content-Type: application/json'#13#10 +
+        'Content-Length: ' + IntToStr(Length(LUtf8Body)) + #13#10 +
+        'Connection: close'#13#10#13#10),
+      LUtf8Body);
+    AssertTrue(RawLoopbackExchange(LPort, LRawReq, False, LStatusCode, LClResp),
+      '40: live Content-Length request succeeded');
+    AssertEqualsInt(200, LStatusCode, '40: live Content-Length 200');
+
+    // Chunked with non-ASCII text (split across 2 chunks)
+    LRawReq := BuildRawHeadersBytes(
+      TEncoding.ASCII.GetBytes(
+        'POST /mcp HTTP/1.1'#13#10 +
+        'Host: 127.0.0.1'#13#10 +
+        'Authorization: Bearer tok-40'#13#10 +
+        'Content-Type: application/json'#13#10 +
+        'Transfer-Encoding: chunked'#13#10 +
+        'Connection: close'#13#10#13#10),
+      MakeChunkedPayload(LUtf8Body, Length(LUtf8Body) div 2));
+    AssertTrue(RawLoopbackExchange(LPort, LRawReq, False, LStatusCode, LChunkResp),
+      '40: live chunked request succeeded');
+    AssertEqualsInt(200, LStatusCode, '40: live chunked 200');
+    AssertEquals(ExtractFirstTextContent(LClResp), ExtractFirstTextContent(LChunkResp),
+      '40: live chunked non-ASCII matches Content-Length');
+
+    // Content-Length + Transfer-Encoding: chunked (valid tools/call) -> 400, CallCount = 0
+    LHost.CallCount := 0;
+    LChunkedPayload := MakeChunkedPayload(LUtf8Body, 0);
+    LRawReq := BuildRawHeadersBytes(
+      TEncoding.ASCII.GetBytes(
+        'POST /mcp HTTP/1.1'#13#10 +
+        'Host: 127.0.0.1'#13#10 +
+        'Authorization: Bearer tok-40'#13#10 +
+        'Content-Type: application/json'#13#10 +
+        'Content-Length: ' + IntToStr(Length(LChunkedPayload)) + #13#10 +
+        'Transfer-Encoding: chunked'#13#10 +
+        'Connection: close'#13#10#13#10),
+      LChunkedPayload);
+    AssertTrue(RawLoopbackExchange(LPort, LRawReq, False, LStatusCode, LChunkResp),
+      '40: live CL+TE request got response');
+    AssertEqualsInt(400, LStatusCode, '40: live CL+TE returns 400');
+    AssertEqualsInt(0, LHost.CallCount, '40: live CL+TE does not run tool');
+
+    // Two Transfer-Encoding: chunked headers (valid tools/call) -> 501, CallCount = 0
+    LHost.CallCount := 0;
+    LRawReq := BuildRawHeadersBytes(
+      TEncoding.ASCII.GetBytes(
+        'POST /mcp HTTP/1.1'#13#10 +
+        'Host: 127.0.0.1'#13#10 +
+        'Authorization: Bearer tok-40'#13#10 +
+        'Content-Type: application/json'#13#10 +
+        'Transfer-Encoding: chunked'#13#10 +
+        'Transfer-Encoding: chunked'#13#10 +
+        'Connection: close'#13#10#13#10),
+      LChunkedPayload);
+    AssertTrue(RawLoopbackExchange(LPort, LRawReq, False, LStatusCode, LChunkResp),
+      '40: live duplicate TE request got response');
+    AssertEqualsInt(501, LStatusCode, '40: live duplicate TE returns 501');
+    AssertEqualsInt(0, LHost.CallCount, '40: live duplicate TE does not run tool');
+
+    // Transfer-Encoding: gzip -> 501
+    LRawReq := BuildRawHeadersBytes(
+      TEncoding.ASCII.GetBytes(
+        'POST /mcp HTTP/1.1'#13#10 +
+        'Host: 127.0.0.1'#13#10 +
+        'Authorization: Bearer tok-40'#13#10 +
+        'Transfer-Encoding: gzip'#13#10 +
+        'Connection: close'#13#10#13#10),
+      TEncoding.ASCII.GetBytes('0'#13#10#13#10));
+    AssertTrue(RawLoopbackExchange(LPort, LRawReq, False, LStatusCode, LChunkResp),
+      '40: live gzip request got response');
+    AssertEqualsInt(501, LStatusCode, '40: live gzip returns 501');
+
+    // Chunked with no token -> 401
+    LRawReq := BuildRawHeadersBytes(
+      TEncoding.ASCII.GetBytes(
+        'POST /mcp HTTP/1.1'#13#10 +
+        'Host: 127.0.0.1'#13#10 +
+        'Content-Type: application/json'#13#10 +
+        'Transfer-Encoding: chunked'#13#10 +
+        'Connection: close'#13#10#13#10),
+      MakeChunkedPayload(LUtf8Body, 0));
+    AssertTrue(RawLoopbackExchange(LPort, LRawReq, False, LStatusCode, LChunkResp),
+      '40: live chunked no-token got response');
+    AssertEqualsInt(401, LStatusCode, '40: live chunked no-token returns 401');
+
+    // Complete JSON chunk (data + CRLF) without final '0' CRLF CRLF + shutdown send -> no reply, CallCount = 0
+    LHost.CallCount := 0;
+    LRawReq := BuildRawHeadersBytes(
+      TEncoding.ASCII.GetBytes(
+        'POST /mcp HTTP/1.1'#13#10 +
+        'Host: 127.0.0.1'#13#10 +
+        'Authorization: Bearer tok-40'#13#10 +
+        'Content-Type: application/json'#13#10 +
+        'Transfer-Encoding: chunked'#13#10 +
+        'Connection: close'#13#10#13#10 +
+        IntToHex(Length(LUtf8Body), 1) + #13#10),
+      BuildRawHeadersBytes(LUtf8Body, TEncoding.ASCII.GetBytes(#13#10)));
+    AssertTrue(not RawLoopbackExchange(LPort, LRawReq, True, LStatusCode, LChunkResp),
+      '40: cut chunked body without 0-chunk gives no reply');
+    AssertEqualsInt(0, LHost.CallCount, '40: cut chunked body without 0-chunk never runs tool');
+
+    // Abrupt close in the middle never runs the tool
+    LHost.CallCount := 0;
+    LRawReq := BuildRawHeadersBytes(
+      TEncoding.ASCII.GetBytes(
+        'POST /mcp HTTP/1.1'#13#10 +
+        'Host: 127.0.0.1'#13#10 +
+        'Authorization: Bearer tok-40'#13#10 +
+        'Content-Type: application/json'#13#10 +
+        'Transfer-Encoding: chunked'#13#10 +
+        'Connection: close'#13#10#13#10),
+      TEncoding.ASCII.GetBytes(IntToHex(Length(LUtf8Body), 1) + #13#10 + '{"jsonrpc":"2.0"'));
+    SendHalfAndClose(LPort, LRawReq);
+    AssertEqualsInt(0, LHost.CallCount, '40: cut connection never runs tool');
+
+    // Content-Length above limit (headers only, no body) -> 413 JSON with "Payload Too Large"
+    LRawReq := TEncoding.ASCII.GetBytes(
+      'POST /mcp HTTP/1.1'#13#10 +
+      'Host: 127.0.0.1'#13#10 +
+      'Authorization: Bearer tok-40'#13#10 +
+      'Content-Type: application/json'#13#10 +
+      'Content-Length: 17000000'#13#10 +
+      'Connection: close'#13#10#13#10);
+    AssertTrue(RawLoopbackExchange(LPort, LRawReq, False, LStatusCode, LChunkResp),
+      '40: live Content-Length > limit got response');
+    AssertEqualsInt(413, LStatusCode, '40: live Content-Length > limit returns 413');
+    AssertTrue(Pos('Payload Too Large', LChunkResp) > 0,
+      '40: live Content-Length > limit body contains Payload Too Large');
+    LJsonVal := TJSONObject.ParseJSONValue(LChunkResp);
+    try
+      AssertTrue(LJsonVal is TJSONObject, '40: live Content-Length > limit response is JSON');
+    finally
+      LJsonVal.Free;
+    end;
+
+    // Chunked 32 MB size line followed by 4 MB of data -> client still reads 413
+    SetLength(LBigBody, 4 * 1024 * 1024);
+    FillChar(LBigBody[0], Length(LBigBody), Ord('a'));
+    LRawReq := BuildRawHeadersBytes(
+      TEncoding.ASCII.GetBytes(
+        'POST /mcp HTTP/1.1'#13#10 +
+        'Host: 127.0.0.1'#13#10 +
+        'Authorization: Bearer tok-40'#13#10 +
+        'Content-Type: application/json'#13#10 +
+        'Transfer-Encoding: chunked'#13#10 +
+        'Connection: close'#13#10#13#10 +
+        '2000000'#13#10),
+      LBigBody);
+    SetLength(LBigBody, 0);
+    AssertTrue(RawLoopbackExchange(LPort, LRawReq, False, LStatusCode, LChunkResp),
+      '40: live chunked 32MB+4MB got response');
+    AssertEqualsInt(413, LStatusCode, '40: live chunked 32MB+4MB returns 413');
+    SetLength(LRawReq, 0);
+
+    LServer.Stop;
+  finally
+    LToolSet.Free;
+    LServer.Free;
+    LHost.Free;
+  end;
+end;
+
 function TestCaseCount: Integer;
 begin
-  Result := 37;
+  Result := 38;
 end;
 
 function TestCaseName(const AIndex: Integer): string;
@@ -14127,6 +14688,7 @@ begin
     34: Result := 'Test 37: OAuth resource server...';
     35: Result := 'Test 38: HTTPS (Schannel)';
     36: Result := 'Test 39: Hosted HTTP dispatch';
+    37: Result := 'Test 40: Chunked request bodies';
   else
     Result := '';
   end;
@@ -14172,6 +14734,7 @@ begin
     34: Result := Test37_OAuth;
     35: Result := Test38_Https;
     36: Result := Test39_HttpDispatch;
+    37: Result := Test40_ChunkedBodies;
   else
     Result := nil;
   end;

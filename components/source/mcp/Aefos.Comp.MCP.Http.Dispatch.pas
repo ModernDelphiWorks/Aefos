@@ -46,6 +46,46 @@ type
       out AResponse: TAefosMCPHttpResponse);
   end;
 
+  TAefosMCPChunkedDecoderState = (
+    cdsSizeStart,
+    cdsSize,
+    cdsSizeBWS,
+    cdsSizeExt,
+    cdsSizeLF,
+    cdsChunkData,
+    cdsChunkDataCR,
+    cdsChunkDataLF,
+    cdsTrailerLineStart,
+    cdsTrailerLine,
+    cdsTrailerLF,
+    cdsFinalLF,
+    cdsDone,
+    cdsError
+  );
+
+  TAefosMCPChunkedDecoder = class
+  private
+    FMaxBodyBytes: Int64;
+    FState: TAefosMCPChunkedDecoderState;
+    FBody: TBytes;
+    FBodyLen: Integer;
+    FChunkSize: Int64;
+    FChunkRemaining: Integer;
+    FLineLen: Integer;
+    FTrailerBytes: Integer;
+    FFinished: Boolean;
+    FErrorStatus: Integer;
+    procedure SetError(AStatus: Integer);
+    procedure EnsureBodyCapacity(ANeeded: Integer);
+    function ProcessSizeLineEnd: Boolean;
+  public
+    constructor Create(AMaxBodyBytes: Integer);
+    procedure Feed(const ABytes: TBytes; AOffset, ACount: Integer);
+    function Body: TBytes;
+    property Finished: Boolean read FFinished;
+    property ErrorStatus: Integer read FErrorStatus;
+  end;
+
   TAefosMCPHttpDispatcher = class(TInterfacedObject, IAefosMCPHttpRequestProcessor)
   private
     FEndpointPath: string;
@@ -166,12 +206,374 @@ begin
     403: Result := '403 Forbidden';
     404: Result := '404 Not Found';
     405: Result := '405 Method Not Allowed';
+    408: Result := '408 Request Timeout';
     411: Result := '411 Length Required';
     413: Result := '413 Payload Too Large';
     500: Result := '500 Internal Server Error';
+    501: Result := '501 Not Implemented';
     503: Result := '503 Service Unavailable';
   else
     Result := '200 OK';
+  end;
+end;
+
+function TryHexDigit(AByte: Byte; out ADigit: Integer): Boolean;
+begin
+  if (AByte >= Ord('0')) and (AByte <= Ord('9')) then
+  begin
+    ADigit := AByte - Ord('0');
+    Result := True;
+  end
+  else if (AByte >= Ord('A')) and (AByte <= Ord('F')) then
+  begin
+    ADigit := 10 + (AByte - Ord('A'));
+    Result := True;
+  end
+  else if (AByte >= Ord('a')) and (AByte <= Ord('f')) then
+  begin
+    ADigit := 10 + (AByte - Ord('a'));
+    Result := True;
+  end
+  else
+  begin
+    ADigit := 0;
+    Result := False;
+  end;
+end;
+
+{ TAefosMCPChunkedDecoder }
+
+constructor TAefosMCPChunkedDecoder.Create(AMaxBodyBytes: Integer);
+begin
+  inherited Create;
+  if AMaxBodyBytes < 0 then
+    FMaxBodyBytes := 0
+  else
+    FMaxBodyBytes := AMaxBodyBytes;
+  FState := cdsSizeStart;
+  SetLength(FBody, 0);
+  FBodyLen := 0;
+  FChunkSize := 0;
+  FChunkRemaining := 0;
+  FLineLen := 0;
+  FTrailerBytes := 0;
+  FFinished := False;
+  FErrorStatus := 0;
+end;
+
+procedure TAefosMCPChunkedDecoder.SetError(AStatus: Integer);
+begin
+  FErrorStatus := AStatus;
+  FState := cdsError;
+end;
+
+procedure TAefosMCPChunkedDecoder.EnsureBodyCapacity(ANeeded: Integer);
+var
+  LNewCap: Integer;
+begin
+  if ANeeded <= Length(FBody) then
+    Exit;
+  LNewCap := Length(FBody);
+  if LNewCap < 256 then
+    LNewCap := 256;
+  while LNewCap < ANeeded do
+  begin
+    if LNewCap > (High(Integer) div 2) then
+    begin
+      LNewCap := ANeeded;
+      Break;
+    end;
+    LNewCap := LNewCap * 2;
+  end;
+  if (FMaxBodyBytes > 0) and (LNewCap > FMaxBodyBytes) then
+    LNewCap := Integer(FMaxBodyBytes);
+  if LNewCap < ANeeded then
+    LNewCap := ANeeded;
+  SetLength(FBody, LNewCap);
+end;
+
+function TAefosMCPChunkedDecoder.ProcessSizeLineEnd: Boolean;
+begin
+  if FChunkSize > (FMaxBodyBytes - FBodyLen) then
+  begin
+    SetError(413);
+    Result := False;
+    Exit;
+  end;
+  if FChunkSize = 0 then
+    FState := cdsTrailerLineStart
+  else
+  begin
+    FChunkRemaining := Integer(FChunkSize);
+    FState := cdsChunkData;
+  end;
+  Result := True;
+end;
+
+procedure TAefosMCPChunkedDecoder.Feed(const ABytes: TBytes; AOffset, ACount: Integer);
+const
+  MAX_SIZE_LINE_BYTES = 4096;
+  MAX_TRAILER_BYTES = 16384;
+var
+  LIdx: Integer;
+  LEnd: Integer;
+  LByte: Byte;
+  LDigit: Integer;
+  LAvail: Integer;
+  LCopy: Integer;
+begin
+  if FFinished or (FErrorStatus <> 0) then
+    Exit;
+  if (AOffset < 0) or (ACount <= 0) or (AOffset >= Length(ABytes)) then
+    Exit;
+
+  LEnd := AOffset + ACount;
+  if LEnd > Length(ABytes) then
+    LEnd := Length(ABytes);
+
+  LIdx := AOffset;
+  while LIdx < LEnd do
+  begin
+    LByte := ABytes[LIdx];
+    case FState of
+      cdsSizeStart:
+        begin
+          Inc(FLineLen);
+          if FLineLen > MAX_SIZE_LINE_BYTES then
+          begin
+            SetError(400);
+            Exit;
+          end;
+          if TryHexDigit(LByte, LDigit) then
+          begin
+            FChunkSize := LDigit;
+            if FChunkSize > FMaxBodyBytes then
+              FChunkSize := FMaxBodyBytes + 1;
+            FState := cdsSize;
+          end
+          else
+          begin
+            SetError(400);
+            Exit;
+          end;
+        end;
+
+      cdsSize:
+        begin
+          Inc(FLineLen);
+          if FLineLen > MAX_SIZE_LINE_BYTES then
+          begin
+            SetError(400);
+            Exit;
+          end;
+          if TryHexDigit(LByte, LDigit) then
+          begin
+            if FChunkSize <= FMaxBodyBytes then
+            begin
+              FChunkSize := FChunkSize * 16 + LDigit;
+              if FChunkSize > FMaxBodyBytes then
+                FChunkSize := FMaxBodyBytes + 1;
+            end;
+          end
+          else if (LByte = 32) or (LByte = 9) then
+            FState := cdsSizeBWS
+          else if LByte = Ord(';') then
+            FState := cdsSizeExt
+          else if LByte = 13 then
+            FState := cdsSizeLF
+          else
+          begin
+            SetError(400);
+            Exit;
+          end;
+        end;
+
+      cdsSizeBWS:
+        begin
+          Inc(FLineLen);
+          if FLineLen > MAX_SIZE_LINE_BYTES then
+          begin
+            SetError(400);
+            Exit;
+          end;
+          if (LByte = 32) or (LByte = 9) then
+          begin
+            // Optional whitespace before ';'
+          end
+          else if LByte = Ord(';') then
+            FState := cdsSizeExt
+          else
+          begin
+            SetError(400);
+            Exit;
+          end;
+        end;
+
+      cdsSizeExt:
+        begin
+          Inc(FLineLen);
+          if FLineLen > MAX_SIZE_LINE_BYTES then
+          begin
+            SetError(400);
+            Exit;
+          end;
+          if LByte = 13 then
+            FState := cdsSizeLF
+          else if LByte = 10 then
+          begin
+            SetError(400);
+            Exit;
+          end;
+        end;
+
+      cdsSizeLF:
+        begin
+          Inc(FLineLen);
+          if FLineLen > MAX_SIZE_LINE_BYTES then
+          begin
+            SetError(400);
+            Exit;
+          end;
+          if LByte = 10 then
+          begin
+            if not ProcessSizeLineEnd then
+              Exit;
+          end
+          else
+          begin
+            SetError(400);
+            Exit;
+          end;
+        end;
+
+      cdsChunkData:
+        begin
+          LAvail := LEnd - LIdx;
+          if LAvail > FChunkRemaining then
+            LCopy := FChunkRemaining
+          else
+            LCopy := LAvail;
+          EnsureBodyCapacity(FBodyLen + LCopy);
+          Move(ABytes[LIdx], FBody[FBodyLen], LCopy);
+          Inc(FBodyLen, LCopy);
+          Dec(FChunkRemaining, LCopy);
+          Inc(LIdx, LCopy);
+          if FChunkRemaining = 0 then
+            FState := cdsChunkDataCR;
+          Continue;
+        end;
+
+      cdsChunkDataCR:
+        begin
+          if LByte = 13 then
+            FState := cdsChunkDataLF
+          else
+          begin
+            SetError(400);
+            Exit;
+          end;
+        end;
+
+      cdsChunkDataLF:
+        begin
+          if LByte = 10 then
+          begin
+            FChunkSize := 0;
+            FLineLen := 0;
+            FState := cdsSizeStart;
+          end
+          else
+          begin
+            SetError(400);
+            Exit;
+          end;
+        end;
+
+      cdsTrailerLineStart:
+        begin
+          if LByte = 13 then
+            FState := cdsFinalLF
+          else if LByte = 10 then
+          begin
+            SetError(400);
+            Exit;
+          end
+          else
+          begin
+            Inc(FTrailerBytes);
+            if FTrailerBytes > MAX_TRAILER_BYTES then
+            begin
+              SetError(400);
+              Exit;
+            end;
+            FState := cdsTrailerLine;
+          end;
+        end;
+
+      cdsTrailerLine:
+        begin
+          Inc(FTrailerBytes);
+          if FTrailerBytes > MAX_TRAILER_BYTES then
+          begin
+            SetError(400);
+            Exit;
+          end;
+          if LByte = 13 then
+            FState := cdsTrailerLF
+          else if LByte = 10 then
+          begin
+            SetError(400);
+            Exit;
+          end;
+        end;
+
+      cdsTrailerLF:
+        begin
+          Inc(FTrailerBytes);
+          if FTrailerBytes > MAX_TRAILER_BYTES then
+          begin
+            SetError(400);
+            Exit;
+          end;
+          if LByte = 10 then
+            FState := cdsTrailerLineStart
+          else
+          begin
+            SetError(400);
+            Exit;
+          end;
+        end;
+
+      cdsFinalLF:
+        begin
+          if LByte = 10 then
+          begin
+            FFinished := True;
+            FState := cdsDone;
+            Exit;
+          end
+          else
+          begin
+            SetError(400);
+            Exit;
+          end;
+        end;
+
+      cdsDone, cdsError:
+        Exit;
+    end;
+    Inc(LIdx);
+  end;
+end;
+
+function TAefosMCPChunkedDecoder.Body: TBytes;
+begin
+  if FBodyLen = 0 then
+    SetLength(Result, 0)
+  else
+  begin
+    SetLength(Result, FBodyLen);
+    Move(FBody[0], Result[0], FBodyLen);
   end;
 end;
 

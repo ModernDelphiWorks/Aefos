@@ -68,8 +68,9 @@ type
     procedure CloseLiveConns;
     function JoinAndFreeThread(AThread: TObject; ADeadline: UInt64): Boolean;
     procedure HandleConnection(ASock: TSocket);
+    procedure DrainOnError(const AIO: TAefosMCPConnIO);
     function ReadHttpRequest(const AIO: TAefosMCPConnIO;
-      out ARequest: TAefosMCPHttpRequest): Boolean;
+      out ARequest: TAefosMCPHttpRequest; out AErrorStatus: Integer): Boolean;
     procedure SendHttpResponse(const AIO: TAefosMCPConnIO;
       const AResponse: TAefosMCPHttpResponse);
   public
@@ -97,11 +98,14 @@ function GetTickCount64: UInt64; stdcall; external 'kernel32.dll' name 'GetTickC
 {$IFEND}
 
 const
-  RECV_TIMEOUT_MS   = 15000;
-  STOP_TIMEOUT_MS   = 5000;
-  MAX_HEADER_BYTES  = 65536;
-  LOCALHOST_NET     = $0100007F;
-  FIONBIO_CMD       = Longint(Int64(FIONBIO) - Int64($100000000));
+  RECV_TIMEOUT_MS         = 15000;
+  CHUNKED_BODY_TIMEOUT_MS = 60000;
+  DRAIN_TIMEOUT_MS        = 2000;
+  DRAIN_MAX_BYTES         = 32 * 1024 * 1024;
+  STOP_TIMEOUT_MS         = 5000;
+  MAX_HEADER_BYTES        = 65536;
+  LOCALHOST_NET           = $0100007F;
+  FIONBIO_CMD             = Longint(Int64(FIONBIO) - Int64($100000000));
 
 type
   TAcceptThread = class(TThread)
@@ -653,11 +657,11 @@ begin
 end;
 
 function TAefosMCPHttpTransport.ReadHttpRequest(const AIO: TAefosMCPConnIO;
-  out ARequest: TAefosMCPHttpRequest): Boolean;
+  out ARequest: TAefosMCPHttpRequest; out AErrorStatus: Integer): Boolean;
 var
   LBuf: TBytes;
   LTotal: Integer;
-  LChunk: array[0..4095] of Byte;
+  LChunk: TBytes;
   LRecvd: Integer;
   LHeaderEnd: Integer;
   LHeaderText: string;
@@ -671,13 +675,22 @@ var
   LHdrName: string;
   LHdrVal: string;
   LContentLength: Integer;
+  LContentLength64: Int64;
+  LHasContentLength: Boolean;
+  LContentLengthTooLarge: Boolean;
+  LHasTransferEncoding: Boolean;
+  LTransferEncodingCount: Integer;
+  LTransferEncodingVal: string;
   LBodyStart: Integer;
   LBodyBytes: TBytes;
+  LDecoder: TAefosMCPChunkedDecoder;
+  LBodyDeadline: UInt64;
   LPeerAddr: TSockAddrIn;
   LPeerLen: Integer;
   LIP: Cardinal;
 begin
   Result := False;
+  AErrorStatus := 0;
   ARequest.Method := '';
   ARequest.Path := '';
   ARequest.Body := '';
@@ -699,13 +712,14 @@ begin
 
   LTotal := 0;
   SetLength(LBuf, 0);
+  SetLength(LChunk, 4096);
   LHeaderEnd := -1;
 
   while LHeaderEnd < 0 do
   begin
     if FCancelled then
       Exit;
-    LRecvd := AIO.Recv(LChunk[0], SizeOf(LChunk));
+    LRecvd := AIO.Recv(LChunk[0], Length(LChunk));
     if LRecvd <= 0 then
       Exit;
     if LTotal + LRecvd > MAX_HEADER_BYTES + AEFOS_MCP_HTTP_MAX_BODY_BYTES then
@@ -720,6 +734,11 @@ begin
 
   LHeaderText := TEncoding.ASCII.GetString(LBuf, 0, LHeaderEnd);
   LContentLength := 0;
+  LHasContentLength := False;
+  LContentLengthTooLarge := False;
+  LHasTransferEncoding := False;
+  LTransferEncodingCount := 0;
+  LTransferEncodingVal := '';
 
   LLines := TStringList.Create;
   try
@@ -748,9 +767,24 @@ begin
       LHdrVal := Trim(Copy(LLine, LColon + 1, MaxInt));
       if SameText(LHdrName, 'Content-Length') then
       begin
-        LContentLength := StrToIntDef(LHdrVal, 0);
-        if (LContentLength < 0) or (LContentLength > AEFOS_MCP_HTTP_MAX_BODY_BYTES) then
-          Exit;
+        LHasContentLength := True;
+        if TryStrToInt64(LHdrVal, LContentLength64) then
+        begin
+          if LContentLength64 < 0 then
+            LContentLength := -1
+          else if LContentLength64 > AEFOS_MCP_HTTP_MAX_BODY_BYTES then
+            LContentLengthTooLarge := True
+          else
+            LContentLength := Integer(LContentLength64);
+        end
+        else
+          LContentLength := 0;
+      end
+      else if SameText(LHdrName, 'Transfer-Encoding') then
+      begin
+        LHasTransferEncoding := True;
+        Inc(LTransferEncodingCount);
+        LTransferEncodingVal := LHdrVal;
       end
       else
         AefosMCPHttpApplyHeader(ARequest, LHdrName, LHdrVal);
@@ -759,14 +793,79 @@ begin
     LLines.Free;
   end;
 
+  if LHasTransferEncoding and LHasContentLength then
+  begin
+    AErrorStatus := 400;
+    Exit;
+  end;
+
+  if LHasTransferEncoding then
+  begin
+    if (LTransferEncodingCount > 1) or
+       (not SameText(Trim(LTransferEncodingVal), 'chunked')) then
+    begin
+      AErrorStatus := 501;
+      Exit;
+    end;
+  end
+  else if LContentLengthTooLarge then
+  begin
+    AErrorStatus := 413;
+    Exit;
+  end
+  else if LContentLength < 0 then
+    Exit;
+
   LBodyStart := LHeaderEnd + 4;
-  if LContentLength > 0 then
+  if LHasTransferEncoding then
+  begin
+    LDecoder := TAefosMCPChunkedDecoder.Create(AEFOS_MCP_HTTP_MAX_BODY_BYTES);
+    try
+      LBodyDeadline := GetTickCount64 + CHUNKED_BODY_TIMEOUT_MS;
+      if LTotal > LBodyStart then
+        LDecoder.Feed(LBuf, LBodyStart, LTotal - LBodyStart);
+      while (not LDecoder.Finished) and (LDecoder.ErrorStatus = 0) do
+      begin
+        if FCancelled then
+          Exit;
+        if GetTickCount64 >= LBodyDeadline then
+        begin
+          AErrorStatus := 408;
+          Exit;
+        end;
+        LRecvd := AIO.Recv(LChunk[0], Length(LChunk));
+        if FCancelled then
+          Exit;
+        if GetTickCount64 >= LBodyDeadline then
+        begin
+          AErrorStatus := 408;
+          Exit;
+        end;
+        if LRecvd <= 0 then
+          Exit;
+        LDecoder.Feed(LChunk, 0, LRecvd);
+      end;
+      if LDecoder.ErrorStatus <> 0 then
+      begin
+        AErrorStatus := LDecoder.ErrorStatus;
+        Exit;
+      end;
+      if not LDecoder.Finished then
+        Exit;
+      LBodyBytes := LDecoder.Body;
+      if Length(LBodyBytes) > 0 then
+        ARequest.Body := TEncoding.UTF8.GetString(LBodyBytes);
+    finally
+      LDecoder.Free;
+    end;
+  end
+  else if LContentLength > 0 then
   begin
     while (LTotal - LBodyStart) < LContentLength do
     begin
       if FCancelled then
         Exit;
-      LRecvd := AIO.Recv(LChunk[0], SizeOf(LChunk));
+      LRecvd := AIO.Recv(LChunk[0], Length(LChunk));
       if LRecvd <= 0 then
         Exit;
       SetLength(LBuf, LTotal + LRecvd);
@@ -810,16 +909,51 @@ begin
     AIO.SendAll(LBodyBytes);
 end;
 
+procedure TAefosMCPHttpTransport.DrainOnError(const AIO: TAefosMCPConnIO);
+var
+  LDeadline: UInt64;
+  LNow: UInt64;
+  LTotalDrained: Int64;
+  LTimeout: Cardinal;
+  LRecvd: Integer;
+  LBuf: array[0..4095] of Byte;
+begin
+  if Assigned(AIO.TlsSession) then
+    AIO.TlsSession.Shutdown;
+  shutdown(AIO.Sock, SD_SEND);
+  LDeadline := GetTickCount64 + DRAIN_TIMEOUT_MS;
+  LTotalDrained := 0;
+  while not FCancelled do
+  begin
+    LNow := GetTickCount64;
+    if LNow >= LDeadline then
+      Break;
+    LTimeout := Cardinal(LDeadline - LNow);
+    if LTimeout > 500 then
+      LTimeout := 500;
+    setsockopt(AIO.Sock, SOL_SOCKET, SO_RCVTIMEO, PAnsiChar(@LTimeout), SizeOf(LTimeout));
+    LRecvd := AIO.Recv(LBuf[0], SizeOf(LBuf));
+    if LRecvd <= 0 then
+      Break;
+    Inc(LTotalDrained, LRecvd);
+    if LTotalDrained >= DRAIN_MAX_BYTES then
+      Break;
+  end;
+end;
+
 procedure TAefosMCPHttpTransport.HandleConnection(ASock: TSocket);
 var
   LReq: TAefosMCPHttpRequest;
   LResp: TAefosMCPHttpResponse;
   LConnIO: TAefosMCPConnIO;
   LTlsProvider: IAefosMCPTlsProvider;
+  LErrorStatus: Integer;
+  LDidTlsShutdown: Boolean;
 begin
   LTlsProvider := FTlsProvider;
   LConnIO.Sock := ASock;
   LConnIO.TlsSession := nil;
+  LDidTlsShutdown := False;
   if Assigned(LTlsProvider) then
   begin
     LConnIO.TlsSession := LTlsProvider.CreateSession;
@@ -828,13 +962,32 @@ begin
       Exit;
   end;
   try
-    if not ReadHttpRequest(LConnIO, LReq) then
+    if not ReadHttpRequest(LConnIO, LReq, LErrorStatus) then
+    begin
+      if (LErrorStatus <> 0) and (not FCancelled) then
+      begin
+        LResp.StatusCode := LErrorStatus;
+        LResp.ContentType := 'application/json';
+        SetLength(LResp.Headers, 0);
+        case LErrorStatus of
+          400: LResp.Body := '{"error":"Bad Request"}';
+          408: LResp.Body := '{"error":"Request Timeout"}';
+          413: LResp.Body := '{"error":"Payload Too Large"}';
+          501: LResp.Body := '{"error":"Not Implemented"}';
+        else
+          LResp.Body := '{"error":"Bad Request"}';
+        end;
+        SendHttpResponse(LConnIO, LResp);
+        LDidTlsShutdown := Assigned(LConnIO.TlsSession);
+        DrainOnError(LConnIO);
+      end;
       Exit;
+    end;
 
     FDispatcherObj.Process(LReq, LResp);
     SendHttpResponse(LConnIO, LResp);
   finally
-    if Assigned(LConnIO.TlsSession) then
+    if (not LDidTlsShutdown) and Assigned(LConnIO.TlsSession) then
       LConnIO.TlsSession.Shutdown;
   end;
 end;

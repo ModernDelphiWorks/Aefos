@@ -21,6 +21,7 @@
    - [TAefosMCPResourceSet](#taefosmcpresourceset)
    - [TAefosMCPPromptSet](#taefosmcppromptset)
    - [Registro Fluente (Aefos.Comp.MCP.Fluent)](#registro-fluente-aefoscompmcpfluent)
+   - [Registro por Atributos (opcional, somente Delphi)](#registro-por-atributos-opcional-somente-delphi)
    - [Validação em Tempo de Registro](#validação-em-tempo-de-registro)
    - [Acessores Tipados do Contexto (IAefosMCPToolContext)](#acessores-tipados-do-contexto-iaefosmcptoolcontext)
    - [Construtor Fluente de Resultado (TAefosMCPJson)](#construtor-fluente-de-resultado-taefosmcpjson)
@@ -40,7 +41,7 @@
 7. [Demos e Testes Unitários](#7-demos-e-testes-unitários)
    - [ErpMcpDemo (Console)](#erpmcpdemo-console)
    - [ErpMcpVisualDemo (VCL)](#erpmcpvisualdemo-vcl)
-   - [AefosComponentsTests (Suite com 37 Cenários)](#aefoscomponentstests-suite-com-37-cenários)
+   - [AefosComponentsTests (Suite com 38 Cenários)](#aefoscomponentstests-suite-com-38-cenários)
    - [Comandos de Compilação e Execução via Linha de Comando](#comandos-de-compilação-e-execução-via-linha-de-comando)
 8. [Licença — Incorporação em Produtos Comerciais e Fechados](#8-licença--incorporação-em-produtos-comerciais-e-fechados)
    - [O que a exceção cobre (o "Components Runtime")](#81-o-que-a-exceção-cobre-o-components-runtime)
@@ -777,9 +778,68 @@ ToolSet.Fluent
 
 ---
 
+### Registro por Atributos (opcional, somente Delphi)
+
+Para projetos **somente Delphi** (10 Seattle ou superior), a unit opcional `Aefos.Comp.MCP.Attributes` permite expor métodos decorados diretamente para o `TAefosMCPToolSet`, mantendo intactos políticas de permissão, guardiões, escopos, auditoria e `MarshalToMainThread`. Em Lazarus/FPC e como padrão da suíte, permanece o registro fluente.
+
+#### Como Habilitar
+
+1. Adicione `components\source\optional` ao **Search Path** do projeto (a unit não integra nenhum `.dpk`).
+2. Inclua `Aefos.Comp.MCP.Attributes` no `uses` da unit que declara a classe decorada e da unit que chama `Register`.
+
+```pascal
+type
+  TStockTools = class
+  public
+    [MCPTool('stock_balance', 'Balance of a product in a branch', mrlReadOnly)]
+    [MCPTitle('Stock Balance')]
+    [MCPIdempotent]
+    [MCPClosedWorld]
+    function StockBalance(
+      [MCPParam('Product code')] AProduct: Integer;
+      [MCPParam('branch', 'Branch code')] [MCPOptional('1')] ABranchId: Integer): Double;
+  end;
+
+// No startup do servidor:
+TAefosMCPAttributeTools.Register(AefosMCPToolSet1, FStockTools);
+```
+
+Atributos disponíveis: `[MCPTool(Nome, Descricao, Risco)]` (risco obrigatório), `[MCPTitle]`, `[MCPIdempotent]`, `[MCPClosedWorld]`, `[MCPScopes]`, `[MCPParam(Desc)]` / `[MCPParam(Nome, Desc)]` e `[MCPOptional]` / `[MCPOptional(Default)]`. Quando nenhum nome explícito é informado, o nome do parâmetro Pascal sem prefixo `A` seguido de maiúscula é convertido para `snake_case` (`ABranchId` → `branch_id`).
+
+#### Mapeamento de Tipos
+
+| Tipo Delphi (Parâmetro) | Esquema MCP | Observações |
+|---|---|---|
+| `Byte..Int64`, `Cardinal`, `UInt64` | `integer` | Verifica faixa exata do tipo (`-32602` fora da faixa) |
+| `Double`, `Single`, `Extended`, `Currency` | `number` | Conversão com ponto invariante |
+| `string`, `Boolean` | `string`, `boolean` | — |
+| `TDateTime`, `TDate` | `string` (`date-time`, `date`) | ISO 8601 (`TTime` não suportado) |
+| Enumerações | `string` (`enum`) | A entrada deve ser exatamente um dos nomes do esquema (apenas o padrão de `MCPOptional` ignora maiúsculas/minúsculas) |
+| `TArray<Escalar>` | `array` | Elementos escalares suportados acima |
+| `TJSONObject`, `TJSONArray` | `object`, `array` | Emprestados; o método não deve liberá-los |
+| `IAefosMCPToolContext` | *(omitido do esquema)* | Injetado automaticamente (máx. 1 por método) |
+
+**Tipos de retorno suportados:** `procedure` (`'OK'`), `string`, inteiros, floats (ponto invariante), `Boolean` (`'true'`/`'false'`), `TDateTime`/`TDate` (ISO 8601), enumeração, `TAefosMCPToolResult`, `TJSONObject` (`Structured`, liberado pelo binder), `TJSONArray` (`Json`, liberado pelo binder), `record` (até profundidade 8, campos sem prefixo `F` em `snake_case`, retornados como `Structured`) e `TArray<Escalar|Record>` (`Json`).
+
+#### Validação e Ciclo de Vida
+
+- **Registro tudo-ou-nada (`EAefosMCPAttributeError`)**: todos os métodos e tipos (inclusive campos de `record` de retorno) são validados antes de alterar o `TAefosMCPToolSet`. Qualquer erro informa `'Classe.Metodo'`, o parâmetro e o motivo, e nada é adicionado. Se `Register` falhar com `AOwnsInstance = True`, a instância **não** é liberada.
+- **Tempo de vida da instância**: `Register` retorna um `TAefosMCPAttributeTools` pertencente ao `AToolSet`; destruí-lo remove apenas as ferramentas adicionadas por ele. Se a instância for `TComponent`, usa `FreeNotification` para remover as ferramentas automaticamente caso morra primeiro. Para `TObject` comum, garanta que ele sobreviva ao registro ou passe `AOwnsInstance = True`.
+- **Parâmetros opcionais e `null`**: assim como no registro fluente, enviar `null` explícito para um parâmetro opcional é recusado (`-32602`) — omita o parâmetro quando não quiser informá-lo.
+
+> [!WARNING]
+> - **Decore uma classe de fachada feita para o agente**, nunca suas classes de domínio/negócio diretamente.
+> - **Apenas métodos `public` ou `published`** são inspecionados via RTTI.
+> - **Métodos invisíveis sem RTTI**: o Delphi não gera nenhuma RTTI para um método que use um tipo sem RTTI (por exemplo, uma enumeração com valores explícitos como `(a = 1, b = 5)`); esse método fica invisível e `Register` não consegue reportá-lo. Verifique `TAefosMCPAttributeTools.ToolCount` na inicialização da aplicação.
+> - **Sem `Aefos.Comp.MCP.Attributes` no `uses`**, o compilador Delphi ignora atributos desconhecidos apenas com um *warning* e nenhuma ferramenta será registrada. Recomenda-se adicionar `{$WARN UNKNOWN_CUSTOM_ATTRIBUTE ERROR}` nas units com classes decoradas para transformar esse *warning* em erro de compilação (verificado no Delphi 13).
+> - **Renomear um parâmetro** sem `[MCPParam('nome', ...)]` explícito altera o contrato JSON visto pelo agente.
+> - **Com `MarshalToMainThread = False`**, chamadas ao objeto registrado podem ocorrer de forma concorrente em múltiplas threads.
+
+---
+
 ### Validação em Tempo de Registro
 
-No modelo baseado em atributos e RTTI, falhas de nomenclatura ou ausência de manipuladores só se manifestavam tarde, durante a interação do agente em produção. A API fluente valida todo o contrato **no momento do registro ou na ativação do servidor**:
+Tanto o registro fluente quanto o registro por atributos validam todo o contrato **no momento do registro ou na ativação do servidor**:
 
 1. **Nome Duplicado (`EAefosMCPDuplicateTool`)**:
    - Levantada imediatamente se uma ferramenta com o mesmo nome for registrada mais de uma vez no mesmo `TAefosMCPToolSet`. A propriedade `ToolName: string` da exceção identifica o identificador em conflito.
@@ -1597,7 +1657,7 @@ Demonstração interativa e visual rica para Delphi VCL:
   - Sem provedor de IA instalado o demo **continua abrindo e servindo MCP**: o chat
     avisa o que falta em uma linha, sem diálogo modal e sem exceção na tela.
 
-### AefosComponentsTests (Suite com 37 Cenários)
+### AefosComponentsTests (Suite com 38 Cenários)
 
 Suite completa de testes automatizados com cobertura rigorosa de regressão:
 - Localização: `components\tests\AefosComponentsTests.dpr`

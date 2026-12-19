@@ -15448,9 +15448,241 @@ begin
   end;
 end;
 
+type
+  TTest43Host = class
+  public
+    CachedCalls: Integer;
+    ErrorCalls: Integer;
+    UncachedCalls: Integer;
+    DenyPrincipal: string;
+    procedure OnCachedTool(Sender: TObject; const AParams: TJSONObject;
+      const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+    procedure OnErrorTool(Sender: TObject; const AParams: TJSONObject;
+      const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+    procedure OnUncachedTool(Sender: TObject; const AParams: TJSONObject;
+      const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+    procedure OnAuthorizeTool(Sender: TObject; const AToolName: string;
+      const AContext: IAefosMCPToolContext; var AAllowed: Boolean; var AReason: string);
+  end;
+
+procedure TTest43Host.OnCachedTool(Sender: TObject; const AParams: TJSONObject;
+  const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+begin
+  Inc(CachedCalls);
+  AResult := TAefosMCPToolResult.Text(Format('count=%d', [CachedCalls]));
+end;
+
+procedure TTest43Host.OnErrorTool(Sender: TObject; const AParams: TJSONObject;
+  const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+begin
+  Inc(ErrorCalls);
+  AResult := TAefosMCPToolResult.Error(Format('err=%d', [ErrorCalls]));
+end;
+
+procedure TTest43Host.OnUncachedTool(Sender: TObject; const AParams: TJSONObject;
+  const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+begin
+  Inc(UncachedCalls);
+  AResult := TAefosMCPToolResult.Text(Format('uncached=%d', [UncachedCalls]));
+end;
+
+procedure TTest43Host.OnAuthorizeTool(Sender: TObject; const AToolName: string;
+  const AContext: IAefosMCPToolContext; var AAllowed: Boolean; var AReason: string);
+begin
+  if (DenyPrincipal <> '') and (AContext.GetPrincipal = DenyPrincipal) then
+  begin
+    AAllowed := False;
+    AReason := 'principal denied';
+  end
+  else
+    AAllowed := True;
+end;
+
+function ExtractToolResultText(const AResponseJson: string): string;
+var
+  LRoot: TJSONValue;
+  LResultObj: TJSONObject;
+  LContentArr: TJSONArray;
+  LFirstItem: TJSONObject;
+begin
+  Result := '';
+  LRoot := TJSONObject.ParseJSONValue(AResponseJson);
+  try
+    if not (LRoot is TJSONObject) then
+      Exit;
+    LResultObj := TJSONObject(LRoot).GetValue('result') as TJSONObject;
+    if not Assigned(LResultObj) then
+      Exit;
+    LContentArr := LResultObj.GetValue('content') as TJSONArray;
+    if (not Assigned(LContentArr)) or (LContentArr.Count = 0) then
+      Exit;
+    LFirstItem := LContentArr.Items[0] as TJSONObject;
+    if Assigned(LFirstItem) then
+      LFirstItem.TryGetString('text', Result);
+  finally
+    LRoot.Free;
+  end;
+end;
+
+procedure Test43_ToolResultCache;
+var
+  LHost: TTest43Host;
+  LServer: TAefosMCPServer;
+  LToolSet: TAefosMCPToolSet;
+  LResp1: string;
+  LResp2: string;
+  LReqAlice: TAefosMCPRequestContext;
+  LReqBob: TAefosMCPRequestContext;
+  LRoot: TJSONValue;
+  LErrCode: Integer;
+  LRaised: Boolean;
+  LSrcItem: TAefosMCPToolItem;
+  LDstItem: TAefosMCPToolItem;
+begin
+  WriteLn('Test 43: Per-tool result cache (TTL, canonical args, eviction, invalidation, principal, denial)...');
+  LHost := TTest43Host.Create;
+  LServer := TAefosMCPServer.Create(nil);
+  LToolSet := TAefosMCPToolSet.Create(nil);
+  try
+    LServer.TransportKind := mtkHosted;
+    LServer.MarshalToMainThread := False;
+    LServer.AllowUnauthenticatedNetwork := True;
+    LServer.OnAuthorizeTool := LHost.OnAuthorizeTool;
+    LToolSet.Server := LServer;
+
+    LToolSet.Fluent
+      .Add('cached_tool', 'Cached tool')
+      .Risk(mrlReadOnly)
+      .Cache(1)
+      .Param('a', 'A').AsInteger.Optional
+      .Param('b', 'B').AsInteger.Optional
+      .Execute(LHost.OnCachedTool)
+      .Add('err_tool', 'Error tool')
+      .Risk(mrlReadOnly)
+      .Cache(10)
+      .Execute(LHost.OnErrorTool)
+      .Add('uncached_tool', 'Uncached tool')
+      .Risk(mrlReadOnly)
+      .Execute(LHost.OnUncachedTool);
+
+    // 1. Same args twice -> handler ran once, same text
+    LResp1 := LServer.ProcessFrame('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"cached_tool","arguments":{"a":1,"b":2}}}');
+    LResp2 := LServer.ProcessFrame('{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"cached_tool","arguments":{"a":1,"b":2}}}');
+    AssertEqualsInt(1, LHost.CachedCalls, '43: same args twice runs handler once');
+    AssertEquals('count=1', ExtractToolResultText(LResp1), '43: first call text');
+    AssertEquals('count=1', ExtractToolResultText(LResp2), '43: second call cached text');
+
+    // 2. Args with keys in another order -> still once
+    LResp2 := LServer.ProcessFrame('{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"cached_tool","arguments":{"b":2,"a":1}}}');
+    AssertEqualsInt(1, LHost.CachedCalls, '43: reordered keys hit cache');
+    AssertEquals('count=1', ExtractToolResultText(LResp2), '43: reordered keys cached text');
+
+    // 3. Different args -> runs again
+    LResp2 := LServer.ProcessFrame('{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"cached_tool","arguments":{"a":1,"b":3}}}');
+    AssertEqualsInt(2, LHost.CachedCalls, '43: different args runs handler again');
+    AssertEquals('count=2', ExtractToolResultText(LResp2), '43: different args text');
+
+    // 4. After sleeping 1200 ms -> runs again (expiry)
+    Sleep(1200);
+    LResp2 := LServer.ProcessFrame('{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"cached_tool","arguments":{"a":1,"b":2}}}');
+    AssertEqualsInt(3, LHost.CachedCalls, '43: expired entry runs handler again');
+    AssertEquals('count=3', ExtractToolResultText(LResp2), '43: expired entry text');
+
+    // 5. Tool returning isError -> never cached (two calls, two runs)
+    LServer.ProcessFrame('{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"err_tool","arguments":{}}}');
+    LServer.ProcessFrame('{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"err_tool","arguments":{}}}');
+    AssertEqualsInt(2, LHost.ErrorCalls, '43: isError result is never cached');
+
+    // 6. Tool with ttl 0 -> two runs
+    LServer.ProcessFrame('{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"uncached_tool","arguments":{}}}');
+    LServer.ProcessFrame('{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"uncached_tool","arguments":{}}}');
+    AssertEqualsInt(2, LHost.UncachedCalls, '43: ttl 0 tool is never cached');
+
+    // 7. InvalidateToolCache(name) -> next call runs; ClearToolCache -> next call runs
+    LServer.InvalidateToolCache('cached_tool');
+    LServer.ProcessFrame('{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"cached_tool","arguments":{"a":1,"b":2}}}');
+    AssertEqualsInt(4, LHost.CachedCalls, '43: InvalidateToolCache forces re-run');
+
+    LServer.ClearToolCache;
+    LServer.ProcessFrame('{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"cached_tool","arguments":{"a":1,"b":2}}}');
+    AssertEqualsInt(5, LHost.CachedCalls, '43: ClearToolCache forces re-run');
+
+    // 8. ToolCacheMaxEntries = 2: three different args then first again -> first ran twice
+    LServer.ClearToolCache;
+    LServer.ToolCacheMaxEntries := 2;
+    LToolSet.Tools.FindByName('cached_tool').CacheTtlSeconds := 60;
+    LHost.CachedCalls := 0;
+    LServer.ProcessFrame('{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"cached_tool","arguments":{"a":10}}}');
+    LServer.ProcessFrame('{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"cached_tool","arguments":{"a":20}}}');
+    LServer.ProcessFrame('{"jsonrpc":"2.0","id":14,"method":"tools/call","params":{"name":"cached_tool","arguments":{"a":30}}}');
+    LServer.ProcessFrame('{"jsonrpc":"2.0","id":15,"method":"tools/call","params":{"name":"cached_tool","arguments":{"a":10}}}');
+    AssertEqualsInt(4, LHost.CachedCalls, '43: max entries 2 evicted oldest entry so first arg ran again');
+
+    // 9. Principal separation: two principals with same args -> two runs
+    LServer.ClearToolCache;
+    LServer.ToolCacheMaxEntries := 1000;
+    LHost.CachedCalls := 0;
+    FillChar(LReqAlice, SizeOf(LReqAlice), 0);
+    LReqAlice.Principal := 'alice';
+    FillChar(LReqBob, SizeOf(LReqBob), 0);
+    LReqBob.Principal := 'bob';
+
+    LServer.ProcessFrame('{"jsonrpc":"2.0","id":16,"method":"tools/call","params":{"name":"cached_tool","arguments":{"a":99}}}', LReqAlice);
+    LServer.ProcessFrame('{"jsonrpc":"2.0","id":17,"method":"tools/call","params":{"name":"cached_tool","arguments":{"a":99}}}', LReqBob);
+    AssertEqualsInt(2, LHost.CachedCalls, '43: different principals do not share cache entry');
+
+    // 10. Denied caller: OnAuthorizeTool denies bob after alice filled cache
+    LServer.ClearToolCache;
+    LHost.CachedCalls := 0;
+    LHost.DenyPrincipal := 'bob';
+    LServer.ProcessFrame('{"jsonrpc":"2.0","id":18,"method":"tools/call","params":{"name":"cached_tool","arguments":{"a":77}}}', LReqAlice);
+    AssertEqualsInt(1, LHost.CachedCalls, '43: alice fills cache');
+    // Alice loses the permission after filling the cache: her own entry must not be served.
+    LHost.DenyPrincipal := 'alice';
+    LResp2 := LServer.ProcessFrame('{"jsonrpc":"2.0","id":18,"method":"tools/call","params":{"name":"cached_tool","arguments":{"a":77}}}', LReqAlice);
+    AssertTrue(Pos(IntToStr(AEFOS_MCP_ERR_FORBIDDEN), LResp2) > 0, '43: alice denied later is not served from the cache');
+    LHost.DenyPrincipal := 'bob';
+    LResp2 := LServer.ProcessFrame('{"jsonrpc":"2.0","id":19,"method":"tools/call","params":{"name":"cached_tool","arguments":{"a":77}}}', LReqBob);
+    AssertEqualsInt(1, LHost.CachedCalls, '43: denied bob does not run handler');
+    LRoot := TJSONObject.ParseJSONValue(LResp2);
+    try
+      AssertTrue(LRoot is TJSONObject, '43: denied response is JSON object');
+      LErrCode := 0;
+      AssertTrue(TJSONObject(LRoot).TryGetInteger('error.code', LErrCode), '43: denied response has error.code');
+      AssertEqualsInt(AEFOS_MCP_ERR_FORBIDDEN, LErrCode, '43: denied bob gets AEFOS_MCP_ERR_FORBIDDEN');
+    finally
+      LRoot.Free;
+    end;
+
+    // 11. Fluent .Cache(0) raises EAefosMCPFluentError; Assign copies CacheTtlSeconds
+    LRaised := False;
+    try
+      LToolSet.Fluent.Add('bad_cache_tool', 'Bad cache').Cache(0);
+    except
+      on E: EAefosMCPFluentError do
+        LRaised := True;
+    end;
+    AssertTrue(LRaised, '43: fluent Cache(0) raises EAefosMCPFluentError');
+
+    LSrcItem := LToolSet.Tools.FindByName('cached_tool');
+    LDstItem := TAefosMCPToolItem.Create(nil);
+    try
+      LDstItem.Assign(LSrcItem);
+      AssertEqualsInt(LSrcItem.CacheTtlSeconds, LDstItem.CacheTtlSeconds,
+        '43: TAefosMCPToolItem.Assign copies CacheTtlSeconds');
+    finally
+      LDstItem.Free;
+    end;
+  finally
+    LToolSet.Free;
+    LServer.Free;
+    LHost.Free;
+  end;
+end;
+
 function TestCaseCount: Integer;
 begin
-  Result := 40;
+  Result := 41;
 end;
 
 function TestCaseName(const AIndex: Integer): string;
@@ -15496,6 +15728,7 @@ begin
     37: Result := 'Test 40: Chunked request bodies';
     38: Result := 'Test 41: MCP Apps (UI resources, tool _meta, visibility, CSP, refusals)';
     39: Result := 'Test 42: MCP Client HTTP (connect, tools, resources, prompts, SSE, 401, threads)';
+    40: Result := 'Test 43: Per-tool result cache (TTL, canonical args, eviction, invalidation, principal, denial)';
   else
     Result := '';
   end;
@@ -15544,6 +15777,7 @@ begin
     37: Result := Test40_ChunkedBodies;
     38: Result := Test41_McpApps;
     39: Result := Test42_McpClientHttp;
+    40: Result := Test43_ToolResultCache;
   else
     Result := nil;
   end;

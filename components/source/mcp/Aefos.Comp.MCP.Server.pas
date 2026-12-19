@@ -153,6 +153,7 @@ type
     FInstructions: string;
     FCacheTtlMs: Integer;
     FCachePublic: Boolean;
+    FToolCacheMaxEntries: Integer;
     FHost: string;
     FPort: Word;
     FEndpointPath: string;
@@ -197,6 +198,7 @@ type
     procedure SetInstructions(const AValue: string);
     procedure SetCacheTtlMs(AValue: Integer);
     procedure SetCachePublic(AValue: Boolean);
+    procedure SetToolCacheMaxEntries(AValue: Integer);
     procedure SetHost(const AValue: string);
     procedure SetPort(AValue: Word);
     procedure SetEndpointPath(const AValue: string);
@@ -243,6 +245,8 @@ type
     procedure RemoveGuard(const AName: string);
     procedure SetToolRiskLevel(const AToolName: string; ARiskLevel: TAefosMCPRiskLevel);
     procedure ResetSessionPermissions;
+    procedure ClearToolCache;
+    procedure InvalidateToolCache(const AToolName: string);
     function ProcessFrame(const AFrame: string;
       const ARequest: TAefosMCPRequestContext): string; overload;
     function ProcessFrame(const AFrame: string): string; overload;
@@ -265,6 +269,7 @@ type
     property Instructions: string read FInstructions write SetInstructions;
     property CacheTtlMs: Integer read FCacheTtlMs write SetCacheTtlMs default 0;
     property CachePublic: Boolean read FCachePublic write SetCachePublic default False;
+    property ToolCacheMaxEntries: Integer read FToolCacheMaxEntries write SetToolCacheMaxEntries default 1000;
     property Host: string read FHost write SetHost;
     property Port: Word read FPort write SetPort default 8765;
     property EndpointPath: string read FEndpointPath write SetEndpointPath;
@@ -584,6 +589,7 @@ begin
   FInstructions := '';
   FCacheTtlMs := 0;
   FCachePublic := False;
+  FToolCacheMaxEntries := 1000;
   FHost := '127.0.0.1';
   FPort := 8765;
   FEndpointPath := '/mcp';
@@ -698,6 +704,16 @@ begin
   FCachePublic := AValue;
   if Assigned(FEngine) then
     FEngine.CachePublic := AValue;
+end;
+
+procedure TAefosMCPServer.SetToolCacheMaxEntries(AValue: Integer);
+begin
+  if AValue < 0 then
+    raise EAefosMCPError.Create(AEFOS_MCP_ERR_INVALID_PARAMS,
+      'ToolCacheMaxEntries cannot be negative');
+  FToolCacheMaxEntries := AValue;
+  if Assigned(FEngine) then
+    FEngine.ToolCacheMaxEntries := AValue;
 end;
 
 procedure TAefosMCPServer.SetHost(const AValue: string);
@@ -1108,6 +1124,18 @@ procedure TAefosMCPServer.ResetSessionPermissions;
 begin
   if Assigned(FPermissionGuardObj) then
     TAefosMCPPermissionGuard(FPermissionGuardObj).ResetSessionApprovals;
+end;
+
+procedure TAefosMCPServer.ClearToolCache;
+begin
+  if Assigned(FEngine) then
+    FEngine.ClearToolCache;
+end;
+
+procedure TAefosMCPServer.InvalidateToolCache(const AToolName: string);
+begin
+  if Assigned(FEngine) then
+    FEngine.InvalidateToolCache(AToolName);
 end;
 
 function TAefosMCPServer.ProcessFrame(const AFrame: string;

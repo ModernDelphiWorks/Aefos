@@ -84,11 +84,13 @@ type
     FRequiredScopes: string;
     FUiResourceUri: string;
     FUiVisibility: TAefosMCPUiVisibility;
+    FCacheTtlSeconds: Integer;
     FOnExecute: TAefosMCPToolExecuteEvent;
     FFluent: Boolean;
     procedure SetName(const AValue: string);
     procedure SetEnabled(AValue: Boolean);
     procedure SetRiskLevel(AValue: TAefosMCPRiskLevel);
+    procedure SetCacheTtlSeconds(AValue: Integer);
     procedure SetParams(const AValue: TAefosMCPParamCollection);
     procedure SetOutputParams(const AValue: TAefosMCPParamCollection);
     function BuildSchemaFromParams(const AParams: TAefosMCPParamCollection): TJSONObject;
@@ -120,6 +122,7 @@ type
     property RequiredScopes: string read FRequiredScopes write FRequiredScopes;
     property UiResourceUri: string read FUiResourceUri write FUiResourceUri;
     property UiVisibility: TAefosMCPUiVisibility read FUiVisibility write FUiVisibility default [muvModel, muvApp];
+    property CacheTtlSeconds: Integer read FCacheTtlSeconds write SetCacheTtlSeconds default 0;
     property OnExecute: TAefosMCPToolExecuteEvent read FOnExecute write FOnExecute;
   end;
 
@@ -184,7 +187,7 @@ type
     procedure InvokeOnMainThread;
   end;
 
-  TAefosMCPToolItemAdapter = class(TInterfacedObject, IAefosMCPTool, IAefosMCPToolValidator, IAefosMCPToolMetadata, IAefosMCPScoped, IAefosMCPToolUi)
+  TAefosMCPToolItemAdapter = class(TInterfacedObject, IAefosMCPTool, IAefosMCPToolValidator, IAefosMCPToolMetadata, IAefosMCPScoped, IAefosMCPToolUi, IAefosMCPToolCache)
   private
     FOwnerSet: TAefosMCPToolSet;
     FItem: TAefosMCPToolItem;
@@ -205,6 +208,7 @@ type
     function GetRequiredScopes: string;
     function GetUiResourceUri: string;
     function GetUiVisibility: TAefosMCPUiVisibility;
+    function GetCacheTtlSeconds: Integer;
   end;
 
 { TToolExecuteCarrier }
@@ -349,6 +353,11 @@ end;
 function TAefosMCPToolItemAdapter.GetUiVisibility: TAefosMCPUiVisibility;
 begin
   Result := FItem.UiVisibility;
+end;
+
+function TAefosMCPToolItemAdapter.GetCacheTtlSeconds: Integer;
+begin
+  Result := FItem.CacheTtlSeconds;
 end;
 
 function TryParseInvariantFloat(const AText: string; out AValue: Double): Boolean;
@@ -805,6 +814,7 @@ begin
   FIdempotent := False;
   FOpenWorld := True;
   FUiVisibility := [muvModel, muvApp];
+  FCacheTtlSeconds := 0;
   FFluent := False;
 end;
 
@@ -835,6 +845,7 @@ begin
     FRequiredScopes := LSrc.RequiredScopes;
     FUiResourceUri := LSrc.UiResourceUri;
     FUiVisibility := LSrc.UiVisibility;
+    FCacheTtlSeconds := LSrc.CacheTtlSeconds;
     FOnExecute := LSrc.OnExecute;
     FFluent := LSrc.Fluent;
     Changed(False);
@@ -879,6 +890,18 @@ begin
   if FRiskLevel <> AValue then
   begin
     FRiskLevel := AValue;
+    Changed(False);
+  end;
+end;
+
+procedure TAefosMCPToolItem.SetCacheTtlSeconds(AValue: Integer);
+begin
+  if AValue < 0 then
+    raise EAefosMCPFluentError.CreateFmt(
+      'CacheTtlSeconds cannot be negative (%d)', [AValue]);
+  if FCacheTtlSeconds <> AValue then
+  begin
+    FCacheTtlSeconds := AValue;
     Changed(False);
   end;
 end;

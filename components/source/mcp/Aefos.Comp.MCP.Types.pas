@@ -490,6 +490,11 @@ type
     function BuildUiMeta: TJSONObject;
   end;
 
+  IAefosMCPToolCache = interface
+    ['{7F43E321-3C1A-4A5E-9B9D-1A7D2A3F401E}']
+    function GetCacheTtlSeconds: Integer;
+  end;
+
   EAefosMCPError = class(Exception)
   private
     FCode: Integer;

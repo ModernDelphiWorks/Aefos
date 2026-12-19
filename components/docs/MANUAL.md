@@ -19,6 +19,7 @@
    - [HTTPS](#https)
    - [IIS e Apache (WebBroker)](#iis-e-apache-webbroker)
    - [TAefosMCPToolSet](#taefosmcptoolset)
+   - [Cache de resultado por ferramenta](#cache-de-resultado-por-ferramenta)
    - [TAefosMCPResourceSet](#taefosmcpresourceset)
    - [TAefosMCPPromptSet](#taefosmcppromptset)
    - [Registro Fluente (Aefos.Comp.MCP.Fluent)](#registro-fluente-aefoscompmcpfluent)
@@ -44,7 +45,7 @@
 7. [Demos e Testes Unitários](#7-demos-e-testes-unitários)
    - [ErpMcpDemo (Console)](#erpmcpdemo-console)
    - [ErpMcpVisualDemo (VCL)](#erpmcpvisualdemo-vcl)
-   - [AefosComponentsTests (Suite com 40 Cenários)](#aefoscomponentstests-suite-com-40-cenários)
+   - [AefosComponentsTests (Suite com 41 Cenários)](#aefoscomponentstests-suite-com-41-cenários)
    - [Comandos de Compilação e Execução via Linha de Comando](#comandos-de-compilação-e-execução-via-linha-de-comando)
 8. [Licença — Incorporação em Produtos Comerciais e Fechados](#8-licença--incorporação-em-produtos-comerciais-e-fechados)
    - [O que a exceção cobre (o "Components Runtime")](#81-o-que-a-exceção-cobre-o-components-runtime)
@@ -579,6 +580,7 @@ end;
 | `RiskLevel` | `TAefosMCPRiskLevel` | `mrlReadOnly` (não gravado se não declarado) | Nível de risco da ferramenta; só é salvo no DFM/LFM e anunciado em `annotations` quando atribuído explicitamente |
 | `Idempotent` | `Boolean` | `False` | Indica em `annotations.idempotentHint` que repetir a chamada não altera o efeito |
 | `OpenWorld` | `Boolean` | `True` | Quando `False`, anuncia `annotations.openWorldHint: false` |
+| `CacheTtlSeconds` | `Integer` | `0` | Tempo de vida em segundos do cache de resultado por ferramenta (`0` desabilita) |
 | `OnExecute` | `TAefosMCPToolExecuteEvent` | `nil` | Manipulador executado em `tools/call` |
 
 #### Tipos de Parâmetros Suportados (`TAefosMCPParamType`)
@@ -619,6 +621,19 @@ begin
   AResult := TAefosMCPToolResult.Text(Format('SKU %s atualizado para R$ %.2f', [LSku, LPreco]));
 end;
 ```
+
+---
+
+### Cache de resultado por ferramenta
+
+Cada ferramenta pode armazenar em cache o resultado de chamadas bem-sucedidas definindo `CacheTtlSeconds > 0` no `TAefosMCPToolItem`, `.Cache(ASeconds)` no registro fluente (`Aefos.Comp.MCP.Fluent`) ou `[MCPCache(ASeconds)]` no registro por atributos (`Aefos.Comp.MCP.Attributes`).
+
+> [!IMPORTANT]
+> **Apenas ferramentas somente leitura (`mrlReadOnly`) devem usar cache.** O cache é mantido **em memória por processo de servidor** (não é compartilhado entre instâncias ou processos).
+
+- **Chave e isolamento**: a chave combina o nome da ferramenta, os argumentos serializados de forma canônica (chaves ordenadas recursivamente) e o `Principal` autenticado (ou `''` para anônimo), garantindo que usuários diferentes nunca compartilhem entradas.
+- **Segurança**: a consulta ao cache ocorre somente após validação de nome, esquema, escopos, `OnAuthorizeTool` e guardiões; chamadores negados recebem o erro de negação e nunca acessam o cache. Resultados com `isError = True`, exceções ou falhas de validação nunca são armazenados.
+- **Controle no `TAefosMCPServer`**: `ToolCacheMaxEntries` (padrão `1000`; `0` desabilita o cache para todas as ferramentas) limita o total de entradas removendo a mais antiga quando cheio; `ClearToolCache` e `InvalidateToolCache(AToolName)` limpam o cache de forma segura entre threads.
 
 ---
 
@@ -1759,7 +1774,7 @@ Demonstração interativa e visual rica para Delphi VCL:
   - Sem provedor de IA instalado o demo **continua abrindo e servindo MCP**: o chat
     avisa o que falta em uma linha, sem diálogo modal e sem exceção na tela.
 
-### AefosComponentsTests (Suite com 40 Cenários)
+### AefosComponentsTests (Suite com 41 Cenários)
 
 Suite completa de testes automatizados com cobertura rigorosa de regressão:
 - Localização: `components\tests\AefosComponentsTests.dpr`

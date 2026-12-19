@@ -1884,6 +1884,61 @@ begin
   end;
 end;
 
+type
+  TCacheValidTools = class
+  public
+    [MCPTool('cached_op', 'Cached operation', mrlReadOnly)]
+    [MCPCache(30)]
+    function CachedOp: string;
+  end;
+
+  TCacheZeroTool = class
+  public
+    [MCPTool('cache_zero', 'Zero TTL', mrlReadOnly)]
+    [MCPCache(0)]
+    function ZeroCache: string;
+  end;
+
+  TCacheNegTool = class
+  public
+    [MCPTool('cache_neg', 'Negative TTL', mrlReadOnly)]
+    [MCPCache(-5)]
+    function NegCache: string;
+  end;
+
+function TCacheValidTools.CachedOp: string; begin Result := 'ok'; end;
+function TCacheZeroTool.ZeroCache: string; begin Result := 'ok'; end;
+function TCacheNegTool.NegCache: string; begin Result := 'ok'; end;
+
+procedure RunCacheAttributeTests;
+var
+  LToolSet: TAefosMCPToolSet;
+  LValid: TCacheValidTools;
+  LZero: TCacheZeroTool;
+  LNeg: TCacheNegTool;
+  LItem: TAefosMCPToolItem;
+begin
+  WriteLn('--- MCPCacheAttribute ---');
+  LToolSet := TAefosMCPToolSet.Create(nil);
+  LValid := TCacheValidTools.Create;
+  LZero := TCacheZeroTool.Create;
+  LNeg := TCacheNegTool.Create;
+  try
+    TAefosMCPAttributeTools.Register(LToolSet, LValid);
+    LItem := LToolSet.Tools.FindByName('cached_op');
+    AssertTrue(LItem <> nil, 'cached_op registered');
+    AssertEqualsInt(30, LItem.CacheTtlSeconds, 'cached_op CacheTtlSeconds = 30');
+
+    ExpectRegError(LToolSet, LZero, 'TCacheZeroTool.ZeroCache', 'MCPCache', 'MCPCache(0) rejected');
+    ExpectRegError(LToolSet, LNeg, 'TCacheNegTool.NegCache', 'MCPCache', 'MCPCache(-5) rejected');
+  finally
+    LNeg.Free;
+    LZero.Free;
+    LValid.Free;
+    LToolSet.Free;
+  end;
+end;
+
 begin
   ReportMemoryLeaksOnShutdown := True;
   try
@@ -1892,6 +1947,7 @@ begin
     RunRegistrationErrorsAndAllOrNothingTests;
     RunInheritanceAndLifetimeTests;
     RunUiAttributeTests;
+    RunCacheAttributeTests;
     WriteLn('');
     WriteLn(Format('Summary: %d/%d assertions passed, %d failed.',
       [GPassedTests, GTotalTests, GFailedTests]));

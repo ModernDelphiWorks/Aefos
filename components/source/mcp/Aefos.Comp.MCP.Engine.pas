@@ -20,6 +20,14 @@ uses
 type
   TAefosMCPMarshalCallback = procedure(const AProc: TAefosMCPMainThreadProc) of object;
 
+  TAefosMCPToolCacheEntry = record
+    Key: string;
+    ToolName: string;
+    ResultJson: string;
+    CreatedTick: UInt64;
+    TtlMs: UInt64;
+  end;
+
   TAefosMCPEngine = class
   private
     FLock: SyncObjs.TCriticalSection;
@@ -44,6 +52,10 @@ type
     FExecutedTools: TDictionary<string, UInt64>;
     FExecutedToolsByCaller: TDictionary<string, UInt64>;
     FToolRiskLevels: TDictionary<string, TAefosMCPRiskLevel>;
+    FToolCacheLock: SyncObjs.TCriticalSection;
+    FToolCache: TDictionary<string, TAefosMCPToolCacheEntry>;
+    FToolCacheOrder: TList<string>;
+    FToolCacheMaxEntries: Integer;
   private const
     CMaxCallerHistory = 4096;
   private
@@ -57,6 +69,15 @@ type
     procedure SetCacheTtlMs(AValue: Integer);
     function GetCachePublic: Boolean;
     procedure SetCachePublic(AValue: Boolean);
+    function GetToolCacheMaxEntries: Integer;
+    procedure SetToolCacheMaxEntries(AValue: Integer);
+    function CanonicalizeJsonValue(const AValue: TJSONValue): TJSONValue;
+    function CanonicalizeJsonObject(const AObj: TJSONObject): string;
+    function BuildToolCacheKey(const AToolName: string; const AArgs: TJSONObject;
+      const APrincipal: string): string;
+    function TryGetCachedToolResult(const AKey: string; out AResultJson: string): Boolean;
+    procedure StoreCachedToolResult(const AKey, AToolName, AResultJson: string;
+      ATtlSeconds: Integer);
     function GetAuthorizer: IAefosMCPAuthorizer;
     procedure SetAuthorizer(const AValue: IAefosMCPAuthorizer);
     function GetAuditSink: IAefosMCPAuditSink;
@@ -150,6 +171,8 @@ type
     procedure ResetExecutionHistory;
     procedure SetToolRiskLevel(const AToolName: string; ARiskLevel: TAefosMCPRiskLevel);
     function GetToolRiskLevel(const AToolName: string): TAefosMCPRiskLevel;
+    procedure ClearToolCache;
+    procedure InvalidateToolCache(const AToolName: string);
     function ProcessFrameStatus(const AFrame: string; const ARequest: TAefosMCPRequestContext;
       out AHttpStatus: Integer): string;
     function ProcessFrame(const AFrame: string; const ARequest: TAefosMCPRequestContext): string;
@@ -158,6 +181,7 @@ type
     property Instructions: string read GetInstructions write SetInstructions;
     property CacheTtlMs: Integer read GetCacheTtlMs write SetCacheTtlMs;
     property CachePublic: Boolean read GetCachePublic write SetCachePublic;
+    property ToolCacheMaxEntries: Integer read GetToolCacheMaxEntries write SetToolCacheMaxEntries;
     property Authorizer: IAefosMCPAuthorizer read GetAuthorizer write SetAuthorizer;
     property AuditSink: IAefosMCPAuditSink read GetAuditSink write SetAuditSink;
     property PermissionGuard: IAefosMCPToolGuard read GetPermissionGuard write SetPermissionGuard;
@@ -192,6 +216,10 @@ begin
   FExecutedTools := TDictionary<string, UInt64>.Create;
   FExecutedToolsByCaller := TDictionary<string, UInt64>.Create;
   FToolRiskLevels := TDictionary<string, TAefosMCPRiskLevel>.Create;
+  FToolCacheLock := SyncObjs.TCriticalSection.Create;
+  FToolCache := TDictionary<string, TAefosMCPToolCacheEntry>.Create;
+  FToolCacheOrder := TList<string>.Create;
+  FToolCacheMaxEntries := 1000;
   FServerName := AServerName;
   FServerVersion := AServerVersion;
   FInstructions := '';
@@ -222,6 +250,16 @@ begin
   finally
     FLock.Leave;
   end;
+  FToolCacheLock.Enter;
+  try
+    FToolCache.Clear;
+    FToolCacheOrder.Clear;
+  finally
+    FToolCacheLock.Leave;
+  end;
+  FreeAndNil(FToolCacheOrder);
+  FreeAndNil(FToolCache);
+  FreeAndNil(FToolCacheLock);
   FreeAndNil(FToolRiskLevels);
   FreeAndNil(FExecutedToolsByCaller);
   FreeAndNil(FExecutedTools);
@@ -338,6 +376,250 @@ begin
   end;
 end;
 
+function TAefosMCPEngine.GetToolCacheMaxEntries: Integer;
+begin
+  FToolCacheLock.Enter;
+  try
+    Result := FToolCacheMaxEntries;
+  finally
+    FToolCacheLock.Leave;
+  end;
+end;
+
+procedure TAefosMCPEngine.SetToolCacheMaxEntries(AValue: Integer);
+var
+  LOldestKey: string;
+begin
+  if AValue < 0 then
+    raise EAefosMCPError.Create(AEFOS_MCP_ERR_INVALID_PARAMS,
+      'ToolCacheMaxEntries cannot be negative');
+  FToolCacheLock.Enter;
+  try
+    FToolCacheMaxEntries := AValue;
+    if FToolCacheMaxEntries = 0 then
+    begin
+      FToolCache.Clear;
+      FToolCacheOrder.Clear;
+    end
+    else
+    begin
+      while (FToolCache.Count > FToolCacheMaxEntries) and (FToolCacheOrder.Count > 0) do
+      begin
+        LOldestKey := FToolCacheOrder[0];
+        FToolCacheOrder.Delete(0);
+        FToolCache.Remove(LOldestKey);
+      end;
+    end;
+  finally
+    FToolCacheLock.Leave;
+  end;
+end;
+
+function TAefosMCPEngine.CanonicalizeJsonValue(const AValue: TJSONValue): TJSONValue;
+var
+  LSrcObj: TJSONObject;
+  LDstObj: TJSONObject;
+  LPair: TJSONPair;
+  LPairs: array of TJSONPair;
+  LCount: Integer;
+  LIdx: Integer;
+  LJ: Integer;
+  LTemp: TJSONPair;
+  LSrcArr: TJSONArray;
+  LDstArr: TJSONArray;
+begin
+  if not Assigned(AValue) then
+    Exit(TJSONNull.Create);
+
+  if AValue is TJSONObject then
+  begin
+    LSrcObj := TJSONObject(AValue);
+    LCount := LSrcObj.Count;
+    SetLength(LPairs, LCount);
+    LIdx := 0;
+    for LPair in LSrcObj do
+    begin
+      if LIdx < LCount then
+      begin
+        LPairs[LIdx] := LPair;
+        Inc(LIdx);
+      end;
+    end;
+    LCount := LIdx;
+    for LIdx := 1 to LCount - 1 do
+    begin
+      LTemp := LPairs[LIdx];
+      LJ := LIdx - 1;
+      while (LJ >= 0) and (CompareStr(LPairs[LJ].JsonString.Value, LTemp.JsonString.Value) > 0) do
+      begin
+        LPairs[LJ + 1] := LPairs[LJ];
+        Dec(LJ);
+      end;
+      LPairs[LJ + 1] := LTemp;
+    end;
+    LDstObj := TJSONObject.Create;
+    try
+      for LIdx := 0 to LCount - 1 do
+        LDstObj.AddPair(LPairs[LIdx].JsonString.Value,
+          CanonicalizeJsonValue(LPairs[LIdx].JsonValue));
+    except
+      LDstObj.Free;
+      raise;
+    end;
+    Result := LDstObj;
+  end
+  else if AValue is TJSONArray then
+  begin
+    LSrcArr := TJSONArray(AValue);
+    LDstArr := TJSONArray.Create;
+    try
+      for LIdx := 0 to LSrcArr.Count - 1 do
+        LDstArr.AddElement(CanonicalizeJsonValue(LSrcArr.Items[LIdx]));
+    except
+      LDstArr.Free;
+      raise;
+    end;
+    Result := LDstArr;
+  end
+  else
+    Result := TJSONValue(AValue.Clone);
+end;
+
+function TAefosMCPEngine.CanonicalizeJsonObject(const AObj: TJSONObject): string;
+var
+  LCanon: TJSONValue;
+begin
+  if not Assigned(AObj) then
+    Exit('{}');
+  LCanon := CanonicalizeJsonValue(AObj);
+  try
+    Result := LCanon.ToJSON;
+  finally
+    LCanon.Free;
+  end;
+end;
+
+function TAefosMCPEngine.BuildToolCacheKey(const AToolName: string;
+  const AArgs: TJSONObject; const APrincipal: string): string;
+var
+  LTool: string;
+  LCanonArgs: string;
+begin
+  LTool := Trim(AToolName);
+  LCanonArgs := CanonicalizeJsonObject(AArgs);
+  Result := IntToStr(Length(LTool)) + ':' + LTool + '|' +
+    IntToStr(Length(APrincipal)) + ':' + APrincipal + '|' + LCanonArgs;
+end;
+
+function TAefosMCPEngine.TryGetCachedToolResult(const AKey: string;
+  out AResultJson: string): Boolean;
+var
+  LEntry: TAefosMCPToolCacheEntry;
+  LNowTick: UInt64;
+  LIdx: Integer;
+begin
+  Result := False;
+  AResultJson := '';
+  FToolCacheLock.Enter;
+  try
+    if FToolCacheMaxEntries <= 0 then
+      Exit(False);
+    if not FToolCache.TryGetValue(AKey, LEntry) then
+      Exit(False);
+    LNowTick := GetTickCount64;
+    if (LNowTick >= LEntry.CreatedTick) and ((LNowTick - LEntry.CreatedTick) >= LEntry.TtlMs) then
+    begin
+      FToolCache.Remove(AKey);
+      LIdx := FToolCacheOrder.IndexOf(AKey);
+      if LIdx >= 0 then
+        FToolCacheOrder.Delete(LIdx);
+      Exit(False);
+    end;
+    AResultJson := LEntry.ResultJson;
+    Result := True;
+  finally
+    FToolCacheLock.Leave;
+  end;
+end;
+
+procedure TAefosMCPEngine.StoreCachedToolResult(const AKey, AToolName,
+  AResultJson: string; ATtlSeconds: Integer);
+var
+  LEntry: TAefosMCPToolCacheEntry;
+  LIdx: Integer;
+  LOldestKey: string;
+begin
+  if (ATtlSeconds <= 0) or (AKey = '') then
+    Exit;
+  LEntry.Key := AKey;
+  LEntry.ToolName := Trim(AToolName);
+  LEntry.ResultJson := AResultJson;
+  LEntry.CreatedTick := GetTickCount64;
+  LEntry.TtlMs := UInt64(ATtlSeconds) * 1000;
+
+  FToolCacheLock.Enter;
+  try
+    if FToolCacheMaxEntries <= 0 then
+      Exit;
+    if FToolCache.ContainsKey(AKey) then
+    begin
+      LIdx := FToolCacheOrder.IndexOf(AKey);
+      if LIdx >= 0 then
+        FToolCacheOrder.Delete(LIdx);
+    end
+    else
+    begin
+      while (FToolCache.Count >= FToolCacheMaxEntries) and (FToolCacheOrder.Count > 0) do
+      begin
+        LOldestKey := FToolCacheOrder[0];
+        FToolCacheOrder.Delete(0);
+        FToolCache.Remove(LOldestKey);
+      end;
+    end;
+    FToolCacheOrder.Add(AKey);
+    FToolCache.AddOrSetValue(AKey, LEntry);
+  finally
+    FToolCacheLock.Leave;
+  end;
+end;
+
+procedure TAefosMCPEngine.ClearToolCache;
+begin
+  FToolCacheLock.Enter;
+  try
+    FToolCache.Clear;
+    FToolCacheOrder.Clear;
+  finally
+    FToolCacheLock.Leave;
+  end;
+end;
+
+procedure TAefosMCPEngine.InvalidateToolCache(const AToolName: string);
+var
+  LTarget: string;
+  LIdx: Integer;
+  LKey: string;
+  LEntry: TAefosMCPToolCacheEntry;
+begin
+  LTarget := Trim(AToolName);
+  if LTarget = '' then
+    Exit;
+  FToolCacheLock.Enter;
+  try
+    for LIdx := FToolCacheOrder.Count - 1 downto 0 do
+    begin
+      LKey := FToolCacheOrder[LIdx];
+      if FToolCache.TryGetValue(LKey, LEntry) and SameText(LEntry.ToolName, LTarget) then
+      begin
+        FToolCache.Remove(LKey);
+        FToolCacheOrder.Delete(LIdx);
+      end;
+    end;
+  finally
+    FToolCacheLock.Leave;
+  end;
+end;
+
 function TAefosMCPEngine.GetAuthorizer: IAefosMCPAuthorizer;
 begin
   FLock.Enter;
@@ -416,6 +698,7 @@ begin
   finally
     FLock.Leave;
   end;
+  InvalidateToolCache(LName);
 end;
 
 procedure TAefosMCPEngine.UnregisterTool(const AName: string);
@@ -432,6 +715,7 @@ begin
   finally
     FLock.Leave;
   end;
+  InvalidateToolCache(AName);
 end;
 
 function TAefosMCPEngine.HasTool(const AName: string): Boolean;
@@ -1703,6 +1987,11 @@ var
   LStructuredVal: TJSONValue;
   LStructuredObj: TJSONObject;
   LResultObj: TJSONObject;
+  LToolCache: IAefosMCPToolCache;
+  LCacheTtlSeconds: Integer;
+  LCacheKey: string;
+  LCachedResultJson: string;
+  LCachedVal: TJSONValue;
 begin
   AErrorCode := 0;
   if not Assigned(AParams) then
@@ -1797,6 +2086,25 @@ begin
         LGuardData.AddPair('guard', LGuard.GetName);
         Exit(BuildErrorResponseEx(AIdValue, AEFOS_MCP_ERR_GUARD_BLOCKED,
           LGuardRes.Message, LGuardData, AIsModern, AErrorCode));
+      end;
+    end;
+
+    LCacheTtlSeconds := 0;
+    LCacheKey := '';
+    if Supports(LTool, IAefosMCPToolCache, LToolCache) then
+      LCacheTtlSeconds := LToolCache.GetCacheTtlSeconds;
+    if (LCacheTtlSeconds > 0) and (GetToolCacheMaxEntries > 0) then
+    begin
+      LCacheKey := BuildToolCacheKey(LToolName, LArgs, ARequest.Principal);
+      if TryGetCachedToolResult(LCacheKey, LCachedResultJson) then
+      begin
+        LCachedVal := TJSONObject.ParseJSONValue(LCachedResultJson);
+        if Assigned(LCachedVal) and (LCachedVal is TJSONObject) then
+        begin
+          RecordAudit(LAuditSink, LToolName, LContext, LArgsJson, True, '', LStartTick);
+          Exit(BuildResultResponse(AIdValue, TJSONObject(LCachedVal), AIsModern, False));
+        end;
+        LCachedVal.Free;
       end;
     end;
 
@@ -1899,6 +2207,8 @@ begin
           LStructuredObj := nil;
         end;
         LResultObj.AddPair('isError', TJSONBool.Create(LToolResult.IsError));
+        if (LCacheTtlSeconds > 0) and (not LToolResult.IsError) and (GetToolCacheMaxEntries > 0) then
+          StoreCachedToolResult(LCacheKey, LToolName, LResultObj.ToJSON, LCacheTtlSeconds);
       except
         LResultObj.Free;
         raise;

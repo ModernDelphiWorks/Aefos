@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Aefos Stock Chart</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #f8fafc;
+      color: #0f172a;
+      padding: 16px;
+    }
+    .card {
+      background: #ffffff;
+      border: 1px solid #e2e8f0;
+      border-radius: 10px;
+      padding: 16px 20px;
+      max-width: 640px;
+      margin: 0 auto;
+    }
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      margin-bottom: 14px;
+      gap: 12px;
+    }
+    h1 { font-size: 16px; font-weight: 600; color: #0f172a; }
+    .badge {
+      font-size: 12px;
+      color: #475569;
+      background: #f1f5f9;
+      padding: 2px 8px;
+      border-radius: 999px;
+    }
+    .chart { display: flex; flex-direction: column; gap: 10px; }
+    .row {
+      display: grid;
+      grid-template-columns: 110px 1fr 48px;
+      align-items: center;
+      gap: 10px;
+      font-size: 13px;
+    }
+    .label { color: #334155; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .track { background: #f1f5f9; border-radius: 6px; height: 22px; overflow: hidden; }
+    .bar {
+      background: linear-gradient(90deg, #2563eb, #3b82f6);
+      height: 100%;
+      border-radius: 6px;
+      transition: width 0.35s ease;
+    }
+    .qty { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; color: #1e293b; }
+    .footer { margin-top: 12px; font-size: 12px; color: #64748b; text-align: right; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="header">
+      <h1 id="title">Stock by Branch</h1>
+      <span class="badge" id="status">Connecting...</span>
+    </div>
+    <div class="chart" id="chart"></div>
+    <div class="footer" id="total"></div>
+  </div>
+  <script>
+    (function () {
+      var hostAnswered = false;
+      var fallbackTimer = null;
+
+      function renderData(data, sourceLabel) {
+        var product = (data && data.product) ? String(data.product) : "Unknown Product";
+        var branches = (data && Array.isArray(data.branches)) ? data.branches : [];
+        document.getElementById("title").textContent = "Stock: " + product;
+        document.getElementById("status").textContent = sourceLabel;
+
+        var maxQty = 1;
+        var sum = 0;
+        for (var i = 0; i < branches.length; i++) {
+          var q = Number(branches[i].qty) || 0;
+          if (q > maxQty) maxQty = q;
+          sum += q;
+        }
+
+        var chartEl = document.getElementById("chart");
+        chartEl.innerHTML = "";
+        for (var j = 0; j < branches.length; j++) {
+          var b = branches[j];
+          var qty = Number(b.qty) || 0;
+          var pct = Math.max(0, Math.min(100, Math.round((qty / maxQty) * 100)));
+
+          var row = document.createElement("div");
+          row.className = "row";
+
+          var lbl = document.createElement("div");
+          lbl.className = "label";
+          lbl.textContent = b.name || ("Branch " + (j + 1));
+
+          var track = document.createElement("div");
+          track.className = "track";
+          var bar = document.createElement("div");
+          bar.className = "bar";
+          bar.style.width = pct + "%";
+          track.appendChild(bar);
+
+          var val = document.createElement("div");
+          val.className = "qty";
+          val.textContent = String(qty);
+
+          row.appendChild(lbl);
+          row.appendChild(track);
+          row.appendChild(val);
+          chartEl.appendChild(row);
+        }
+
+        document.getElementById("total").textContent = "Total: " + sum + " units";
+      }
+
+      window.addEventListener("message", function (event) {
+        var msg = event.data;
+        if (!msg || typeof msg !== "object") return;
+
+        if (msg.id === 1 && Object.prototype.hasOwnProperty.call(msg, "result")) {
+          hostAnswered = true;
+          if (fallbackTimer) {
+            clearTimeout(fallbackTimer);
+            fallbackTimer = null;
+          }
+          window.parent.postMessage({
+            jsonrpc: "2.0",
+            method: "ui/notifications/initialized"
+          }, "*");
+          document.getElementById("status").textContent = "Waiting for tool result...";
+          return;
+        }
+
+        if (msg.method === "ui/notifications/tool-result" && msg.params && msg.params.structuredContent) {
+          hostAnswered = true;
+          if (fallbackTimer) {
+            clearTimeout(fallbackTimer);
+            fallbackTimer = null;
+          }
+          renderData(msg.params.structuredContent, "Live");
+        }
+      });
+
+      window.parent.postMessage({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "ui/initialize",
+        params: {
+          protocolVersion: "2026-01-26",
+          appInfo: { name: "aefos-stock-chart", version: "1.0.0" },
+          appCapabilities: {}
+        }
+      }, "*");
+
+      fallbackTimer = setTimeout(function () {
+        if (!hostAnswered) {
+          renderData({
+            product: "Notebook Pro (Sample)",
+            branches: [
+              { name: "Matriz SP", qty: 142 },
+              { name: "Filial RJ", qty: 87 },
+              { name: "Filial MG", qty: 54 },
+              { name: "Filial PR", qty: 119 }
+            ]
+          }, "Preview");
+        }
+      }, 2000);
+    })();
+  </script>
+</body>
+</html>

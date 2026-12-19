@@ -7,11 +7,40 @@ uses
   SysUtils,
   Classes,
   Generics.Collections,
+  Aefos.Compat.Json,
   Aefos.Comp.MCP.Types,
   Aefos.Comp.MCP.Server;
 
 type
   TAefosMCPResourceSet = class;
+
+  TAefosMCPUiOptions = class(TPersistent)
+  private
+    FConnectDomains: TStrings;
+    FResourceDomains: TStrings;
+    FFrameDomains: TStrings;
+    FBaseUriDomains: TStrings;
+    FPermissions: TAefosMCPUiPermissions;
+    FDomain: string;
+    FPrefersBorder: TAefosMCPUiPrefersBorder;
+    procedure SetConnectDomains(const AValue: TStrings);
+    procedure SetResourceDomains(const AValue: TStrings);
+    procedure SetFrameDomains(const AValue: TStrings);
+    procedure SetBaseUriDomains(const AValue: TStrings);
+  public
+    constructor Create;
+    destructor Destroy; override;
+    procedure Assign(Source: TPersistent); override;
+    function BuildUiMeta: TJSONObject;
+  published
+    property ConnectDomains: TStrings read FConnectDomains write SetConnectDomains;
+    property ResourceDomains: TStrings read FResourceDomains write SetResourceDomains;
+    property FrameDomains: TStrings read FFrameDomains write SetFrameDomains;
+    property BaseUriDomains: TStrings read FBaseUriDomains write SetBaseUriDomains;
+    property Permissions: TAefosMCPUiPermissions read FPermissions write FPermissions default [];
+    property Domain: string read FDomain write FDomain;
+    property PrefersBorder: TAefosMCPUiPrefersBorder read FPrefersBorder write FPrefersBorder default mubDefault;
+  end;
 
   TAefosMCPResourceReadEvent = procedure(Sender: TObject;
     const AContext: IAefosMCPToolContext; var AContent: string) of object;
@@ -32,10 +61,12 @@ type
     FMaxFileBytes: Int64;
     FEnabled: Boolean;
     FRequiredScopes: string;
+    FUi: TAefosMCPUiOptions;
     FOnRead: TAefosMCPResourceReadEvent;
     FOnReadContent: TAefosMCPResourceReadContentEvent;
     procedure SetUri(const AValue: string);
     procedure SetEnabled(AValue: Boolean);
+    procedure SetUi(const AValue: TAefosMCPUiOptions);
   protected
     // See Aefos.Comp.MCP.Guards.pas for why.
     {$IFDEF FPC}
@@ -45,6 +76,7 @@ type
     {$ENDIF}
   public
     constructor Create(Collection: TCollection); override;
+    destructor Destroy; override;
     procedure Assign(Source: TPersistent); override;
   published
     property Uri: string read FUri write SetUri;
@@ -57,6 +89,7 @@ type
     property MaxFileBytes: Int64 read FMaxFileBytes write FMaxFileBytes default 16777216;
     property Enabled: Boolean read FEnabled write SetEnabled default True;
     property RequiredScopes: string read FRequiredScopes write FRequiredScopes;
+    property Ui: TAefosMCPUiOptions read FUi write SetUi;
     property OnRead: TAefosMCPResourceReadEvent read FOnRead write FOnRead;
     property OnReadContent: TAefosMCPResourceReadContentEvent read FOnReadContent write FOnReadContent;
   end;
@@ -112,7 +145,7 @@ type
     procedure InvokeOnMainThread;
   end;
 
-  TAefosMCPResourceItemAdapter = class(TInterfacedObject, IAefosMCPResource, IAefosMCPResourceEx, IAefosMCPScoped)
+  TAefosMCPResourceItemAdapter = class(TInterfacedObject, IAefosMCPResource, IAefosMCPResourceEx, IAefosMCPScoped, IAefosMCPResourceUi)
   private
     FOwnerSet: TAefosMCPResourceSet;
     FItem: TAefosMCPResourceItem;
@@ -127,6 +160,7 @@ type
     function Read(const AContext: IAefosMCPToolContext): string;
     function ReadContent(const AUri: string; const AContext: IAefosMCPToolContext): TAefosMCPResourceResult;
     function GetRequiredScopes: string;
+    function BuildUiMeta: TJSONObject;
   end;
 
   TAefosMCPResourceTemplateAdapter = class(TInterfacedObject, IAefosMCPResourceTemplate, IAefosMCPScoped)
@@ -427,6 +461,11 @@ begin
   Result := FItem.RequiredScopes;
 end;
 
+function TAefosMCPResourceItemAdapter.BuildUiMeta: TJSONObject;
+begin
+  Result := FItem.Ui.BuildUiMeta;
+end;
+
 { TAefosMCPResourceTemplateAdapter }
 
 constructor TAefosMCPResourceTemplateAdapter.Create(AOwnerSet: TAefosMCPResourceSet;
@@ -479,6 +518,161 @@ begin
   Result := FItem.RequiredScopes;
 end;
 
+{ TAefosMCPUiOptions }
+
+procedure AssignStringList(const ADest, ASrc: TStrings);
+begin
+  if Assigned(ASrc) then
+    ADest.Assign(ASrc)
+  else
+    ADest.Clear;
+end;
+
+procedure AddDomainsIfNonEmpty(const ACspObj: TJSONObject; const AKey: string;
+  const ADomains: TStrings);
+var
+  LArr: TJSONArray;
+  LIdx: Integer;
+  LVal: string;
+begin
+  if (not Assigned(ADomains)) or (ADomains.Count = 0) then
+    Exit;
+  LArr := TJSONArray.Create;
+  try
+    for LIdx := 0 to ADomains.Count - 1 do
+    begin
+      LVal := Trim(ADomains[LIdx]);
+      if LVal <> '' then
+        LArr.Add(LVal);
+    end;
+    if LArr.Count > 0 then
+    begin
+      ACspObj.AddPair(AKey, LArr);
+      LArr := nil;
+    end;
+  finally
+    LArr.Free;
+  end;
+end;
+
+constructor TAefosMCPUiOptions.Create;
+begin
+  inherited Create;
+  FConnectDomains := TStringList.Create;
+  FResourceDomains := TStringList.Create;
+  FFrameDomains := TStringList.Create;
+  FBaseUriDomains := TStringList.Create;
+  FPermissions := [];
+  FPrefersBorder := mubDefault;
+end;
+
+destructor TAefosMCPUiOptions.Destroy;
+begin
+  FreeAndNil(FBaseUriDomains);
+  FreeAndNil(FFrameDomains);
+  FreeAndNil(FResourceDomains);
+  FreeAndNil(FConnectDomains);
+  inherited Destroy;
+end;
+
+procedure TAefosMCPUiOptions.SetConnectDomains(const AValue: TStrings);
+begin
+  AssignStringList(FConnectDomains, AValue);
+end;
+
+procedure TAefosMCPUiOptions.SetResourceDomains(const AValue: TStrings);
+begin
+  AssignStringList(FResourceDomains, AValue);
+end;
+
+procedure TAefosMCPUiOptions.SetFrameDomains(const AValue: TStrings);
+begin
+  AssignStringList(FFrameDomains, AValue);
+end;
+
+procedure TAefosMCPUiOptions.SetBaseUriDomains(const AValue: TStrings);
+begin
+  AssignStringList(FBaseUriDomains, AValue);
+end;
+
+procedure TAefosMCPUiOptions.Assign(Source: TPersistent);
+var
+  LSrc: TAefosMCPUiOptions;
+begin
+  if Source is TAefosMCPUiOptions then
+  begin
+    LSrc := TAefosMCPUiOptions(Source);
+    FConnectDomains.Assign(LSrc.ConnectDomains);
+    FResourceDomains.Assign(LSrc.ResourceDomains);
+    FFrameDomains.Assign(LSrc.FrameDomains);
+    FBaseUriDomains.Assign(LSrc.BaseUriDomains);
+    FPermissions := LSrc.Permissions;
+    FDomain := LSrc.Domain;
+    FPrefersBorder := LSrc.PrefersBorder;
+  end
+  else
+    inherited Assign(Source);
+end;
+
+function TAefosMCPUiOptions.BuildUiMeta: TJSONObject;
+var
+  LCspObj: TJSONObject;
+  LPermObj: TJSONObject;
+  LDomain: string;
+begin
+  Result := TJSONObject.Create;
+  try
+    LCspObj := TJSONObject.Create;
+    try
+      AddDomainsIfNonEmpty(LCspObj, 'connectDomains', FConnectDomains);
+      AddDomainsIfNonEmpty(LCspObj, 'resourceDomains', FResourceDomains);
+      AddDomainsIfNonEmpty(LCspObj, 'frameDomains', FFrameDomains);
+      AddDomainsIfNonEmpty(LCspObj, 'baseUriDomains', FBaseUriDomains);
+      if LCspObj.Count > 0 then
+      begin
+        Result.AddPair('csp', LCspObj);
+        LCspObj := nil;
+      end;
+    finally
+      LCspObj.Free;
+    end;
+
+    LPermObj := TJSONObject.Create;
+    try
+      if mupCamera in FPermissions then
+        LPermObj.AddPair('camera', TJSONObject.Create);
+      if mupMicrophone in FPermissions then
+        LPermObj.AddPair('microphone', TJSONObject.Create);
+      if mupGeolocation in FPermissions then
+        LPermObj.AddPair('geolocation', TJSONObject.Create);
+      if mupClipboardWrite in FPermissions then
+        LPermObj.AddPair('clipboardWrite', TJSONObject.Create);
+      if LPermObj.Count > 0 then
+      begin
+        Result.AddPair('permissions', LPermObj);
+        LPermObj := nil;
+      end;
+    finally
+      LPermObj.Free;
+    end;
+
+    LDomain := Trim(FDomain);
+    if LDomain <> '' then
+      Result.AddPair('domain', LDomain);
+
+    if FPrefersBorder = mubYes then
+      Result.AddPair('prefersBorder', TJSONBool.Create(True))
+    else if FPrefersBorder = mubNo then
+      Result.AddPair('prefersBorder', TJSONBool.Create(False));
+
+    if Result.Count = 0 then
+      FreeAndNil(Result);
+  except
+    Result.Free;
+    raise;
+  end;
+end;
+
 { TAefosMCPResourceItem }
 
 constructor TAefosMCPResourceItem.Create(Collection: TCollection);
@@ -487,6 +681,13 @@ begin
   FMimeType := 'text/plain';
   FMaxFileBytes := 16777216;
   FEnabled := True;
+  FUi := TAefosMCPUiOptions.Create;
+end;
+
+destructor TAefosMCPResourceItem.Destroy;
+begin
+  FreeAndNil(FUi);
+  inherited Destroy;
 end;
 
 procedure TAefosMCPResourceItem.Assign(Source: TPersistent);
@@ -506,6 +707,7 @@ begin
     FMaxFileBytes := LSrc.MaxFileBytes;
     FEnabled := LSrc.Enabled;
     FRequiredScopes := LSrc.RequiredScopes;
+    FUi.Assign(LSrc.Ui);
     FOnRead := LSrc.OnRead;
     FOnReadContent := LSrc.OnReadContent;
     Changed(False);
@@ -544,6 +746,12 @@ begin
     FEnabled := AValue;
     Changed(False);
   end;
+end;
+
+procedure TAefosMCPResourceItem.SetUi(const AValue: TAefosMCPUiOptions);
+begin
+  FUi.Assign(AValue);
+  Changed(False);
 end;
 
 { TAefosMCPResourceCollection }
@@ -700,6 +908,11 @@ begin
     LUri := Trim(LItem.Uri);
     if LItem.Enabled and (LUri <> '') then
     begin
+      if SameText(Trim(LItem.MimeType), AEFOS_MCP_APP_MIME_TYPE) and
+         (Copy(LUri, 1, 5) <> 'ui://') then
+        raise EAefosMCPInvalidParams.CreateFmt(
+          'MCP App resource "%s" with mimeType "%s" must have a URI starting with "ui://"',
+          [LUri, AEFOS_MCP_APP_MIME_TYPE]);
       if Pos('{', LUri) > 0 then
       begin
         if not AefosMCPValidateUriTemplate(LUri, LErr) then

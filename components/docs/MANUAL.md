@@ -27,6 +27,7 @@
    - [Acessores Tipados do Contexto (IAefosMCPToolContext)](#acessores-tipados-do-contexto-iaefosmcptoolcontext)
    - [Construtor Fluente de Resultado (TAefosMCPJson)](#construtor-fluente-de-resultado-taefosmcpjson)
    - [Tipos de resposta](#tipos-de-resposta)
+   - [MCP Apps (interface no chat)](#mcp-apps-interface-no-chat)
    - [Provisionamento Zero-Config (TAefosMCPProvision)](#provisionamento-zero-config-taefosmcpprovision)
 5. [Guardiões e Níveis de Permissão (Regra #1 no ERP)](#5-guardiões-e-níveis-de-permissão-regra-1-no-erp)
    - [TAefosMCPGuardSet e IAefosMCPToolGuard](#taefosmcpguardset-e-iaefosmcptoolguard)
@@ -42,7 +43,7 @@
 7. [Demos e Testes Unitários](#7-demos-e-testes-unitários)
    - [ErpMcpDemo (Console)](#erpmcpdemo-console)
    - [ErpMcpVisualDemo (VCL)](#erpmcpvisualdemo-vcl)
-   - [AefosComponentsTests (Suite com 38 Cenários)](#aefoscomponentstests-suite-com-38-cenários)
+   - [AefosComponentsTests (Suite com 39 Cenários)](#aefoscomponentstests-suite-com-39-cenários)
    - [Comandos de Compilação e Execução via Linha de Comando](#comandos-de-compilação-e-execução-via-linha-de-comando)
 8. [Licença — Incorporação em Produtos Comerciais e Fechados](#8-licença--incorporação-em-produtos-comerciais-e-fechados)
    - [O que a exceção cobre (o "Components Runtime")](#81-o-que-a-exceção-cobre-o-components-runtime)
@@ -1024,6 +1025,48 @@ Além dos construtores clássicos (`TAefosMCPToolResult.Text`, `Json`, `Error`, 
 
 ---
 
+### MCP Apps (interface no chat)
+
+O suporte a **MCP Apps** (`io.modelcontextprotocol/ui`, especificação estável `2026-01-26`) permite que uma tool retorne dados estruturados e seja renderizada como uma interface HTML5 interativa diretamente dentro do chat do host (gráficos, painéis, formulários), sem perder a compatibilidade com clientes somente texto.
+
+#### Exemplo (registro fluente + recurso com opções `Ui`)
+
+```pascal
+// 1. Recurso estático HTML5 com esquema ui:// e MIME exato
+LRes := ResourceSet.Resources.Add;
+LRes.Uri := 'ui://aefos-demo/stock-chart';
+LRes.Name := 'Stock Chart UI';
+LRes.MimeType := AEFOS_MCP_APP_MIME_TYPE; // 'text/html;profile=mcp-app'
+LRes.FileName := 'stock-chart.html';
+LRes.Ui.PrefersBorder := mubYes;
+LRes.Ui.ConnectDomains.Add('https://api.exemplo.com');
+
+// 2. Tool vinculada ao recurso via .Ui(...)
+ToolSet.Fluent
+  .Add('stock_chart', 'Estoque por filial com gráfico interativo')
+  .Param('product', 'Produto').AsString.Optional
+  .Ui('ui://aefos-demo/stock-chart')
+  .UiVisibility([muvModel, muvApp]) // padrão; omitido no JSON quando igual ao padrão
+  .Risk(mrlReadOnly)
+  .Execute(DoStockChart);
+```
+
+No `DoStockChart`, retorne `TAefosMCPToolResult.Structured(...)` (que preenche `structuredContent` para a UI) mantendo um resumo textual em `Content` como fallback obrigatório.
+
+#### Regras obrigatórias
+
+- **Esquema `ui://` e MIME exato**: toda UI deve usar URI iniciada por `ui://` e `MimeType = 'text/html;profile=mcp-app'` (`AEFOS_MCP_APP_MIME_TYPE`). Em `TAefosMCPServer.Start`, toda tool com `UiResourceUri` exige que o recurso estático `ui://` correspondente esteja registrado (caso contrário, levanta `EAefosMCPError`).
+- **Fallback em texto obrigatório**: uma tool com UI deve continuar retornando `content` textual significativo para clientes sem suporte visual; `structuredContent` transporta os dados para a interface HTML.
+- **Visibilidade (`UiVisibility`)**: `[muvModel]` (apenas o modelo chama), `[muvApp]` (apenas a UI chama via host) ou `[muvModel, muvApp]` (padrão). Conjunto vazio é recusado.
+- **CSP e permissões**: por padrão, o host bloqueia rede e recursos externos no iframe da App. Liste explicitamente em `Ui.ConnectDomains`, `ResourceDomains`, `FrameDomains` e `BaseUriDomains` os domínios que o HTML precisa acessar, e declare em `Ui.Permissions` apenas o necessário (`mupCamera`, `mupMicrophone`, `mupGeolocation`, `mupClipboardWrite`).
+- **Sem filtragem por capacidade do cliente**: o servidor não filtra `_meta` com base em `capabilities.extensions["io.modelcontextprotocol/ui"].mimeTypes`; hosts sem suporte a MCP Apps simplesmente ignoram `_meta` e usam o fallback em `content`.
+
+#### Demo
+
+Veja `components\demos\MCP-Apps\AefosMcpAppsDemo.dpr` e `components\demos\MCP-Apps\stock-chart.html`: servidor HTTP na porta `8766` (token `demo-token`) expondo a tool `stock_chart` vinculada a `ui://aefos-demo/stock-chart`, com protocolo `ui/initialize`, `ui/notifications/initialized` e `ui/notifications/tool-result` via `window.parent.postMessage` (e dados de exemplo após 2 s quando aberto diretamente no navegador).
+
+---
+
 ### Escopos por usuário
 
 O servidor MCP suporta **escopos por usuário** no estilo OAuth (`scope`), controlando quem enxerga e quem pode invocar cada tool, prompt, resource ou resource template.
@@ -1671,7 +1714,7 @@ Demonstração interativa e visual rica para Delphi VCL:
   - Sem provedor de IA instalado o demo **continua abrindo e servindo MCP**: o chat
     avisa o que falta em uma linha, sem diálogo modal e sem exceção na tela.
 
-### AefosComponentsTests (Suite com 38 Cenários)
+### AefosComponentsTests (Suite com 39 Cenários)
 
 Suite completa de testes automatizados com cobertura rigorosa de regressão:
 - Localização: `components\tests\AefosComponentsTests.dpr`

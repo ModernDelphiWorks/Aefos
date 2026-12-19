@@ -82,6 +82,8 @@ type
     FIdempotent: Boolean;
     FOpenWorld: Boolean;
     FRequiredScopes: string;
+    FUiResourceUri: string;
+    FUiVisibility: TAefosMCPUiVisibility;
     FOnExecute: TAefosMCPToolExecuteEvent;
     FFluent: Boolean;
     procedure SetName(const AValue: string);
@@ -116,6 +118,8 @@ type
     property Idempotent: Boolean read FIdempotent write FIdempotent default False;
     property OpenWorld: Boolean read FOpenWorld write FOpenWorld default True;
     property RequiredScopes: string read FRequiredScopes write FRequiredScopes;
+    property UiResourceUri: string read FUiResourceUri write FUiResourceUri;
+    property UiVisibility: TAefosMCPUiVisibility read FUiVisibility write FUiVisibility default [muvModel, muvApp];
     property OnExecute: TAefosMCPToolExecuteEvent read FOnExecute write FOnExecute;
   end;
 
@@ -180,7 +184,7 @@ type
     procedure InvokeOnMainThread;
   end;
 
-  TAefosMCPToolItemAdapter = class(TInterfacedObject, IAefosMCPTool, IAefosMCPToolValidator, IAefosMCPToolMetadata, IAefosMCPScoped)
+  TAefosMCPToolItemAdapter = class(TInterfacedObject, IAefosMCPTool, IAefosMCPToolValidator, IAefosMCPToolMetadata, IAefosMCPScoped, IAefosMCPToolUi)
   private
     FOwnerSet: TAefosMCPToolSet;
     FItem: TAefosMCPToolItem;
@@ -199,6 +203,8 @@ type
     function IsIdempotent: Boolean;
     function IsOpenWorld: Boolean;
     function GetRequiredScopes: string;
+    function GetUiResourceUri: string;
+    function GetUiVisibility: TAefosMCPUiVisibility;
   end;
 
 { TToolExecuteCarrier }
@@ -333,6 +339,16 @@ end;
 function TAefosMCPToolItemAdapter.GetRequiredScopes: string;
 begin
   Result := FItem.RequiredScopes;
+end;
+
+function TAefosMCPToolItemAdapter.GetUiResourceUri: string;
+begin
+  Result := FItem.UiResourceUri;
+end;
+
+function TAefosMCPToolItemAdapter.GetUiVisibility: TAefosMCPUiVisibility;
+begin
+  Result := FItem.UiVisibility;
 end;
 
 function TryParseInvariantFloat(const AText: string; out AValue: Double): Boolean;
@@ -788,6 +804,7 @@ begin
   FRiskDeclared := False;
   FIdempotent := False;
   FOpenWorld := True;
+  FUiVisibility := [muvModel, muvApp];
   FFluent := False;
 end;
 
@@ -816,6 +833,8 @@ begin
     FIdempotent := LSrc.Idempotent;
     FOpenWorld := LSrc.OpenWorld;
     FRequiredScopes := LSrc.RequiredScopes;
+    FUiResourceUri := LSrc.UiResourceUri;
+    FUiVisibility := LSrc.UiVisibility;
     FOnExecute := LSrc.OnExecute;
     FFluent := LSrc.Fluent;
     Changed(False);

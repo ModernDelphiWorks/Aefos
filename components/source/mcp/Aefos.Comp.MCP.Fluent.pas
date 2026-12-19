@@ -38,6 +38,8 @@ type
     function OpenWorld(AOpenWorld: Boolean = True): IAefosMCPToolBuilder;
     function Output(const AName: string; const ADescription: string = ''): IAefosMCPParamBuilder;
     function Scopes(const AScopes: string): IAefosMCPToolBuilder;
+    function Ui(const AResourceUri: string): IAefosMCPToolBuilder;
+    function UiVisibility(AVisibility: TAefosMCPUiVisibility): IAefosMCPToolBuilder;
   end;
 
   IAefosMCPParamBuilder = interface
@@ -80,6 +82,8 @@ type
     function ArrayOf(AItemType: TAefosMCPParamType): IAefosMCPParamBuilder;
     function Field(const AName: string; const ADescription: string = ''): IAefosMCPParamBuilder;
     function EndObject: IAefosMCPParamBuilder;
+    function Ui(const AResourceUri: string): IAefosMCPToolBuilder;
+    function UiVisibility(AVisibility: TAefosMCPUiVisibility): IAefosMCPToolBuilder;
   end;
 
 function CreateMCPFluent(AToolSet: TComponent): IAefosMCPToolBuilder;
@@ -137,6 +141,8 @@ type
     function OpenWorld(AOpenWorld: Boolean = True): IAefosMCPToolBuilder;
     function Output(const AName: string; const ADescription: string = ''): IAefosMCPParamBuilder;
     function Scopes(const AScopes: string): IAefosMCPToolBuilder;
+    function Ui(const AResourceUri: string): IAefosMCPToolBuilder;
+    function UiVisibility(AVisibility: TAefosMCPUiVisibility): IAefosMCPToolBuilder;
   end;
 
   TAefosMCPParamBuilder = class(TInterfacedObject, IAefosMCPParamBuilder)
@@ -186,6 +192,8 @@ type
     function ArrayOf(AItemType: TAefosMCPParamType): IAefosMCPParamBuilder;
     function Field(const AName: string; const ADescription: string = ''): IAefosMCPParamBuilder;
     function EndObject: IAefosMCPParamBuilder;
+    function Ui(const AResourceUri: string): IAefosMCPToolBuilder;
+    function UiVisibility(AVisibility: TAefosMCPUiVisibility): IAefosMCPToolBuilder;
   end;
 
 { TAefosMCPToolBuilder }
@@ -245,6 +253,30 @@ begin
   if not Assigned(FCurrentTool) then
     raise EAefosMCPFluentError.Create('Cannot set Scopes: no tool has been added yet. Call Add first.');
   FCurrentTool.RequiredScopes := AScopes;
+  Result := Self;
+end;
+
+function TAefosMCPToolBuilder.Ui(const AResourceUri: string): IAefosMCPToolBuilder;
+var
+  LUri: string;
+begin
+  if not Assigned(FCurrentTool) then
+    raise EAefosMCPFluentError.Create('Cannot set Ui: no tool has been added yet. Call Add first.');
+  LUri := Trim(AResourceUri);
+  if Copy(LUri, 1, 5) <> 'ui://' then
+    raise EAefosMCPFluentError.CreateFmt(
+      'UI resource URI "%s" must start with "ui://"', [AResourceUri]);
+  FCurrentTool.UiResourceUri := LUri;
+  Result := Self;
+end;
+
+function TAefosMCPToolBuilder.UiVisibility(AVisibility: TAefosMCPUiVisibility): IAefosMCPToolBuilder;
+begin
+  if not Assigned(FCurrentTool) then
+    raise EAefosMCPFluentError.Create('Cannot set UiVisibility: no tool has been added yet. Call Add first.');
+  if AVisibility = [] then
+    raise EAefosMCPFluentError.Create('UI visibility cannot be empty');
+  FCurrentTool.UiVisibility := AVisibility;
   Result := Self;
 end;
 
@@ -615,6 +647,16 @@ begin
     raise EAefosMCPFluentError.CreateFmt(
       'Cannot call EndObject on top-level parameter "%s"', [FParamItem.Name]);
   Result := FParentBuilder;
+end;
+
+function TAefosMCPParamBuilder.Ui(const AResourceUri: string): IAefosMCPToolBuilder;
+begin
+  Result := FToolBuilder.Ui(AResourceUri);
+end;
+
+function TAefosMCPParamBuilder.UiVisibility(AVisibility: TAefosMCPUiVisibility): IAefosMCPToolBuilder;
+begin
+  Result := FToolBuilder.UiVisibility(AVisibility);
 end;
 
 function CreateMCPFluent(AToolSet: TComponent): IAefosMCPToolBuilder;

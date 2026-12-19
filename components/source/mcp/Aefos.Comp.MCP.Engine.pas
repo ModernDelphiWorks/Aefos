@@ -75,6 +75,7 @@ type
     function BuildCapabilitiesJson: TJSONObject;
     function HasAnyScopedItemLocked: Boolean;
     function ItemAllowedByScopes(const AItem: IInterface; const AHeldScopes: string): Boolean;
+    procedure AttachResourceUiMeta(const ATarget: TJSONObject; const ASource: IInterface);
     function BuildResultResponse(const AIdValue: TJSONValue; const AResult: TJSONObject;
       AIsModern: Boolean = False; ACacheable: Boolean = False): string;
     function BuildErrorResponse(const AIdValue: TJSONValue; ACode: Integer;
@@ -678,6 +679,30 @@ begin
     Result := AefosMCPScopesSatisfied(AHeldScopes, LScoped.GetRequiredScopes)
   else
     Result := True;
+end;
+
+procedure TAefosMCPEngine.AttachResourceUiMeta(const ATarget: TJSONObject;
+  const ASource: IInterface);
+var
+  LResUi: IAefosMCPResourceUi;
+  LUiObj: TJSONObject;
+  LMetaObj: TJSONObject;
+begin
+  if not Supports(ASource, IAefosMCPResourceUi, LResUi) then
+    Exit;
+  LUiObj := LResUi.BuildUiMeta;
+  if not Assigned(LUiObj) then
+    Exit;
+  LMetaObj := TJSONObject.Create;
+  try
+    LMetaObj.AddPair('ui', LUiObj);
+    LUiObj := nil;
+    ATarget.AddPair('_meta', LMetaObj);
+    LMetaObj := nil;
+  finally
+    LUiObj.Free;
+    LMetaObj.Free;
+  end;
 end;
 
 function TAefosMCPEngine.BuildResultResponse(const AIdValue: TJSONValue;
@@ -1504,6 +1529,12 @@ var
   LOutputSchema: TJSONObject;
   LAnnotations: TJSONObject;
   LRisk: TAefosMCPRiskLevel;
+  LToolUi: IAefosMCPToolUi;
+  LUiUri: string;
+  LVisibility: TAefosMCPUiVisibility;
+  LMetaObj: TJSONObject;
+  LUiObj: TJSONObject;
+  LVisArr: TJSONArray;
   LResult: TJSONObject;
 begin
   LSnapshot := TList<IAefosMCPTool>.Create;
@@ -1597,6 +1628,37 @@ begin
         end;
       finally
         LAnnotations.Free;
+      end;
+
+      if Supports(LTool, IAefosMCPToolUi, LToolUi) then
+      begin
+        LUiUri := Trim(LToolUi.GetUiResourceUri);
+        if LUiUri <> '' then
+        begin
+          LMetaObj := TJSONObject.Create;
+          LUiObj := TJSONObject.Create;
+          try
+            LUiObj.AddPair('resourceUri', LUiUri);
+            LVisibility := LToolUi.GetUiVisibility;
+            if (LVisibility <> []) and (LVisibility <> [muvModel, muvApp]) then
+            begin
+              LVisArr := TJSONArray.Create;
+              if muvModel in LVisibility then
+                LVisArr.Add('model');
+              if muvApp in LVisibility then
+                LVisArr.Add('app');
+              LUiObj.AddPair('visibility', LVisArr);
+            end;
+            LMetaObj.AddPair('ui', LUiObj);
+            LUiObj := nil;
+            LMetaObj.AddPair('ui/resourceUri', LUiUri);
+            LToolObj.AddPair('_meta', LMetaObj);
+            LMetaObj := nil;
+          finally
+            LUiObj.Free;
+            LMetaObj.Free;
+          end;
+        end;
       end;
 
       LToolsArr.AddElement(LToolObj);
@@ -1905,6 +1967,7 @@ begin
         if LSize >= 0 then
           LResObj.AddPair('size', TJSONNumber.Create(LSize));
       end;
+      AttachResourceUiMeta(LResObj, LRes);
       LResArr.AddElement(LResObj);
     end;
 
@@ -2108,6 +2171,8 @@ begin
       LItem.AddPair('blob', LResResult.Blob)
     else
       LItem.AddPair('text', LResResult.Text);
+    if Assigned(LRes) then
+      AttachResourceUiMeta(LItem, LRes);
 
     LContents := TJSONArray.Create;
     LContents.AddElement(LItem);

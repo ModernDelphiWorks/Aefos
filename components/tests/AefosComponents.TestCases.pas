@@ -14643,9 +14643,453 @@ begin
   end;
 end;
 
+type
+  TTest41Host = class
+  public
+    procedure OnChartTool(Sender: TObject; const AParams: TJSONObject;
+      const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+  end;
+
+procedure TTest41Host.OnChartTool(Sender: TObject; const AParams: TJSONObject;
+  const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+var
+  LObj: TJSONObject;
+begin
+  LObj := TJSONObject.Create;
+  LObj.AddPair('product', AContext.StringOr('product', 'Widget'));
+  LObj.AddPair('total', TJSONNumber.Create(42));
+  AResult := TAefosMCPToolResult.Structured(LObj, True);
+end;
+
+function FindJsonArrayItemByString(const AArr: TJSONArray;
+  const AKey, AExpected: string): TJSONObject;
+var
+  LIdx: Integer;
+  LObj: TJSONObject;
+  LVal: string;
+begin
+  Result := nil;
+  if not Assigned(AArr) then
+    Exit;
+  for LIdx := 0 to AArr.Count - 1 do
+  begin
+    if AArr.Items[LIdx] is TJSONObject then
+    begin
+      LObj := TJSONObject(AArr.Items[LIdx]);
+      if LObj.TryGetString(AKey, LVal) and (LVal = AExpected) then
+        Exit(LObj);
+    end;
+  end;
+end;
+
+procedure Test41_CopiesAndDirectUri(AHost: TTest41Host);
+var
+  LServer: TAefosMCPServer;
+  LToolSet: TAefosMCPToolSet;
+  LResSet: TAefosMCPResourceSet;
+  LSrcTool: TAefosMCPToolItem;
+  LDstTool: TAefosMCPToolItem;
+  LSrcRes: TAefosMCPResourceItem;
+  LDstRes: TAefosMCPResourceItem;
+  LRaised: Boolean;
+  LErrMsg: string;
+begin
+  LServer := TAefosMCPServer.Create(nil);
+  LToolSet := TAefosMCPToolSet.Create(nil);
+  LResSet := TAefosMCPResourceSet.Create(nil);
+  try
+    // Assign copies the UI link of a tool and the UI options of a resource.
+    LSrcTool := LToolSet.Tools.Add;
+    LSrcTool.Name := 'copy_src';
+    LSrcTool.UiResourceUri := 'ui://test/copy';
+    LSrcTool.UiVisibility := [muvApp];
+    LDstTool := LToolSet.Tools.Add;
+    LDstTool.Assign(LSrcTool);
+    AssertEquals('ui://test/copy', LDstTool.UiResourceUri, '41: tool Assign copies UiResourceUri');
+    AssertTrue(LDstTool.UiVisibility = [muvApp], '41: tool Assign copies UiVisibility');
+    LDstTool.Free;
+    LSrcTool.Free;
+
+    LSrcRes := LResSet.Resources.Add;
+    LSrcRes.Uri := 'ui://test/copy-src';
+    LSrcRes.Ui.PrefersBorder := mubNo;
+    LSrcRes.Ui.ConnectDomains.Add('https://api.example.com');
+    LDstRes := LResSet.Resources.Add;
+    LDstRes.Uri := 'ui://test/copy-dst';
+    LDstRes.Ui.Assign(LSrcRes.Ui);
+    AssertTrue(LDstRes.Ui.PrefersBorder = mubNo, '41: Ui.Assign copies PrefersBorder');
+    LDstRes.Free;
+    LDstRes := LResSet.Resources.Add;
+    LDstRes.Assign(LSrcRes);
+    AssertTrue(LDstRes.Ui.PrefersBorder = mubNo, '41: resource Assign copies Ui');
+    AssertEqualsInt(1, LDstRes.Ui.ConnectDomains.Count, '41: resource Assign copies Ui domains');
+
+    // A UI URI set directly on the item (no fluent check) is refused at Start.
+    LServer.TransportKind := mtkHosted;
+    LServer.AllowUnauthenticatedNetwork := True;
+    LToolSet.Server := LServer;
+    LToolSet.Fluent.Add('direct_uri', 'Direct URI').Risk(mrlReadOnly).Execute(AHost.OnChartTool);
+    LToolSet.Tools.FindByName('direct_uri').UiResourceUri := 'https://example.com/app.html';
+    LToolSet.SyncTools;
+    LRaised := False;
+    LErrMsg := '';
+    try
+      LServer.Start;
+    except
+      on E: EAefosMCPError do
+      begin
+        LRaised := True;
+        LErrMsg := E.Message;
+      end;
+    end;
+    AssertTrue(LRaised and (Pos('ui://', LErrMsg) > 0) and (Pos('direct_uri', LErrMsg) > 0),
+      '41: Start refuses a non ui:// URI set directly (got: ' + LErrMsg + ')');
+    if LServer.Active then
+      LServer.Stop;
+  finally
+    LResSet.Free;
+    LToolSet.Free;
+    LServer.Free;
+  end;
+end;
+
+procedure Test41_McpApps;
+var
+  LHost: TTest41Host;
+  LServer: TAefosMCPServer;
+  LToolSet: TAefosMCPToolSet;
+  LResSet: TAefosMCPResourceSet;
+  LResFull: TAefosMCPResourceItem;
+  LResPartial: TAefosMCPResourceItem;
+  LResEmpty: TAefosMCPResourceItem;
+  LResBad: TAefosMCPResourceItem;
+  LRespStr: string;
+  LRoot: TJSONValue;
+  LRootObj: TJSONObject;
+  LResultObj: TJSONObject;
+  LToolsArr: TJSONArray;
+  LToolObj: TJSONObject;
+  LMetaObj: TJSONObject;
+  LUiObj: TJSONObject;
+  LVisArr: TJSONArray;
+  LResArr: TJSONArray;
+  LResObj: TJSONObject;
+  LContentsArr: TJSONArray;
+  LContentItem: TJSONObject;
+  LCspObj: TJSONObject;
+  LPermObj: TJSONObject;
+  LArr: TJSONArray;
+  LStructuredObj: TJSONObject;
+  LTextVal: string;
+  LUriVal: string;
+  LDomainVal: string;
+  LMimeVal: string;
+  LBorderVal: Boolean;
+  LRaised: Boolean;
+  LErrMsg: string;
+begin
+  WriteLn('Test 41: MCP Apps (UI resources, tool _meta, visibility, CSP, refusals)...');
+  LHost := TTest41Host.Create;
+  LServer := TAefosMCPServer.Create(nil);
+  LToolSet := TAefosMCPToolSet.Create(nil);
+  LResSet := TAefosMCPResourceSet.Create(nil);
+  try
+    LServer.TransportKind := mtkHosted;
+    LServer.AllowUnauthenticatedNetwork := True;
+    LToolSet.Server := LServer;
+    LResSet.Server := LServer;
+    Test41_CopiesAndDirectUri(LHost);
+
+    // 1. Register resources: full UI meta, partial (prefersBorder=false), empty UI meta
+    LResFull := LResSet.Resources.Add;
+    LResFull.Uri := 'ui://test/full';
+    LResFull.Name := 'Full UI';
+    LResFull.MimeType := AEFOS_MCP_APP_MIME_TYPE;
+    LResFull.StaticContent := '<!DOCTYPE html><html><body>Full</body></html>';
+    LResFull.Ui.ConnectDomains.Add('https://api.example.com');
+    LResFull.Ui.ResourceDomains.Add('https://cdn.example.com');
+    LResFull.Ui.FrameDomains.Add('https://frame.example.com');
+    LResFull.Ui.BaseUriDomains.Add('https://base.example.com');
+    LResFull.Ui.Permissions := [mupCamera, mupMicrophone, mupGeolocation, mupClipboardWrite];
+    LResFull.Ui.Domain := 'app.example.com';
+    LResFull.Ui.PrefersBorder := mubYes;
+
+    LResPartial := LResSet.Resources.Add;
+    LResPartial.Uri := 'ui://test/partial';
+    LResPartial.Name := 'Partial UI';
+    LResPartial.MimeType := AEFOS_MCP_APP_MIME_TYPE;
+    LResPartial.StaticContent := '<!DOCTYPE html><html><body>Partial</body></html>';
+    LResPartial.Ui.PrefersBorder := mubNo;
+
+    LResEmpty := LResSet.Resources.Add;
+    LResEmpty.Uri := 'ui://test/empty';
+    LResEmpty.Name := 'Empty UI';
+    LResEmpty.MimeType := AEFOS_MCP_APP_MIME_TYPE;
+    LResEmpty.StaticContent := '<!DOCTYPE html><html><body>Empty</body></html>';
+
+    // 2. Register tools: default visibility, app-only visibility, no UI
+    LToolSet.Fluent
+      .Add('chart_default', 'Chart with default UI visibility')
+      .Param('product', 'Product').AsString.Optional
+      .Ui('ui://test/full')
+      .Risk(mrlReadOnly)
+      .Execute(LHost.OnChartTool)
+      .Add('chart_app_only', 'Chart with app-only visibility')
+      .Ui('ui://test/partial')
+      .UiVisibility([muvApp])
+      .Risk(mrlReadOnly)
+      .Execute(LHost.OnChartTool)
+      .Add('plain_tool', 'Plain tool without UI')
+      .Risk(mrlReadOnly)
+      .Execute(LHost.OnChartTool);
+
+    // 3. tools/list assertions
+    LRespStr := LServer.ProcessFrame('{"jsonrpc":"2.0","id":1,"method":"tools/list"}');
+    LRoot := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      AssertTrue(LRoot is TJSONObject, '41: tools/list is JSON object');
+      LRootObj := TJSONObject(LRoot);
+      LResultObj := LRootObj.GetValue('result') as TJSONObject;
+      AssertTrue(Assigned(LResultObj), '41: tools/list has result');
+      LToolsArr := LResultObj.GetValue('tools') as TJSONArray;
+      AssertTrue(Assigned(LToolsArr), '41: tools/list has tools array');
+
+      // chart_default
+      LToolObj := FindJsonArrayItemByString(LToolsArr, 'name', 'chart_default');
+      AssertTrue(Assigned(LToolObj), '41: chart_default listed');
+      LMetaObj := LToolObj.GetValue('_meta') as TJSONObject;
+      AssertTrue(Assigned(LMetaObj), '41: chart_default has _meta');
+      AssertTrue(LMetaObj.TryGetString('ui/resourceUri', LUriVal), '41: chart_default has _meta["ui/resourceUri"]');
+      AssertEquals('ui://test/full', LUriVal, '41: chart_default deprecated ui/resourceUri');
+      LUiObj := LMetaObj.GetValue('ui') as TJSONObject;
+      AssertTrue(Assigned(LUiObj), '41: chart_default has _meta.ui');
+      AssertTrue(LUiObj.TryGetString('resourceUri', LUriVal), '41: chart_default has _meta.ui.resourceUri');
+      AssertEquals('ui://test/full', LUriVal, '41: chart_default _meta.ui.resourceUri');
+      AssertTrue(LUiObj.GetValue('visibility') = nil, '41: chart_default omits default visibility');
+
+      // chart_app_only
+      LToolObj := FindJsonArrayItemByString(LToolsArr, 'name', 'chart_app_only');
+      AssertTrue(Assigned(LToolObj), '41: chart_app_only listed');
+      LMetaObj := LToolObj.GetValue('_meta') as TJSONObject;
+      AssertTrue(Assigned(LMetaObj), '41: chart_app_only has _meta');
+      LUiObj := LMetaObj.GetValue('ui') as TJSONObject;
+      AssertTrue(Assigned(LUiObj), '41: chart_app_only has _meta.ui');
+      LVisArr := LUiObj.GetValue('visibility') as TJSONArray;
+      AssertTrue(Assigned(LVisArr), '41: chart_app_only has visibility array');
+      AssertEqualsInt(1, LVisArr.Count, '41: chart_app_only visibility count = 1');
+      AssertEquals('app', LVisArr.Items[0].Value, '41: chart_app_only visibility[0] = app');
+
+      // plain_tool
+      LToolObj := FindJsonArrayItemByString(LToolsArr, 'name', 'plain_tool');
+      AssertTrue(Assigned(LToolObj), '41: plain_tool listed');
+      AssertTrue(LToolObj.GetValue('_meta') = nil, '41: plain_tool has no _meta');
+    finally
+      LRoot.Free;
+    end;
+
+    // 4. resources/list assertions
+    LRespStr := LServer.ProcessFrame('{"jsonrpc":"2.0","id":2,"method":"resources/list"}');
+    LRoot := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      LRootObj := TJSONObject(LRoot);
+      LResultObj := LRootObj.GetValue('result') as TJSONObject;
+      LResArr := LResultObj.GetValue('resources') as TJSONArray;
+      AssertTrue(Assigned(LResArr), '41: resources/list has resources array');
+
+      // full
+      LResObj := FindJsonArrayItemByString(LResArr, 'uri', 'ui://test/full');
+      AssertTrue(Assigned(LResObj), '41: full resource listed');
+      AssertTrue(LResObj.TryGetString('mimeType', LMimeVal), '41: full resource has mimeType');
+      AssertEquals(AEFOS_MCP_APP_MIME_TYPE, LMimeVal, '41: full resource mimeType exact');
+      LMetaObj := LResObj.GetValue('_meta') as TJSONObject;
+      AssertTrue(Assigned(LMetaObj), '41: full resource has _meta');
+      LUiObj := LMetaObj.GetValue('ui') as TJSONObject;
+      AssertTrue(Assigned(LUiObj), '41: full resource has _meta.ui');
+      LCspObj := LUiObj.GetValue('csp') as TJSONObject;
+      AssertTrue(Assigned(LCspObj), '41: full resource has csp');
+      LArr := LCspObj.GetValue('connectDomains') as TJSONArray;
+      AssertTrue(Assigned(LArr) and (LArr.Count = 1) and (LArr.Items[0].Value = 'https://api.example.com'),
+        '41: full resource connectDomains');
+      LArr := LCspObj.GetValue('resourceDomains') as TJSONArray;
+      AssertTrue(Assigned(LArr) and (LArr.Count = 1) and (LArr.Items[0].Value = 'https://cdn.example.com'),
+        '41: full resource resourceDomains');
+      LArr := LCspObj.GetValue('frameDomains') as TJSONArray;
+      AssertTrue(Assigned(LArr) and (LArr.Count = 1) and (LArr.Items[0].Value = 'https://frame.example.com'),
+        '41: full resource frameDomains');
+      LArr := LCspObj.GetValue('baseUriDomains') as TJSONArray;
+      AssertTrue(Assigned(LArr) and (LArr.Count = 1) and (LArr.Items[0].Value = 'https://base.example.com'),
+        '41: full resource baseUriDomains');
+      LPermObj := LUiObj.GetValue('permissions') as TJSONObject;
+      AssertTrue(Assigned(LPermObj), '41: full resource has permissions');
+      AssertTrue(LPermObj.GetValue('camera') is TJSONObject, '41: permissions.camera');
+      AssertTrue(LPermObj.GetValue('microphone') is TJSONObject, '41: permissions.microphone');
+      AssertTrue(LPermObj.GetValue('geolocation') is TJSONObject, '41: permissions.geolocation');
+      AssertTrue(LPermObj.GetValue('clipboardWrite') is TJSONObject, '41: permissions.clipboardWrite');
+      AssertTrue(LUiObj.TryGetString('domain', LDomainVal), '41: full resource domain');
+      AssertEquals('app.example.com', LDomainVal, '41: full resource domain value');
+      AssertTrue(LUiObj.TryGetBoolean('prefersBorder', LBorderVal), '41: full resource prefersBorder');
+      AssertTrue(LBorderVal, '41: full resource prefersBorder = true');
+
+      // partial
+      LResObj := FindJsonArrayItemByString(LResArr, 'uri', 'ui://test/partial');
+      AssertTrue(Assigned(LResObj), '41: partial resource listed');
+      LMetaObj := LResObj.GetValue('_meta') as TJSONObject;
+      AssertTrue(Assigned(LMetaObj), '41: partial resource has _meta');
+      LUiObj := LMetaObj.GetValue('ui') as TJSONObject;
+      AssertTrue(Assigned(LUiObj), '41: partial resource has _meta.ui');
+      AssertEqualsInt(1, LUiObj.Count, '41: partial _meta.ui has exactly 1 member');
+      AssertTrue(LUiObj.TryGetBoolean('prefersBorder', LBorderVal), '41: partial prefersBorder present');
+      AssertTrue(not LBorderVal, '41: partial prefersBorder = false');
+
+      // empty
+      LResObj := FindJsonArrayItemByString(LResArr, 'uri', 'ui://test/empty');
+      AssertTrue(Assigned(LResObj), '41: empty resource listed');
+      AssertTrue(LResObj.GetValue('_meta') = nil, '41: empty resource has no _meta');
+    finally
+      LRoot.Free;
+    end;
+
+    // 5. resources/read assertions (full + partial + empty)
+    LRespStr := LServer.ProcessFrame('{"jsonrpc":"2.0","id":3,"method":"resources/read","params":{"uri":"ui://test/full"}}');
+    LRoot := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      LRootObj := TJSONObject(LRoot);
+      LResultObj := LRootObj.GetValue('result') as TJSONObject;
+      LContentsArr := LResultObj.GetValue('contents') as TJSONArray;
+      AssertTrue(Assigned(LContentsArr) and (LContentsArr.Count = 1), '41: resources/read full contents[0]');
+      LContentItem := LContentsArr.Items[0] as TJSONObject;
+      AssertTrue(LContentItem.TryGetString('mimeType', LMimeVal), '41: read full mimeType');
+      AssertEquals(AEFOS_MCP_APP_MIME_TYPE, LMimeVal, '41: read full mimeType exact');
+      LMetaObj := LContentItem.GetValue('_meta') as TJSONObject;
+      AssertTrue(Assigned(LMetaObj), '41: read full has _meta');
+      LUiObj := LMetaObj.GetValue('ui') as TJSONObject;
+      AssertTrue(Assigned(LUiObj) and Assigned(LUiObj.GetValue('csp')) and
+        Assigned(LUiObj.GetValue('permissions')), '41: read full _meta.ui members');
+    finally
+      LRoot.Free;
+    end;
+
+    LRespStr := LServer.ProcessFrame('{"jsonrpc":"2.0","id":4,"method":"resources/read","params":{"uri":"ui://test/partial"}}');
+    LRoot := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      LRootObj := TJSONObject(LRoot);
+      LResultObj := LRootObj.GetValue('result') as TJSONObject;
+      LContentsArr := LResultObj.GetValue('contents') as TJSONArray;
+      LContentItem := LContentsArr.Items[0] as TJSONObject;
+      LMetaObj := LContentItem.GetValue('_meta') as TJSONObject;
+      AssertTrue(Assigned(LMetaObj), '41: read partial has _meta');
+      LUiObj := LMetaObj.GetValue('ui') as TJSONObject;
+      AssertTrue(Assigned(LUiObj) and (LUiObj.Count = 1), '41: read partial _meta.ui has 1 member');
+      AssertTrue(LUiObj.TryGetBoolean('prefersBorder', LBorderVal) and (not LBorderVal),
+        '41: read partial prefersBorder = false');
+    finally
+      LRoot.Free;
+    end;
+
+    LRespStr := LServer.ProcessFrame('{"jsonrpc":"2.0","id":5,"method":"resources/read","params":{"uri":"ui://test/empty"}}');
+    LRoot := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      LRootObj := TJSONObject(LRoot);
+      LResultObj := LRootObj.GetValue('result') as TJSONObject;
+      LContentsArr := LResultObj.GetValue('contents') as TJSONArray;
+      LContentItem := LContentsArr.Items[0] as TJSONObject;
+      AssertTrue(LContentItem.GetValue('_meta') = nil, '41: read empty has no _meta');
+    finally
+      LRoot.Free;
+    end;
+
+    // 6. tools/call of UI tool still returns content text and structuredContent
+    LRespStr := LServer.ProcessFrame('{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"chart_default","arguments":{"product":"ERP"}}}');
+    LRoot := TJSONObject.ParseJSONValue(LRespStr);
+    try
+      LRootObj := TJSONObject(LRoot);
+      LResultObj := LRootObj.GetValue('result') as TJSONObject;
+      LContentsArr := LResultObj.GetValue('content') as TJSONArray;
+      AssertTrue(Assigned(LContentsArr) and (LContentsArr.Count >= 1), '41: tools/call has content');
+      LContentItem := LContentsArr.Items[0] as TJSONObject;
+      AssertTrue(LContentItem.TryGetString('text', LTextVal) and (LTextVal <> ''),
+        '41: tools/call content[0].text is non-empty');
+      LStructuredObj := LResultObj.GetValue('structuredContent') as TJSONObject;
+      AssertTrue(Assigned(LStructuredObj), '41: tools/call has structuredContent');
+      AssertTrue(LStructuredObj.TryGetString('product', LTextVal), '41: structuredContent.product');
+      AssertEquals('ERP', LTextVal, '41: structuredContent.product = ERP');
+    finally
+      LRoot.Free;
+    end;
+
+    // 7. Refusals: fluent Ui('http://x') and UiVisibility([])
+    LRaised := False;
+    try
+      LToolSet.Fluent.Add('bad_ui_uri', 'Bad UI').Ui('http://x');
+    except
+      on E: EAefosMCPFluentError do
+        LRaised := True;
+    end;
+    AssertTrue(LRaised, '41: fluent Ui(http://x) raises EAefosMCPFluentError');
+
+    LRaised := False;
+    try
+      LToolSet.Fluent.Add('bad_ui_vis', 'Bad vis').Ui('ui://test/full').UiVisibility([]);
+    except
+      on E: EAefosMCPFluentError do
+        LRaised := True;
+    end;
+    AssertTrue(LRaised, '41: fluent UiVisibility([]) raises EAefosMCPFluentError');
+
+    // Refusal: resource with app mime and non-ui:// URI
+    LRaised := False;
+    LResSet.Resources.BeginUpdate;
+    try
+      LResBad := LResSet.Resources.Add;
+      LResBad.Uri := 'https://example.com/app.html';
+      LResBad.MimeType := AEFOS_MCP_APP_MIME_TYPE;
+      try
+        LResSet.Resources.EndUpdate;
+      except
+        on E: EAefosMCPInvalidParams do
+          LRaised := True;
+      end;
+    finally
+      // EndUpdate already released the update lock before it raised.
+    end;
+    AssertTrue(LRaised, '41: resource with app mime and non-ui:// URI raises EAefosMCPInvalidParams');
+    LResBad.Free;
+
+    // Refusal: Server.Start with tool pointing to missing ui:// resource
+    // The fluent refusals above leave their half-built items behind; drop them.
+    while LToolSet.Tools.FindByName('bad_ui_uri') <> nil do
+      LToolSet.Tools.FindByName('bad_ui_uri').Free;
+    while LToolSet.Tools.FindByName('bad_ui_vis') <> nil do
+      LToolSet.Tools.FindByName('bad_ui_vis').Free;
+    LToolSet.Fluent
+      .Add('missing_ui_tool', 'Points to missing UI')
+      .Ui('ui://test/does-not-exist')
+      .Execute(LHost.OnChartTool);
+    LRaised := False;
+    LErrMsg := '';
+    try
+      LServer.Start;
+    except
+      on E: EAefosMCPError do
+      begin
+        LRaised := True;
+        LErrMsg := E.Message;
+      end;
+    end;
+    AssertTrue(LRaised, '41: Server.Start with missing ui:// resource raises EAefosMCPError');
+    AssertTrue(Pos('missing_ui_tool', LErrMsg) > 0, '41: error names tool (got: ' + LErrMsg + ')');
+    AssertTrue(Pos('ui://test/does-not-exist', LErrMsg) > 0, '41: error names URI (got: ' + LErrMsg + ')');
+  finally
+    LResSet.Free;
+    LToolSet.Free;
+    LServer.Free;
+    LHost.Free;
+  end;
+end;
+
 function TestCaseCount: Integer;
 begin
-  Result := 38;
+  Result := 39;
 end;
 
 function TestCaseName(const AIndex: Integer): string;
@@ -14689,6 +15133,7 @@ begin
     35: Result := 'Test 38: HTTPS (Schannel)';
     36: Result := 'Test 39: Hosted HTTP dispatch';
     37: Result := 'Test 40: Chunked request bodies';
+    38: Result := 'Test 41: MCP Apps (UI resources, tool _meta, visibility, CSP, refusals)';
   else
     Result := '';
   end;
@@ -14735,6 +15180,7 @@ begin
     35: Result := Test38_Https;
     36: Result := Test39_HttpDispatch;
     37: Result := Test40_ChunkedBodies;
+    38: Result := Test41_McpApps;
   else
     Result := nil;
   end;

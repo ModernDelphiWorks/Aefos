@@ -11,6 +11,7 @@ uses
 const
   AEFOS_MCP_PROTOCOL_VERSION      = '2025-06-18';
   AEFOS_MCP_PROTOCOL_VERSION_2026 = '2026-07-28';
+  AEFOS_MCP_APP_MIME_TYPE         = 'text/html;profile=mcp-app';
 
   AEFOS_MCP_ERR_PARSE                      = -32700;
   AEFOS_MCP_ERR_INVALID_REQUEST            = -32600;
@@ -454,6 +455,39 @@ type
     function RiskDeclared: Boolean;
     function IsIdempotent: Boolean;
     function IsOpenWorld: Boolean;
+  end;
+
+  TAefosMCPUiVisibilityItem = (
+    muvModel,
+    muvApp
+  );
+
+  TAefosMCPUiVisibility = set of TAefosMCPUiVisibilityItem;
+
+  TAefosMCPUiPermission = (
+    mupCamera,
+    mupMicrophone,
+    mupGeolocation,
+    mupClipboardWrite
+  );
+
+  TAefosMCPUiPermissions = set of TAefosMCPUiPermission;
+
+  TAefosMCPUiPrefersBorder = (
+    mubDefault,
+    mubYes,
+    mubNo
+  );
+
+  IAefosMCPToolUi = interface
+    ['{7F43E321-3C1A-4A5E-9B9D-1A7D2A3F401C}']
+    function GetUiResourceUri: string;
+    function GetUiVisibility: TAefosMCPUiVisibility;
+  end;
+
+  IAefosMCPResourceUi = interface
+    ['{7F43E321-3C1A-4A5E-9B9D-1A7D2A3F401D}']
+    function BuildUiMeta: TJSONObject;
   end;
 
   EAefosMCPError = class(Exception)

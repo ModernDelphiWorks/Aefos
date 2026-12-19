@@ -766,6 +766,8 @@ var
   LIdx: Integer;
   LTool: IAefosMCPTool;
   LValidator: IAefosMCPToolValidator;
+  LToolUi: IAefosMCPToolUi;
+  LUiUri: string;
 begin
   if not Assigned(FEngine) then
     Exit;
@@ -779,6 +781,21 @@ begin
       begin
         if LValidator.IsEnabled and (not LValidator.HasExecuteHandler) then
           raise EAefosMCPMissingHandler.Create(LTool.GetName);
+      end;
+      if Supports(LTool, IAefosMCPToolUi, LToolUi) then
+      begin
+        LUiUri := Trim(LToolUi.GetUiResourceUri);
+        if LUiUri <> '' then
+        begin
+          if Copy(LUiUri, 1, 5) <> 'ui://' then
+            raise EAefosMCPError.CreateFmt(AEFOS_MCP_ERR_INVALID_PARAMS,
+              'Tool "%s" has invalid UI resource URI "%s": must start with "ui://"',
+              [LTool.GetName, LUiUri]);
+          if not FEngine.HasResource(LUiUri) then
+            raise EAefosMCPError.CreateFmt(AEFOS_MCP_ERR_RESOURCE_NOT_FOUND,
+              'Tool "%s" references missing UI resource "%s"',
+              [LTool.GetName, LUiUri]);
+        end;
       end;
     end;
   finally

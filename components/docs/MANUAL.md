@@ -40,10 +40,11 @@
    - [DriverLinks Prontos (Ollama, OpenAI, ACP)](#driverlinks-prontos-ollama-openai-acp)
    - [Conexão com Antigravity CLI via ACP (agy.exe acp)](#conexão-com-antigravity-cli-via-acp-agyexe-acp)
    - [Como Criar um Novo DriverLink (Herdando de TAefosAIProviderLink)](#como-criar-um-novo-driverlink-herdando-de-taefosaiproviderlink)
+   - [Cliente MCP (TAefosMCPClient)](#cliente-mcp-taefosmcpclient)
 7. [Demos e Testes Unitários](#7-demos-e-testes-unitários)
    - [ErpMcpDemo (Console)](#erpmcpdemo-console)
    - [ErpMcpVisualDemo (VCL)](#erpmcpvisualdemo-vcl)
-   - [AefosComponentsTests (Suite com 39 Cenários)](#aefoscomponentstests-suite-com-39-cenários)
+   - [AefosComponentsTests (Suite com 40 Cenários)](#aefoscomponentstests-suite-com-40-cenários)
    - [Comandos de Compilação e Execução via Linha de Comando](#comandos-de-compilação-e-execução-via-linha-de-comando)
 8. [Licença — Incorporação em Produtos Comerciais e Fechados](#8-licença--incorporação-em-produtos-comerciais-e-fechados)
    - [O que a exceção cobre (o "Components Runtime")](#81-o-que-a-exceção-cobre-o-components-runtime)
@@ -170,6 +171,7 @@ Os pacotes estão localizados em `components\package\Lazarus\`:
 | `TAefosMCPResourceSet` | Não-visual | Provedor de recursos estáticos ou dinâmicos (`URI`) |
 | `TAefosMCPPromptSet` | Não-visual | Coleção declarativa e fluente de prompts MCP (`prompts/list`, `prompts/get`) |
 | `TAefosMCPGuardSet` | Não-visual | Gerenciador de guardiões de segurança e pré-condições |
+| `TAefosMCPClient` | Não-visual | Cliente MCP nativo (HTTP Streamable e stdio) para consumir servidores MCP externos |
 | `TAefosAIConnection` | Não-visual | Cliente de comunicação e orquestração de LLMs |
 | `TAefosAIOllamaLink` | Não-visual | DriverLink para instâncias locais do Ollama |
 | `TAefosAIOpenAILink` | Não-visual | DriverLink para APIs REST da OpenAI (ou compatíveis) |
@@ -1672,6 +1674,49 @@ end;
 end.
 ```
 
+### Cliente MCP (TAefosMCPClient)
+
+O componente `TAefosMCPClient` (`Aefos.Comp.MCP.Client`, paleta **Aefos AI**) permite que aplicações Delphi e Lazarus consumam servidores MCP de terceiros seguindo o ciclo de vida da especificação `2025-06-18` (`initialize` seguido de `notifications/initialized`).
+
+**Transportes suportados (`TransportKind`)**:
+- **`mctHttp` (padrão — Streamable HTTP)**: envia `POST` para `Url` com `Accept: application/json, text/event-stream`, `Authorization: Bearer` (quando `BearerToken` está preenchido) e cabeçalhos extras em `Headers` (`Nome=Valor`). Após o `initialize`, envia `MCP-Protocol-Version` e `Mcp-Session-Id` (quando retornado pelo servidor). Respostas `application/json` e `text/event-stream` (SSE) são tratadas automaticamente; no `Disconnect`, envia `DELETE` com o `Mcp-Session-Id` (ignorando erros).
+- **`mctStdio`**: inicia o processo filho (`Command`, `Arguments`, `WorkingDirectory`, `Environment`) reutilizando `TAefosACPStdioTransport` (`IAefosACPProcessTransport`), trocando mensagens JSON-RPC delimitadas por quebra de linha, ignorando logs fora do formato JSON-RPC e encerrando o processo no `Disconnect`.
+
+**Exemplo de uso**:
+
+```pascal
+var
+  LClient: TAefosMCPClient;
+  LTools: TArray<TAefosMCPClientTool>;
+  LRes: TAefosMCPClientToolResult;
+begin
+  LClient := TAefosMCPClient.Create(nil);
+  try
+    LClient.TransportKind := mctHttp;
+    LClient.Url := 'http://127.0.0.1:8765/mcp';
+    LClient.BearerToken := 'meu-token';
+    LClient.Connect;
+
+    LTools := LClient.ListTools; // pagina automaticamente via nextCursor
+    LRes := LClient.CallTool('consultar_cliente', '{"id_cliente":42}');
+    if not LRes.IsError then
+      WriteLn(LRes.Text);
+  finally
+    LClient.Free;
+  end;
+end;
+```
+
+Também estão disponíveis `ListResources`, `ReadResource`, `ListPrompts`, `GetPrompt` e `Request(AMethod, AParamsJson)` para qualquer método JSON-RPC adicional.
+
+**Tratamento de erros**:
+- Falhas de transporte, HTTP ou JSON-RPC levantam `EAefosMCPClientError` (herda de `EAefosMCPError`), com `Code` igual ao código JSON-RPC (ex.: `-32602`) ou ao status HTTP (ex.: `401`).
+- Quando uma ferramenta executa e retorna `isError: true`, `CallTool` **não** levanta exceção: retorna `LRes.IsError = True` com o texto em `LRes.Text`.
+
+**Concorrência (threading)**:
+- Todas as chamadas (`Connect`, `Disconnect`, `Request`, `ListTools`, `CallTool`, etc.) são serializadas por uma seção crítica interna (`TCriticalSection`), tornando seguro compartilhar uma mesma instância de `TAefosMCPClient` entre múltiplas threads.
+- **Cliente e servidor no mesmo programa:** cada chamada do cliente espera a resposta parada na thread que chamou. Se essa thread for a principal e o `TAefosMCPServer` do mesmo programa estiver com `MarshalToMainThread = True` (o padrão), a ferramenta fica esperando a thread principal, que está esperando a ferramenta, e a chamada só termina no tempo limite. Nesse caso, ponha `MarshalToMainThread := False` no servidor ou faça a chamada do cliente numa thread de trabalho.
+
 ---
 
 ## 7. Demos e Testes Unitários
@@ -1714,7 +1759,7 @@ Demonstração interativa e visual rica para Delphi VCL:
   - Sem provedor de IA instalado o demo **continua abrindo e servindo MCP**: o chat
     avisa o que falta em uma linha, sem diálogo modal e sem exceção na tela.
 
-### AefosComponentsTests (Suite com 39 Cenários)
+### AefosComponentsTests (Suite com 40 Cenários)
 
 Suite completa de testes automatizados com cobertura rigorosa de regressão:
 - Localização: `components\tests\AefosComponentsTests.dpr`

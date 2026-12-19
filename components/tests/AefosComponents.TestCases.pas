@@ -36,6 +36,7 @@ uses
   Aefos.Comp.MCP.Fluent,
   Aefos.Comp.MCP.Resources,
   Aefos.Comp.MCP.Prompts,
+  Aefos.Comp.MCP.Client,
   Aefos.Comp.MCP.Json,
   Aefos.Comp.MCP.Json.DataSet,
   Aefos.Comp.AI.Types,
@@ -15087,9 +15088,369 @@ begin
   end;
 end;
 
+type
+  TTest42Host = class
+  public
+    procedure OnReadOnlyTool(Sender: TObject; const AParams: TJSONObject;
+      const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+    procedure OnErrorTool(Sender: TObject; const AParams: TJSONObject;
+      const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+    procedure OnRequiredIntTool(Sender: TObject; const AParams: TJSONObject;
+      const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+    procedure OnWhoAmISessionTool(Sender: TObject; const AParams: TJSONObject;
+      const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+  end;
+
+  TTest42WorkerThread = class(TThread)
+  private
+    FClient: TAefosMCPClient;
+    FThreadIndex: Integer;
+    FSucceeded: Integer;
+    FFirstError: string;
+  protected
+    procedure Execute; override;
+  public
+    constructor Create(AClient: TAefosMCPClient; AThreadIndex: Integer);
+    property Succeeded: Integer read FSucceeded;
+    property FirstError: string read FFirstError;
+  end;
+
+procedure TTest42Host.OnReadOnlyTool(Sender: TObject; const AParams: TJSONObject;
+  const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+var
+  LMsg: string;
+begin
+  LMsg := AContext.StringOr('msg', 'default');
+  AResult := TAefosMCPToolResult.Text('ok:' + LMsg);
+  AResult.StructuredJson := '{"echo":"' + LMsg + '","count":1}';
+end;
+
+procedure TTest42Host.OnErrorTool(Sender: TObject; const AParams: TJSONObject;
+  const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+begin
+  AResult := TAefosMCPToolResult.Error('business rule failed');
+end;
+
+procedure TTest42Host.OnRequiredIntTool(Sender: TObject; const AParams: TJSONObject;
+  const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+var
+  LVal: Integer;
+begin
+  LVal := AContext.AsInteger('n');
+  AResult := TAefosMCPToolResult.Text(IntToStr(LVal * 2));
+end;
+
+procedure TTest42Host.OnWhoAmISessionTool(Sender: TObject; const AParams: TJSONObject;
+  const AContext: IAefosMCPToolContext; var AResult: TAefosMCPToolResult);
+begin
+  AResult := TAefosMCPToolResult.Text(AContext.GetSessionId);
+end;
+
+constructor TTest42WorkerThread.Create(AClient: TAefosMCPClient; AThreadIndex: Integer);
+begin
+  FClient := AClient;
+  FThreadIndex := AThreadIndex;
+  FSucceeded := 0;
+  FFirstError := '';
+  inherited Create(False);
+end;
+
+procedure TTest42WorkerThread.Execute;
+var
+  LIdx: Integer;
+  LRes: TAefosMCPClientToolResult;
+  LExpected: string;
+begin
+  for LIdx := 1 to 10 do
+  begin
+    try
+      LRes := FClient.CallTool('sum_double', Format('{"n":%d}', [FThreadIndex * 100 + LIdx]));
+      LExpected := IntToStr((FThreadIndex * 100 + LIdx) * 2);
+      if (not LRes.IsError) and (LRes.Text = LExpected) then
+        Inc(FSucceeded)
+      else if FFirstError = '' then
+        FFirstError := Format('Mismatch: got "%s" expected "%s"', [LRes.Text, LExpected]);
+    except
+      on E: Exception do
+      begin
+        if FFirstError = '' then
+          FFirstError := E.ClassName + ': ' + E.Message;
+      end;
+    end;
+  end;
+end;
+
+procedure Test42_McpClientHttp;
+var
+  LSseText: string;
+  LSseEvents: TArray<string>;
+  LSseMultiBody: string;
+  LSseExtracted: string;
+  LSess1: string;
+  LSess2: string;
+  LServer: TAefosMCPServer;
+  LToolSet: TAefosMCPToolSet;
+  LResSet: TAefosMCPResourceSet;
+  LPromptSet: TAefosMCPPromptSet;
+  LHost: TTest42Host;
+  LResItem: TAefosMCPResourceItem;
+  LPromptItem: TAefosMCPPromptItem;
+  LPromptArg: TAefosMCPPromptArgumentItem;
+  LClient: TAefosMCPClient;
+  LTools: TArray<TAefosMCPClientTool>;
+  LIdx: Integer;
+  LFoundReadOnly: Boolean;
+  LToolRes: TAefosMCPClientToolResult;
+  LRaised: Boolean;
+  LErrCode: Integer;
+  LResContent: TAefosMCPClientResourceContent;
+  LPromptMsgs: string;
+  LRawList: string;
+  LThreads: array[0..3] of TTest42WorkerThread;
+begin
+  WriteLn('[42] Test42_McpClientHttp');
+
+  // 1. Test AefosMCPParseSseData on canned text (multi-line data, comments, two events, CRLF)
+  LSseText :=
+    ': keepalive comment' + #13#10 +
+    #13#10 +
+    'event: message' + #13#10 +
+    'id: evt-1' + #13#10 +
+    'data: {"jsonrpc":"2.0",' + #13#10 +
+    'data: "id":1,"result":{"ok":true}}' + #13#10 +
+    #13#10 +
+    ': second comment' + #13#10 +
+    'data: {"jsonrpc":"2.0","id":2,"result":{"n":2}}' + #13#10 + #13#10;
+  LSseEvents := AefosMCPParseSseData(LSseText);
+  AssertEqualsInt(2, Length(LSseEvents), '42: SSE parser yields 2 events');
+  AssertEquals('{"jsonrpc":"2.0",' + #10 + '"id":1,"result":{"ok":true}}',
+    LSseEvents[0], '42: SSE event 0 multi-line joined with LF');
+  AssertEquals('{"jsonrpc":"2.0","id":2,"result":{"n":2}}',
+    LSseEvents[1], '42: SSE event 1');
+
+  LSseMultiBody :=
+    'event: message' + #13#10 +
+    'data: {"jsonrpc":"2.0","method":"notifications/progress","params":{"progress":1}}' + #13#10 +
+    #13#10 +
+    'event: message' + #13#10 +
+    'data: {"jsonrpc":"2.0","id":7,"result":{"v":7}}' + #13#10 +
+    #13#10 +
+    'event: message' + #13#10 +
+    'data: {"jsonrpc":"2.0","id":8,"result":{"v":8}}' + #13#10 + #13#10;
+  LSseExtracted := AefosMCPExtractSseMessage(LSseMultiBody, 8);
+  AssertEquals('{"jsonrpc":"2.0","id":8,"result":{"v":8}}',
+    LSseExtracted, '42: AefosMCPExtractSseMessage returns id-8 message');
+
+  LRaised := False;
+  try
+    AefosMCPExtractSseMessage(LSseMultiBody, 9);
+  except
+    on E: EAefosMCPClientError do
+      LRaised := True;
+  end;
+  AssertTrue(LRaised, '42: AefosMCPExtractSseMessage raises EAefosMCPClientError for missing id 9');
+
+  LHost := TTest42Host.Create;
+  LServer := TAefosMCPServer.Create(nil);
+  LToolSet := TAefosMCPToolSet.Create(nil);
+  LResSet := TAefosMCPResourceSet.Create(nil);
+  LPromptSet := TAefosMCPPromptSet.Create(nil);
+  LClient := TAefosMCPClient.Create(nil);
+  try
+    LServer.Host := '127.0.0.1';
+    LServer.Port := 18991;
+    LServer.TransportKind := mtkHttp;
+    // The client blocks this thread while it waits, so tools must not wait for it.
+    LServer.MarshalToMainThread := False;
+    LServer.ServerName := 'Test42Server';
+    LServer.ServerVersion := '2.5.0';
+    LServer.AuthToken := 'secret-token-42';
+
+    LToolSet.Server := LServer;
+    LResSet.Server := LServer;
+    LPromptSet.Server := LServer;
+
+    LToolSet.Fluent
+      .Add('ro_tool', 'Read only tool')
+      .Title('ReadOnly Tool')
+      .Risk(mrlReadOnly)
+      .Param('msg', 'Message').AsString.Optional
+      .Execute(LHost.OnReadOnlyTool);
+
+    LToolSet.Fluent
+      .Add('err_tool', 'Tool returning isError')
+      .Risk(mrlWrite)
+      .Execute(LHost.OnErrorTool);
+
+    LToolSet.Fluent
+      .Add('sum_double', 'Doubles required integer')
+      .Risk(mrlReadOnly)
+      .Param('n', 'Integer input').AsInteger.Required
+      .Execute(LHost.OnRequiredIntTool);
+
+    LToolSet.Fluent
+      .Add('whoami_session', 'Returns caller session id')
+      .Risk(mrlReadOnly)
+      .Execute(LHost.OnWhoAmISessionTool);
+
+    LResItem := LResSet.Resources.Add;
+    LResItem.Uri := 'info://status';
+    LResItem.Name := 'status';
+    LResItem.MimeType := 'text/plain';
+    LResItem.StaticContent := 'server-ok';
+
+    LPromptItem := LPromptSet.Prompts.Add;
+    LPromptItem.Name := 'greet';
+    LPromptItem.Description := 'Greeting prompt';
+    LPromptArg := LPromptItem.Arguments.Add;
+    LPromptArg.Name := 'user';
+    LPromptArg.Required := True;
+    LPromptItem.Template := 'Hello, {{user}}!';
+
+    LServer.Start;
+
+    LClient.TransportKind := mctHttp;
+    LClient.Url := 'http://127.0.0.1:18991/mcp';
+    LClient.BearerToken := 'secret-token-42';
+
+    // Call before Connect raises
+    LRaised := False;
+    try
+      LClient.ListTools;
+    except
+      on E: EAefosMCPClientError do
+        LRaised := True;
+    end;
+    AssertTrue(LRaised, '42: call before Connect raises EAefosMCPClientError');
+
+    // Connect
+    LClient.Connect;
+    AssertTrue(LClient.Connected, '42: Connected = True');
+    AssertEquals('Test42Server', LClient.ServerName, '42: ServerName');
+    AssertEquals('2025-06-18', LClient.NegotiatedProtocolVersion, '42: NegotiatedProtocolVersion');
+
+    // ListTools
+    LTools := LClient.ListTools;
+    AssertEqualsInt(4, Length(LTools), '42: ListTools count = 4');
+    LFoundReadOnly := False;
+    for LIdx := 0 to Length(LTools) - 1 do
+    begin
+      if LTools[LIdx].Name = 'ro_tool' then
+      begin
+        LFoundReadOnly := True;
+        AssertTrue(LTools[LIdx].ReadOnlyHint, '42: ro_tool ReadOnlyHint');
+        AssertTrue(not LTools[LIdx].DestructiveHint, '42: ro_tool DestructiveHint = False');
+      end;
+    end;
+    AssertTrue(LFoundReadOnly, '42: ro_tool found in ListTools');
+
+    // CallTool ok
+    LToolRes := LClient.CallTool('ro_tool', '{"msg":"hi"}');
+    AssertTrue(not LToolRes.IsError, '42: ro_tool IsError = False');
+    AssertEquals('ok:hi', LToolRes.Text, '42: ro_tool Text');
+    AssertTrue(Pos('"echo"', LToolRes.StructuredJson) > 0, '42: ro_tool StructuredJson');
+
+    // SessionId propagation (Mcp-Session-Id header)
+    LToolRes := LClient.CallTool('whoami_session', '{}');
+    AssertTrue(not LToolRes.IsError, '42: whoami_session #1 IsError = False');
+    LSess1 := LToolRes.Text;
+    AssertTrue(LSess1 <> '', '42: whoami_session #1 non-empty');
+    AssertEquals(LSess1, LClient.SessionId, '42: Client.SessionId equals whoami_session #1');
+
+    LToolRes := LClient.CallTool('whoami_session', '{}');
+    AssertTrue(not LToolRes.IsError, '42: whoami_session #2 IsError = False');
+    LSess2 := LToolRes.Text;
+    AssertEquals(LSess1, LSess2, '42: whoami_session #2 equals #1');
+
+    // Tool error (IsError, no raise)
+    LToolRes := LClient.CallTool('err_tool', '{}');
+    AssertTrue(LToolRes.IsError, '42: err_tool IsError = True');
+    AssertEquals('business rule failed', LToolRes.Text, '42: err_tool Text');
+
+    // Missing required parameter -> raises Code -32602
+    LRaised := False;
+    LErrCode := 0;
+    try
+      LClient.CallTool('sum_double', '{}');
+    except
+      on E: EAefosMCPClientError do
+      begin
+        LRaised := True;
+        LErrCode := E.Code;
+      end;
+    end;
+    AssertTrue(LRaised, '42: missing parameter raises EAefosMCPClientError');
+    AssertEqualsInt(AEFOS_MCP_ERR_INVALID_PARAMS, LErrCode, '42: missing parameter Code = -32602');
+
+    // Unknown tool -> raises
+    LRaised := False;
+    try
+      LClient.CallTool('does_not_exist', '{}');
+    except
+      on E: EAefosMCPClientError do
+        LRaised := True;
+    end;
+    AssertTrue(LRaised, '42: unknown tool raises EAefosMCPClientError');
+
+    // ReadResource
+    LResContent := LClient.ReadResource('info://status');
+    AssertTrue(not LResContent.IsBinary, '42: resource IsBinary = False');
+    AssertEquals('text/plain', LResContent.MimeType, '42: resource MimeType');
+    AssertEquals('server-ok', LResContent.Text, '42: resource Text');
+
+    // GetPrompt
+    LPromptMsgs := LClient.GetPrompt('greet', '{"user":"Alice"}');
+    AssertTrue(Pos('Hello, Alice!', LPromptMsgs) > 0, '42: GetPrompt messages contain Hello, Alice!');
+
+    // Raw Request
+    LRawList := LClient.Request('tools/list', '{}');
+    AssertTrue(Pos('ro_tool', LRawList) > 0, '42: Request(tools/list) contains ro_tool');
+
+    // 4 threads x 10 CallTool on one client
+    for LIdx := 0 to 3 do
+      LThreads[LIdx] := TTest42WorkerThread.Create(LClient, LIdx + 1);
+    for LIdx := 0 to 3 do
+    begin
+      LThreads[LIdx].WaitFor;
+      AssertEqualsInt(10, LThreads[LIdx].Succeeded,
+        Format('42: thread %d succeeded 10/10 (%s)', [LIdx + 1, LThreads[LIdx].FirstError]));
+      LThreads[LIdx].Free;
+    end;
+
+    // Disconnect
+    LClient.Disconnect;
+    AssertTrue(not LClient.Connected, '42: Connected = False after Disconnect');
+    AssertEquals('', LClient.SessionId, '42: SessionId is empty after Disconnect');
+
+    // Wrong token -> raises Code 401
+    LClient.BearerToken := 'wrong-token';
+    LRaised := False;
+    LErrCode := 0;
+    try
+      LClient.Connect;
+    except
+      on E: EAefosMCPClientError do
+      begin
+        LRaised := True;
+        LErrCode := E.Code;
+      end;
+    end;
+    AssertTrue(LRaised, '42: wrong token raises EAefosMCPClientError');
+    AssertEqualsInt(401, LErrCode, '42: wrong token Code = 401');
+  finally
+    // Free order: client, then server.
+    LClient.Free;
+    LPromptSet.Free;
+    LResSet.Free;
+    LToolSet.Free;
+    LServer.Free;
+    LHost.Free;
+  end;
+end;
+
 function TestCaseCount: Integer;
 begin
-  Result := 39;
+  Result := 40;
 end;
 
 function TestCaseName(const AIndex: Integer): string;
@@ -15134,6 +15495,7 @@ begin
     36: Result := 'Test 39: Hosted HTTP dispatch';
     37: Result := 'Test 40: Chunked request bodies';
     38: Result := 'Test 41: MCP Apps (UI resources, tool _meta, visibility, CSP, refusals)';
+    39: Result := 'Test 42: MCP Client HTTP (connect, tools, resources, prompts, SSE, 401, threads)';
   else
     Result := '';
   end;
@@ -15181,6 +15543,7 @@ begin
     36: Result := Test39_HttpDispatch;
     37: Result := Test40_ChunkedBodies;
     38: Result := Test41_McpApps;
+    39: Result := Test42_McpClientHttp;
   else
     Result := nil;
   end;

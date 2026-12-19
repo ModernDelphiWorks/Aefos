@@ -42,6 +42,11 @@ resources too.** Refused static or template resource reads return `-32002`
 
 ### Added
 
+- Components Suite: **`TAefosMCPClient`** (`Aefos.Comp.MCP.Client`, registered on
+  the `Aefos AI` palette) for consuming external MCP `2025-06-18` servers over
+  Streamable HTTP (`mctHttp`, JSON + SSE) and `stdio` (`mctStdio`), with
+  `Test42_McpClientHttp` and `components/tests/client/AefosClientStdioTests.dpr`.
+
 - Components Suite: **MCP Apps (`io.modelcontextprotocol/ui`) support** across
   `Types`, `ToolSet`, `Fluent`, `Resources`, `Engine`, `Server`, and optional
   `MCPUiAttribute`: `ui://` validation, `UiVisibility`, resource `_meta.ui`

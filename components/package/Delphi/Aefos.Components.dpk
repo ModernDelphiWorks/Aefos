@@ -55,6 +55,7 @@ contains
   Aefos.Comp.MCP.Json.DataSet in '..\..\source\mcp\Aefos.Comp.MCP.Json.DataSet.pas',
   Aefos.Comp.MCP.Resources in '..\..\source\mcp\Aefos.Comp.MCP.Resources.pas',
   Aefos.Comp.MCP.Prompts in '..\..\source\mcp\Aefos.Comp.MCP.Prompts.pas',
+  Aefos.Comp.MCP.Client in '..\..\source\mcp\Aefos.Comp.MCP.Client.pas',
   Aefos.Comp.AI.Types in '..\..\source\ai\Aefos.Comp.AI.Types.pas',
   Aefos.Comp.AI.HttpClient in '..\..\source\ai\Aefos.Comp.AI.HttpClient.pas',
   Aefos.Comp.AI.ProviderLink in '..\..\source\ai\Aefos.Comp.AI.ProviderLink.pas',

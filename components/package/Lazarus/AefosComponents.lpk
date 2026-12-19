@@ -18,7 +18,7 @@
     </CompilerOptions>
     <Description Value="Aefos AI Components - Runtime (MCP Server + AI Connection)"/>
     <Version Major="1" Minor="0"/>
-    <Files Count="26">
+    <Files Count="27">
       <Item1>
         <Filename Value="..\..\..\source\compat\Aefos.Compat.Json.pas"/>
         <UnitName Value="Aefos.Compat.Json"/>
@@ -123,6 +123,10 @@
         <Filename Value="..\..\source\mcp\Aefos.Comp.MCP.Http.Dispatch.pas"/>
         <UnitName Value="Aefos.Comp.MCP.Http.Dispatch"/>
       </Item26>
+      <Item27>
+        <Filename Value="..\..\source\mcp\Aefos.Comp.MCP.Guards.Permission.pas"/>
+        <UnitName Value="Aefos.Comp.MCP.Guards.Permission"/>
+      </Item27>
     </Files>
     <RequiredPkgs Count="1">
       <Item1>

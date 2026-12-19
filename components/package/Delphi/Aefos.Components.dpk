@@ -46,6 +46,7 @@ contains
   Aefos.Comp.MCP.Transport.Http in '..\..\source\mcp\Aefos.Comp.MCP.Transport.Http.pas',
   Aefos.Comp.MCP.Transport.Stdio in '..\..\source\mcp\Aefos.Comp.MCP.Transport.Stdio.pas',
   Aefos.Comp.MCP.Provision in '..\..\source\mcp\Aefos.Comp.MCP.Provision.pas',
+  Aefos.Comp.MCP.Guards.Permission in '..\..\source\mcp\Aefos.Comp.MCP.Guards.Permission.pas',
   Aefos.Comp.MCP.Guards in '..\..\source\mcp\Aefos.Comp.MCP.Guards.pas',
   Aefos.Comp.MCP.Server in '..\..\source\mcp\Aefos.Comp.MCP.Server.pas',
   Aefos.Comp.MCP.ToolSet in '..\..\source\mcp\Aefos.Comp.MCP.ToolSet.pas',

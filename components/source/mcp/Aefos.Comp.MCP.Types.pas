@@ -376,6 +376,12 @@ type
     function TryGetResourceMetadata(const APath: string; out AJson: string): Boolean;
   end;
 
+  IAefosMCPMetricsEndpointProvider = interface
+    ['{7F43E321-3C1A-4A5E-9B9D-1A7D2A3F401F}']
+    function TryHandleMetricsRequest(const APath, AMethod, AOrigin, ABearerToken: string;
+      out AStatusCode: Integer; out AContentType, ABody, AAllow, AWwwAuthenticate: string): Boolean;
+  end;
+
   TAefosMCPValidateTokenEvent = procedure(Sender: TObject; const AToken: string;
     var AClaims: TAefosMCPTokenClaims; var AValid: Boolean) of object;
 

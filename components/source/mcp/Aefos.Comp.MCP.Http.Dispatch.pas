@@ -660,6 +660,12 @@ var
   LHttpAuth: IAefosMCPHttpAuthenticator;
   LMetadataProvider: IAefosMCPResourceMetadataProvider;
   LMetadataJson: string;
+  LMetricsProvider: IAefosMCPMetricsEndpointProvider;
+  LMetricsStatus: Integer;
+  LMetricsContentType: string;
+  LMetricsBody: string;
+  LMetricsAllow: string;
+  LMetricsWwwAuth: string;
   LChallenge: string;
   LAuthHttpStatus: Integer;
   LAuthOk: Boolean;
@@ -714,6 +720,22 @@ begin
     AResponse.StatusCode := 200;
     AResponse.ContentType := 'application/json';
     AResponse.Body := LMetadataJson;
+    Exit;
+  end;
+
+  if Assigned(FAuthenticator) and
+     Supports(FAuthenticator, IAefosMCPMetricsEndpointProvider, LMetricsProvider) and
+     LMetricsProvider.TryHandleMetricsRequest(LReqCtx.Path, LMethod, LReqCtx.Origin,
+       LReqCtx.BearerToken, LMetricsStatus, LMetricsContentType, LMetricsBody,
+       LMetricsAllow, LMetricsWwwAuth) then
+  begin
+    AResponse.StatusCode := LMetricsStatus;
+    AResponse.ContentType := LMetricsContentType;
+    AResponse.Body := LMetricsBody;
+    if LMetricsAllow <> '' then
+      AResponse.AddHeader('Allow', LMetricsAllow);
+    if LMetricsWwwAuth <> '' then
+      AResponse.AddHeader('WWW-Authenticate', LMetricsWwwAuth);
     Exit;
   end;
 

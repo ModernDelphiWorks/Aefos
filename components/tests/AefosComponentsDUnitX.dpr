@@ -58,6 +58,7 @@ type
     [Test] procedure Case41_McpApps;
     [Test] procedure Case42_McpClientHttp;
     [Test] procedure Case43_ToolResultCache;
+    [Test] procedure Case44_UsageMetrics;
   end;
 
 procedure TAefosComponentsFixture.RunCase(const AIndex: Integer);
@@ -279,6 +280,11 @@ end;
 procedure TAefosComponentsFixture.Case43_ToolResultCache;
 begin
   RunCase(40);
+end;
+
+procedure TAefosComponentsFixture.Case44_UsageMetrics;
+begin
+  RunCase(41);
 end;
 
 var

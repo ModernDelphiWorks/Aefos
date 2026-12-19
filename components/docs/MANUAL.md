@@ -20,6 +20,7 @@
    - [IIS e Apache (WebBroker)](#iis-e-apache-webbroker)
    - [TAefosMCPToolSet](#taefosmcptoolset)
    - [Cache de resultado por ferramenta](#cache-de-resultado-por-ferramenta)
+   - [Métricas de uso](#métricas-de-uso)
    - [TAefosMCPResourceSet](#taefosmcpresourceset)
    - [TAefosMCPPromptSet](#taefosmcppromptset)
    - [Registro Fluente (Aefos.Comp.MCP.Fluent)](#registro-fluente-aefoscompmcpfluent)
@@ -45,7 +46,7 @@
 7. [Demos e Testes Unitários](#7-demos-e-testes-unitários)
    - [ErpMcpDemo (Console)](#erpmcpdemo-console)
    - [ErpMcpVisualDemo (VCL)](#erpmcpvisualdemo-vcl)
-   - [AefosComponentsTests (Suite com 41 Cenários)](#aefoscomponentstests-suite-com-41-cenários)
+   - [AefosComponentsTests (Suite com 42 Cenários)](#aefoscomponentstests-suite-com-42-cenários)
    - [Comandos de Compilação e Execução via Linha de Comando](#comandos-de-compilação-e-execução-via-linha-de-comando)
 8. [Licença — Incorporação em Produtos Comerciais e Fechados](#8-licença--incorporação-em-produtos-comerciais-e-fechados)
    - [O que a exceção cobre (o "Components Runtime")](#81-o-que-a-exceção-cobre-o-components-runtime)
@@ -634,6 +635,50 @@ Cada ferramenta pode armazenar em cache o resultado de chamadas bem-sucedidas de
 - **Chave e isolamento**: a chave combina o nome da ferramenta, os argumentos serializados de forma canônica (chaves ordenadas recursivamente) e o `Principal` autenticado (ou `''` para anônimo), garantindo que usuários diferentes nunca compartilhem entradas.
 - **Segurança**: a consulta ao cache ocorre somente após validação de nome, esquema, escopos, `OnAuthorizeTool` e guardiões; chamadores negados recebem o erro de negação e nunca acessam o cache. Resultados com `isError = True`, exceções ou falhas de validação nunca são armazenados.
 - **Controle no `TAefosMCPServer`**: `ToolCacheMaxEntries` (padrão `1000`; `0` desabilita o cache para todas as ferramentas) limita o total de entradas removendo a mais antiga quando cheio; `ClearToolCache` e `InvalidateToolCache(AToolName)` limpam o cache de forma segura entre threads.
+
+---
+
+### Métricas de uso
+
+O `TAefosMCPServer` coleta contadores e histograma de duração por ferramenta e requisições por método JSON-RPC via `TAefosMCPMetrics` (`Aefos.Comp.MCP.Metrics`), com memória limitada (ferramentas desconhecidas contam em `_unknown`, métodos desconhecidos em `_other` e frames inválidos em `_invalid`).
+
+#### Propriedades
+
+| Propriedade | Tipo | Padrão | Descrição |
+|---|---|---|---|
+| `MetricsEnabled` | `Boolean` | `False` | Habilita a coleta de métricas na engine (`False` = não registra nada) |
+| `MetricsPath` | `string` | `''` | Caminho HTTP do endpoint Prometheus (ex.: `'/metrics'`; vazio = desabilitado, retorna `404`) |
+| `MetricsToken` | `string` | `''` | Token Bearer exclusivo exigido no endpoint de métricas (deve ser diferente de `AuthToken`) |
+| `Metrics` | `TAefosMCPMetrics` | sempre atribuído | Acesso em memória via `Snapshot`, `AsJson`, `AsPrometheus` e `Reset` (somente leitura) |
+
+> [!WARNING]
+> **A página de métricas lista os nomes de todas as ferramentas chamadas** (e das registradas que receberam chamadas). Proteja sempre `MetricsPath` com um `MetricsToken` dedicado, distinto de `AuthToken`, e não exponha o endpoint publicamente sem necessidade. Requisições com cabeçalho `Origin` recebem `403 Forbidden` (sem CORS).
+
+#### Exemplo em Pascal
+
+```pascal
+LServer.AuthToken := 'mcp-token-seguro';
+LServer.MetricsEnabled := True;
+LServer.MetricsPath := '/metrics';
+LServer.MetricsToken := 'metrics-token-separado';
+LServer.Start;
+
+// Leitura programática em JSON ou snapshot:
+WriteLn(LServer.Metrics.AsJson);
+```
+
+#### Exemplo de coleta no Prometheus (`prometheus.yml`)
+
+```yaml
+scrape_configs:
+  - job_name: 'aefos-erp-mcp'
+    metrics_path: '/metrics'
+    authorization:
+      type: Bearer
+      credentials: 'metrics-token-separado'
+    static_configs:
+      - targets: ['127.0.0.1:8765']
+```
 
 ---
 
@@ -1774,7 +1819,7 @@ Demonstração interativa e visual rica para Delphi VCL:
   - Sem provedor de IA instalado o demo **continua abrindo e servindo MCP**: o chat
     avisa o que falta em uma linha, sem diálogo modal e sem exceção na tela.
 
-### AefosComponentsTests (Suite com 41 Cenários)
+### AefosComponentsTests (Suite com 42 Cenários)
 
 Suite completa de testes automatizados com cobertura rigorosa de regressão:
 - Localização: `components\tests\AefosComponentsTests.dpr`

@@ -42,6 +42,11 @@ resources too.** Refused static or template resource reads return `-32002`
 
 ### Added
 
+- Components Suite: **Usage metrics & Prometheus endpoint** (`Aefos.Comp.MCP.Metrics`,
+  `TAefosMCPMetrics`, `TAefosMCPServer.MetricsEnabled`/`Metrics`/`MetricsPath`/`MetricsToken`)
+  with bounded-memory counters, duration histogram, Bearer-protected `/metrics` (`0.0.4`),
+  and `Test44_UsageMetrics`.
+
 - Components Suite: **Per-tool result cache** (`CacheTtlSeconds`, fluent `.Cache`,
   `[MCPCache]`, `IAefosMCPToolCache`, `ToolCacheMaxEntries`, `ClearToolCache`,
   `InvalidateToolCache`) with canonical argument keys, principal isolation,

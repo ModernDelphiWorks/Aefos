@@ -156,6 +156,14 @@ resources too.** Refused static or template resource reads return `-32002`
 
 ### Fixed
 
+- Components Suite (Lazarus): clean build of `dclAefosComponents.lpk` failed
+  with a unit checksum mismatch because `Aefos.Comp.MCP.Guards` used
+  `Aefos.Comp.MCP.Server` in its interface while `Server` used `Guards` in
+  its implementation. Moved `TAefosMCPPermissionGuard` into
+  `Aefos.Comp.MCP.Guards.Permission` (with a source-compatibility alias in
+  `Aefos.Comp.MCP.Guards`) and updated `Server` to use the new unit, breaking
+  the cycle.
+
 - Components Suite (FPC): `TAefosMCPServer.Start` hard-cast its transport
   interface to the HTTP transport class, which on Free Pascal points at the
   interface table instead of the object. With `Port = 0` the reported port was

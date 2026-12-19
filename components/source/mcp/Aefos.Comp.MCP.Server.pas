@@ -290,7 +290,7 @@ type
 implementation
 
 uses
-  Aefos.Comp.MCP.Guards,
+  Aefos.Comp.MCP.Guards.Permission,
   Aefos.Comp.MCP.Tls.Schannel;
 
 type

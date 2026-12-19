@@ -17,8 +17,8 @@ uses
   Aefos.Comp.AI.Provider.OpenAI, Aefos.Comp.AI.Provider.ACP, 
   Aefos.Comp.AI.Connection, Aefos.Comp.MCP.Json.DataSet, 
   Aefos.Comp.AI.DataSet, Aefos.Comp.MCP.Transport.Stdio, 
-  Aefos.Comp.MCP.Prompts, Aefos.Comp.MCP.Tls, Aefos.Comp.MCP.Tls.Schannel,
-  Aefos.Comp.MCP.Http.Dispatch;
+  Aefos.Comp.MCP.Prompts, Aefos.Comp.MCP.Tls, Aefos.Comp.MCP.Tls.Schannel, 
+  Aefos.Comp.MCP.Http.Dispatch, Aefos.Comp.MCP.Guards.Permission;
 
 implementation
 

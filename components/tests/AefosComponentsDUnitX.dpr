@@ -54,6 +54,7 @@ type
     [Test] procedure Case37_OAuth;
     [Test] procedure Case38_Https;
     [Test] procedure Case39_HttpDispatch;
+    [Test] procedure Case40_ChunkedBodies;
   end;
 
 procedure TAefosComponentsFixture.RunCase(const AIndex: Integer);
@@ -255,6 +256,11 @@ end;
 procedure TAefosComponentsFixture.Case39_HttpDispatch;
 begin
   RunCase(36);
+end;
+
+procedure TAefosComponentsFixture.Case40_ChunkedBodies;
+begin
+  RunCase(37);
 end;
 
 var

@@ -156,6 +156,15 @@ resources too.** Refused static or template resource reads return `-32002`
 
 ### Fixed
 
+- Components Suite: **chunked request bodies (`Transfer-Encoding: chunked`, RFC 9112 §7.1)
+  in the embedded MCP HTTP server**. Added `TAefosMCPChunkedDecoder` and `408`/`501`
+  status texts in `Aefos.Comp.MCP.Http.Dispatch`; updated `TAefosMCPHttpTransport`
+  (`Aefos.Comp.MCP.Transport.Http`) to decode `Transfer-Encoding: chunked`
+  incrementally with a 60s body deadline (`408`), reject `Content-Length` +
+  `Transfer-Encoding` (`400`), reject unsupported `Transfer-Encoding` values (`501`),
+  return `413 Payload Too Large` when `Content-Length` or decoded chunked bodies
+  exceed the 16 MB limit, and drain error connections cleanly before closing;
+  added `Test40_ChunkedBodies` to the test suite.
 - Components Suite (Lazarus): clean build of `dclAefosComponents.lpk` failed
   with a unit checksum mismatch because `Aefos.Comp.MCP.Guards` used
   `Aefos.Comp.MCP.Server` in its interface while `Server` used `Guards` in

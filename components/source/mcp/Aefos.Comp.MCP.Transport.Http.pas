@@ -14,7 +14,8 @@ uses
   Winapi.Windows,
   Winapi.WinSock2,
   {$ENDIF}
-  Aefos.Comp.MCP.Types;
+  Aefos.Comp.MCP.Types,
+  Aefos.Comp.MCP.Http.Dispatch;
 
 {$IFDEF FPC}
 type
@@ -32,8 +33,7 @@ const
   AEFOS_MCP_HTTP_MAX_CONNS = 16;
 
 type
-  TAefosMCPHttpFrameStatusHandler = function(const AFrame: string;
-    const ARequest: TAefosMCPRequestContext; out AHttpStatus: Integer): string of object;
+  TAefosMCPHttpFrameStatusHandler = Aefos.Comp.MCP.Http.Dispatch.TAefosMCPHttpFrameStatusHandler;
 
   TAefosMCPConnIO = record
     Sock: TSocket;
@@ -46,11 +46,8 @@ type
   private
     FHost: string;
     FPort: Word;
-    FEndpointPath: string;
-    FAllowedOrigins: string;
-    FHandler: TAefosMCPFrameHandler;
-    FStatusHandler: TAefosMCPHttpFrameStatusHandler;
-    FAuthenticator: IAefosMCPAuthenticator;
+    FDispatcherObj: TAefosMCPHttpDispatcher;
+    FDispatcherIntf: IAefosMCPHttpRequestProcessor;
     FTlsProvider: IAefosMCPTlsProvider;
     FListen: TSocket;
     FAcceptThread: TObject;
@@ -60,6 +57,10 @@ type
     FCancelled: Boolean;
     FRunning: Boolean;
     FWsaUp: Boolean;
+    function GetEndpointPath: string;
+    procedure SetEndpointPath(const AValue: string);
+    function GetAllowedOrigins: string;
+    procedure SetAllowedOrigins(const AValue: string);
     class function ResolveIPv4(const AHost: string; out AAddrNet: Cardinal): Boolean; static;
     procedure RunAcceptLoop;
     procedure AdoptConnection(ASock: TSocket);
@@ -67,10 +68,10 @@ type
     procedure CloseLiveConns;
     function JoinAndFreeThread(AThread: TObject; ADeadline: UInt64): Boolean;
     procedure HandleConnection(ASock: TSocket);
-    function ReadHttpRequest(const AIO: TAefosMCPConnIO; out AMethod, ABody, ASessionId: string;
-      out ARequest: TAefosMCPRequestContext): Boolean;
-    procedure SendHttpResponse(const AIO: TAefosMCPConnIO; const AStatus, AContentType,
-      ABody: string; const AExtraHeader: string = '');
+    function ReadHttpRequest(const AIO: TAefosMCPConnIO;
+      out ARequest: TAefosMCPHttpRequest): Boolean;
+    procedure SendHttpResponse(const AIO: TAefosMCPConnIO;
+      const AResponse: TAefosMCPHttpResponse);
   public
     constructor Create;
     destructor Destroy; override;
@@ -85,8 +86,8 @@ type
     class function FindFreePort(const AHost: string = '127.0.0.1'): Word; static;
     property Host: string read FHost write FHost;
     property Port: Word read FPort write FPort;
-    property EndpointPath: string read FEndpointPath write FEndpointPath;
-    property AllowedOrigins: string read FAllowedOrigins write FAllowedOrigins;
+    property EndpointPath: string read GetEndpointPath write SetEndpointPath;
+    property AllowedOrigins: string read GetAllowedOrigins write SetAllowedOrigins;
   end;
 
 implementation
@@ -99,7 +100,6 @@ const
   RECV_TIMEOUT_MS   = 15000;
   STOP_TIMEOUT_MS   = 5000;
   MAX_HEADER_BYTES  = 65536;
-  MAX_BODY_BYTES    = 16 * 1024 * 1024;
   LOCALHOST_NET     = $0100007F;
   FIONBIO_CMD       = Longint(Int64(FIONBIO) - Int64($100000000));
 
@@ -124,23 +124,6 @@ type
     property Sock: TSocket read FSock;
   end;
 
-function IsLegacyProtocolVersion(const AVersion: string): Boolean;
-begin
-  Result := (AVersion = '2024-11-05') or (AVersion = '2025-03-26') or
-            (AVersion = '2025-06-18') or (AVersion = '2025-11-25');
-end;
-
-function HttpStatusText(AStatus: Integer): string;
-begin
-  case AStatus of
-    202: Result := '202 Accepted';
-    400: Result := '400 Bad Request';
-    404: Result := '404 Not Found';
-  else
-    Result := '200 OK';
-  end;
-end;
-
 { Helper functions }
 
 function FindHeaderEnd(const ABuf: TBytes; ACount: Integer): Integer;
@@ -154,69 +137,6 @@ begin
        (ABuf[LIdx + 2] = 13) and (ABuf[LIdx + 3] = 10) then
       Exit(LIdx);
   end;
-end;
-
-function StripQueryString(const ARawPath: string): string;
-var
-  LQPos: Integer;
-begin
-  LQPos := Pos('?', ARawPath);
-  if LQPos > 0 then
-    Result := Copy(ARawPath, 1, LQPos - 1)
-  else
-    Result := ARawPath;
-end;
-
-function StartsWithTextCI(const AText, APrefix: string): Boolean;
-begin
-  if Length(AText) < Length(APrefix) then
-    Result := False
-  else
-    Result := SameText(Copy(AText, 1, Length(APrefix)), APrefix);
-end;
-
-function NormalizeOriginEntry(const AOrigin: string): string;
-begin
-  Result := LowerCase(Trim(AOrigin));
-  if (Length(Result) > 0) and (Result[Length(Result)] = '/') then
-    Result := Copy(Result, 1, Length(Result) - 1);
-end;
-
-function TryGenerateSessionId(out ASessionId: string): Boolean;
-var
-  LGuid: TGUID;
-begin
-  if CreateGUID(LGuid) = 0 then
-  begin
-    ASessionId := LowerCase(Copy(GUIDToString(LGuid), 2, 36));
-    Result := True;
-  end
-  else
-  begin
-    ASessionId := '';
-    Result := False;
-  end;
-end;
-
-function BuildCorsHeaders(const AOrigin: string): string;
-begin
-  if AOrigin <> '' then
-    Result :=
-      'Access-Control-Allow-Origin: ' + AOrigin + #13#10 +
-      'Vary: Origin' + #13#10 +
-      'Access-Control-Expose-Headers: Mcp-Session-Id, WWW-Authenticate'
-  else
-    Result := '';
-end;
-
-function CombineHeaders(const AFirst, ASecond: string): string;
-begin
-  if AFirst = '' then
-    Result := ASecond
-  else if ASecond = '' then
-    Result := AFirst
-  else
-    Result := AFirst + #13#10 + ASecond;
 end;
 
 { TAcceptThread }
@@ -268,8 +188,8 @@ begin
   InitializeCriticalSection(FConnLock);
   FHost := '127.0.0.1';
   FPort := 8765;
-  FEndpointPath := '/mcp';
-  FAllowedOrigins := '';
+  FDispatcherObj := TAefosMCPHttpDispatcher.Create;
+  FDispatcherIntf := FDispatcherObj;
   FListen := INVALID_SOCKET;
   FCancelEvent := 0;
   FCancelled := False;
@@ -281,8 +201,30 @@ destructor TAefosMCPHttpTransport.Destroy;
 begin
   Stop;
   FTlsProvider := nil;
+  FDispatcherObj := nil;
+  FDispatcherIntf := nil;
   DeleteCriticalSection(FConnLock);
   inherited Destroy;
+end;
+
+function TAefosMCPHttpTransport.GetEndpointPath: string;
+begin
+  Result := FDispatcherObj.EndpointPath;
+end;
+
+procedure TAefosMCPHttpTransport.SetEndpointPath(const AValue: string);
+begin
+  FDispatcherObj.EndpointPath := AValue;
+end;
+
+function TAefosMCPHttpTransport.GetAllowedOrigins: string;
+begin
+  Result := FDispatcherObj.AllowedOrigins;
+end;
+
+procedure TAefosMCPHttpTransport.SetAllowedOrigins(const AValue: string);
+begin
+  FDispatcherObj.AllowedOrigins := AValue;
 end;
 
 class function TAefosMCPHttpTransport.ResolveIPv4(const AHost: string;
@@ -349,17 +291,17 @@ end;
 
 procedure TAefosMCPHttpTransport.SetFrameHandler(const AHandler: TAefosMCPFrameHandler);
 begin
-  FHandler := AHandler;
+  FDispatcherObj.SetFrameHandler(AHandler);
 end;
 
 procedure TAefosMCPHttpTransport.SetFrameStatusHandler(const AHandler: TAefosMCPHttpFrameStatusHandler);
 begin
-  FStatusHandler := AHandler;
+  FDispatcherObj.SetFrameStatusHandler(AHandler);
 end;
 
 procedure TAefosMCPHttpTransport.SetAuthenticator(const AAuth: IAefosMCPAuthenticator);
 begin
-  FAuthenticator := AAuth;
+  FDispatcherObj.SetAuthenticator(AAuth);
 end;
 
 procedure TAefosMCPHttpTransport.SetTlsProvider(const AProvider: IAefosMCPTlsProvider);
@@ -373,35 +315,8 @@ begin
 end;
 
 function TAefosMCPHttpTransport.IsOriginAllowed(const AOrigin: string): Boolean;
-var
-  LNormOrigin: string;
-  LList: string;
-  LStart: Integer;
-  LIdx: Integer;
-  LEntry: string;
-  LLen: Integer;
 begin
-  Result := False;
-  LNormOrigin := NormalizeOriginEntry(AOrigin);
-  if (LNormOrigin = '') or (LNormOrigin = 'null') then
-    Exit;
-
-  LList := FAllowedOrigins;
-  LLen := Length(LList);
-  LStart := 1;
-  for LIdx := 1 to LLen + 1 do
-  begin
-    if (LIdx > LLen) or (LList[LIdx] = ',') or (LList[LIdx] = ';') then
-    begin
-      LEntry := NormalizeOriginEntry(Copy(LList, LStart, LIdx - LStart));
-      if LEntry <> '' then
-      begin
-        if (LEntry = '*') or (LEntry = LNormOrigin) then
-          Exit(True);
-      end;
-      LStart := LIdx + 1;
-    end;
-  end;
+  Result := FDispatcherObj.IsOriginAllowed(AOrigin);
 end;
 
 procedure TAefosMCPHttpTransport.Start;
@@ -415,8 +330,8 @@ begin
   if FRunning then
     Exit;
 
-  if FEndpointPath = '' then
-    FEndpointPath := '/mcp';
+  if FDispatcherObj.EndpointPath = '' then
+    FDispatcherObj.EndpointPath := '/mcp';
 
   if not ResolveIPv4(FHost, LAddrNet) then
     raise Exception.CreateFmt('HTTP transport: invalid host "%s"', [FHost]);
@@ -601,6 +516,7 @@ var
   LIdx: Integer;
   LPlaced: Boolean;
   LConnIO: TAefosMCPConnIO;
+  LBusyResp: TAefosMCPHttpResponse;
 begin
   WSAEventSelect(ASock, 0, 0);
   LMode := 0;
@@ -631,8 +547,11 @@ begin
     begin
       LConnIO.Sock := ASock;
       LConnIO.TlsSession := nil;
-      SendHttpResponse(LConnIO, '503 Service Unavailable', 'application/json',
-        '{"error":"Server busy"}');
+      LBusyResp.StatusCode := 503;
+      LBusyResp.ContentType := 'application/json';
+      LBusyResp.Body := '{"error":"Server busy"}';
+      SetLength(LBusyResp.Headers, 0);
+      SendHttpResponse(LConnIO, LBusyResp);
     end;
     shutdown(ASock, SD_BOTH);
     closesocket(ASock);
@@ -734,7 +653,7 @@ begin
 end;
 
 function TAefosMCPHttpTransport.ReadHttpRequest(const AIO: TAefosMCPConnIO;
-  out AMethod, ABody, ASessionId: string; out ARequest: TAefosMCPRequestContext): Boolean;
+  out ARequest: TAefosMCPHttpRequest): Boolean;
 var
   LBuf: TBytes;
   LTotal: Integer;
@@ -759,19 +678,15 @@ var
   LIP: Cardinal;
 begin
   Result := False;
-  AMethod := '';
-  ABody := '';
-  ASessionId := '';
+  ARequest.Method := '';
+  ARequest.Path := '';
+  ARequest.Body := '';
+  ARequest.RemoteAddress := '';
   ARequest.BearerToken := '';
   ARequest.ApiKey := '';
-  ARequest.RemoteAddress := '';
-  ARequest.Path := '';
-  ARequest.Origin := '';
   ARequest.SessionId := '';
-  ARequest.Principal := '';
-  ARequest.Transport := 'http';
+  ARequest.Origin := '';
   ARequest.ProtocolVersionHeader := '';
-  ARequest.Scopes := '';
 
   FillChar(LPeerAddr, SizeOf(LPeerAddr), 0);
   LPeerLen := SizeOf(LPeerAddr);
@@ -793,7 +708,7 @@ begin
     LRecvd := AIO.Recv(LChunk[0], SizeOf(LChunk));
     if LRecvd <= 0 then
       Exit;
-    if LTotal + LRecvd > MAX_HEADER_BYTES + MAX_BODY_BYTES then
+    if LTotal + LRecvd > MAX_HEADER_BYTES + AEFOS_MCP_HTTP_MAX_BODY_BYTES then
       Exit;
     SetLength(LBuf, LTotal + LRecvd);
     Move(LChunk[0], LBuf[LTotal], LRecvd);
@@ -816,12 +731,12 @@ begin
     LSp1 := Pos(' ', LFirstLine);
     if LSp1 <= 1 then
       Exit;
-    AMethod := UpperCase(Copy(LFirstLine, 1, LSp1 - 1));
+    ARequest.Method := UpperCase(Copy(LFirstLine, 1, LSp1 - 1));
     LSp2 := Pos(' ', Copy(LFirstLine, LSp1 + 1, MaxInt));
     if LSp2 > 0 then
-      ARequest.Path := StripQueryString(Copy(LFirstLine, LSp1 + 1, LSp2 - 1))
+      ARequest.Path := AefosMCPHttpStripQueryString(Copy(LFirstLine, LSp1 + 1, LSp2 - 1))
     else
-      ARequest.Path := StripQueryString(Copy(LFirstLine, LSp1 + 1, MaxInt));
+      ARequest.Path := AefosMCPHttpStripQueryString(Copy(LFirstLine, LSp1 + 1, MaxInt));
 
     for LIdx := 1 to LLines.Count - 1 do
     begin
@@ -834,30 +749,11 @@ begin
       if SameText(LHdrName, 'Content-Length') then
       begin
         LContentLength := StrToIntDef(LHdrVal, 0);
-        if (LContentLength < 0) or (LContentLength > MAX_BODY_BYTES) then
+        if (LContentLength < 0) or (LContentLength > AEFOS_MCP_HTTP_MAX_BODY_BYTES) then
           Exit;
       end
-      else if SameText(LHdrName, 'Authorization') then
-      begin
-        if StartsWithTextCI(LHdrVal, 'Bearer ') then
-          ARequest.BearerToken := Trim(Copy(LHdrVal, 8, MaxInt));
-      end
-      else if SameText(LHdrName, 'X-API-Key') then
-      begin
-        ARequest.ApiKey := LHdrVal;
-      end
-      else if SameText(LHdrName, 'Mcp-Session-Id') then
-      begin
-        ASessionId := LHdrVal;
-      end
-      else if SameText(LHdrName, 'Origin') then
-      begin
-        ARequest.Origin := LHdrVal;
-      end
-      else if SameText(LHdrName, 'MCP-Protocol-Version') then
-      begin
-        ARequest.ProtocolVersionHeader := LHdrVal;
-      end;
+      else
+        AefosMCPHttpApplyHeader(ARequest, LHdrName, LHdrVal);
     end;
   finally
     LLines.Free;
@@ -879,32 +775,33 @@ begin
     end;
     SetLength(LBodyBytes, LContentLength);
     Move(LBuf[LBodyStart], LBodyBytes[0], LContentLength);
-    ABody := TEncoding.UTF8.GetString(LBodyBytes);
+    ARequest.Body := TEncoding.UTF8.GetString(LBodyBytes);
   end;
 
   Result := True;
 end;
 
 procedure TAefosMCPHttpTransport.SendHttpResponse(const AIO: TAefosMCPConnIO;
-  const AStatus, AContentType, ABody: string; const AExtraHeader: string);
+  const AResponse: TAefosMCPHttpResponse);
 var
   LBodyBytes: TBytes;
   LHdr: string;
   LHdrBytes: TBytes;
+  LIdx: Integer;
 begin
-  if ABody <> '' then
-    LBodyBytes := TEncoding.UTF8.GetBytes(ABody)
+  if AResponse.Body <> '' then
+    LBodyBytes := TEncoding.UTF8.GetBytes(AResponse.Body)
   else
     SetLength(LBodyBytes, 0);
 
   LHdr :=
-    'HTTP/1.1 ' + AStatus + #13#10 +
+    'HTTP/1.1 ' + AefosMCPHttpStatusText(AResponse.StatusCode) + #13#10 +
     'Connection: close' + #13#10 +
     'Content-Length: ' + IntToStr(Length(LBodyBytes)) + #13#10;
-  if AContentType <> '' then
-    LHdr := LHdr + 'Content-Type: ' + AContentType + '; charset=utf-8' + #13#10;
-  if AExtraHeader <> '' then
-    LHdr := LHdr + AExtraHeader + #13#10;
+  if AResponse.ContentType <> '' then
+    LHdr := LHdr + 'Content-Type: ' + AResponse.ContentType + '; charset=utf-8' + #13#10;
+  for LIdx := 0 to Length(AResponse.Headers) - 1 do
+    LHdr := LHdr + AResponse.Headers[LIdx].Name + ': ' + AResponse.Headers[LIdx].Value + #13#10;
   LHdr := LHdr + #13#10;
 
   LHdrBytes := TEncoding.ASCII.GetBytes(LHdr);
@@ -915,26 +812,8 @@ end;
 
 procedure TAefosMCPHttpTransport.HandleConnection(ASock: TSocket);
 var
-  LMethod: string;
-  LBody: string;
-  LIncomingSessionId: string;
-  LReqCtx: TAefosMCPRequestContext;
-  LExpectedPath: string;
-  LPrincipal: string;
-  LScopes: string;
-  LAuthEx: IAefosMCPAuthenticatorEx;
-  LHttpAuth: IAefosMCPHttpAuthenticator;
-  LMetadataProvider: IAefosMCPResourceMetadataProvider;
-  LMetadataJson: string;
-  LChallenge: string;
-  LAuthHttpStatus: Integer;
-  LAuthOk: Boolean;
-  LResponse: string;
-  LRespSessionId: string;
-  LCorsHeaders: string;
-  LExtraHeaders: string;
-  LModernByHeader: Boolean;
-  LHttpStatus: Integer;
+  LReq: TAefosMCPHttpRequest;
+  LResp: TAefosMCPHttpResponse;
   LConnIO: TAefosMCPConnIO;
   LTlsProvider: IAefosMCPTlsProvider;
 begin
@@ -949,168 +828,11 @@ begin
       Exit;
   end;
   try
-    if not ReadHttpRequest(LConnIO, LMethod, LBody, LIncomingSessionId, LReqCtx) then
+    if not ReadHttpRequest(LConnIO, LReq) then
       Exit;
 
-  if Assigned(FAuthenticator) and
-     Supports(FAuthenticator, IAefosMCPResourceMetadataProvider, LMetadataProvider) and
-     LMetadataProvider.TryGetResourceMetadata(LReqCtx.Path, LMetadataJson) then
-  begin
-    if (LReqCtx.Origin <> '') and (not IsOriginAllowed(LReqCtx.Origin)) then
-    begin
-      SendHttpResponse(LConnIO, '403 Forbidden', 'application/json',
-        '{"error":"Origin not allowed"}');
-      Exit;
-    end;
-    LCorsHeaders := BuildCorsHeaders(LReqCtx.Origin);
-    if SameText(LMethod, 'OPTIONS') then
-    begin
-      LExtraHeaders := CombineHeaders(LCorsHeaders,
-        'Access-Control-Allow-Methods: GET, OPTIONS');
-      SendHttpResponse(LConnIO, '204 No Content', '', '', LExtraHeaders);
-      Exit;
-    end;
-    if not SameText(LMethod, 'GET') then
-    begin
-      SendHttpResponse(LConnIO, '405 Method Not Allowed', 'application/json',
-        '{"error":"Method Not Allowed"}',
-        CombineHeaders(LCorsHeaders, 'Allow: GET, OPTIONS'));
-      Exit;
-    end;
-    SendHttpResponse(LConnIO, '200 OK', 'application/json', LMetadataJson, LCorsHeaders);
-    Exit;
-  end;
-
-  LExpectedPath := FEndpointPath;
-  if LExpectedPath = '' then
-    LExpectedPath := '/mcp';
-
-  if LReqCtx.Path <> LExpectedPath then
-  begin
-    SendHttpResponse(LConnIO, '404 Not Found', 'application/json',
-      '{"error":"Not Found"}');
-    Exit;
-  end;
-
-  if (LReqCtx.Origin <> '') and (not IsOriginAllowed(LReqCtx.Origin)) then
-  begin
-    SendHttpResponse(LConnIO, '403 Forbidden', 'application/json',
-      '{"error":"Origin not allowed"}');
-    Exit;
-  end;
-  LCorsHeaders := BuildCorsHeaders(LReqCtx.Origin);
-
-  if SameText(LMethod, 'OPTIONS') then
-  begin
-    LExtraHeaders := CombineHeaders(LCorsHeaders,
-      'Access-Control-Allow-Methods: POST, OPTIONS' + #13#10 +
-      'Access-Control-Allow-Headers: Content-Type, Authorization, X-API-Key, Mcp-Session-Id, MCP-Protocol-Version');
-    SendHttpResponse(LConnIO, '204 No Content', '', '', LExtraHeaders);
-    Exit;
-  end;
-
-  if not SameText(LMethod, 'POST') then
-  begin
-    SendHttpResponse(LConnIO, '405 Method Not Allowed', 'application/json',
-      '{"error":"Method Not Allowed"}',
-      CombineHeaders(LCorsHeaders, 'Allow: POST, OPTIONS'));
-    Exit;
-  end;
-
-  if Assigned(FAuthenticator) then
-  begin
-    LPrincipal := '';
-    LScopes := '';
-    if Supports(FAuthenticator, IAefosMCPHttpAuthenticator, LHttpAuth) then
-    begin
-      LChallenge := '';
-      LAuthHttpStatus := 401;
-      LAuthOk := LHttpAuth.AuthenticateHttp(LReqCtx, LPrincipal, LScopes, LChallenge, LAuthHttpStatus);
-      if not LAuthOk then
-      begin
-        if LAuthHttpStatus = 403 then
-          SendHttpResponse(LConnIO, '403 Forbidden', 'application/json',
-            '{"error":"insufficient_scope"}',
-            CombineHeaders(LCorsHeaders, 'WWW-Authenticate: ' + LChallenge))
-        else
-          SendHttpResponse(LConnIO, '401 Unauthorized', 'application/json',
-            '{"error":"Unauthorized"}',
-            CombineHeaders(LCorsHeaders, 'WWW-Authenticate: ' + LChallenge));
-        Exit;
-      end;
-    end
-    else
-    begin
-      if Supports(FAuthenticator, IAefosMCPAuthenticatorEx, LAuthEx) then
-        LAuthOk := LAuthEx.AuthenticateWithScopes(LReqCtx, LPrincipal, LScopes)
-      else
-        LAuthOk := FAuthenticator.Authenticate(LReqCtx, LPrincipal);
-      if not LAuthOk then
-      begin
-        SendHttpResponse(LConnIO, '401 Unauthorized', 'application/json',
-          '{"error":"Unauthorized"}',
-          CombineHeaders(LCorsHeaders, 'WWW-Authenticate: Bearer'));
-        Exit;
-      end;
-    end;
-    LReqCtx.Principal := LPrincipal;
-    LReqCtx.Scopes := LScopes;
-  end;
-
-  if Trim(LBody) = '' then
-  begin
-    SendHttpResponse(LConnIO, '400 Bad Request', 'application/json',
-      '{"error":"Empty request body"}', LCorsHeaders);
-    Exit;
-  end;
-
-  if (not Assigned(FStatusHandler)) and (not Assigned(FHandler)) then
-  begin
-    SendHttpResponse(LConnIO, '500 Internal Server Error', 'application/json',
-      '{"error":"No frame handler configured"}', LCorsHeaders);
-    Exit;
-  end;
-
-  LModernByHeader := (LReqCtx.ProtocolVersionHeader <> '') and
-    (not IsLegacyProtocolVersion(LReqCtx.ProtocolVersionHeader));
-
-  if LModernByHeader then
-  begin
-    LReqCtx.SessionId := '';
-    LExtraHeaders := LCorsHeaders;
-  end
-  else
-  begin
-    LRespSessionId := Trim(LIncomingSessionId);
-    if LRespSessionId = '' then
-    begin
-      if not TryGenerateSessionId(LRespSessionId) then
-      begin
-        SendHttpResponse(LConnIO, '500 Internal Server Error', 'application/json',
-          '{"error":"Failed to generate session ID"}', LCorsHeaders);
-        Exit;
-      end;
-    end;
-    LReqCtx.SessionId := LRespSessionId;
-
-    LExtraHeaders := CombineHeaders(LCorsHeaders, 'Mcp-Session-Id: ' + LRespSessionId);
-  end;
-
-  if Assigned(FStatusHandler) then
-    LResponse := FStatusHandler(LBody, LReqCtx, LHttpStatus)
-  else
-  begin
-    LResponse := FHandler(LBody, LReqCtx);
-    if LResponse = '' then
-      LHttpStatus := 202
-    else
-      LHttpStatus := 200;
-  end;
-
-  if (LResponse = '') or (LHttpStatus = 202) then
-    SendHttpResponse(LConnIO, '202 Accepted', '', '', LExtraHeaders)
-  else
-    SendHttpResponse(LConnIO, HttpStatusText(LHttpStatus), 'application/json', LResponse, LExtraHeaders);
+    FDispatcherObj.Process(LReq, LResp);
+    SendHttpResponse(LConnIO, LResp);
   finally
     if Assigned(LConnIO.TlsSession) then
       LConnIO.TlsSession.Shutdown;

@@ -42,6 +42,20 @@ resources too.** Refused static or template resource reads return `-32002`
 
 ### Added
 
+- Components Suite: **IIS / Apache WebBroker hosting (`mtkHosted`) and socket-free HTTP
+  dispatch**. Extracted the MCP HTTP protocol rules into `Aefos.Comp.MCP.Http.Dispatch`
+  (`TAefosMCPHttpDispatcher`, `IAefosMCPHttpRequestProcessor`, `TAefosMCPHttpRequest`,
+  `TAefosMCPHttpResponse`, `AefosMCPHttpApplyHeader`, `AefosMCPHttpStatusText`) reused by
+  `TAefosMCPHttpTransport` with byte-for-byte identical socket responses. Added
+  `mtkHosted`, `ProcessHttpRequest`, and `HandlesHttpPath` to `TAefosMCPServer`; added
+  the Delphi-only optional packages `Aefos.Components.WebBroker.dpk` and
+  `dclAefosComponentsWebBroker.dpk` with `TAefosMCPWebBrokerDispatcher` (`IWebDispatch`);
+  added ISAPI, Apache 2.4, and standalone WebBroker demos under
+  `components/demos/MCP-WebBroker/`, `Test39_HttpDispatch`, and
+  `components/tests/webbroker/AefosWebBrokerTests.dpr`. Added
+  `Aefos.Comp.MCP.WebBroker.Isapi` (kept out of packages for ISAPI projects to
+  include in `uses`) for `Transfer-Encoding: chunked` support on IIS up to the
+  16 MB body limit; Apache returns `411` to chunked requests.
 - Components Suite: **HTTPS (TLS 1.2) support for the embedded MCP HTTP server
   via Windows Schannel**. Added `Aefos.Comp.MCP.Tls` (`IAefosMCPTlsSession`,
   `IAefosMCPTlsProvider`, `TAefosMCPTlsStoreLocation`) and

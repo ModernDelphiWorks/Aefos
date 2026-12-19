@@ -52,6 +52,7 @@ type
     procedure Case36_Scopes;
     procedure Case37_OAuth;
     procedure Case38_Https;
+    procedure Case39_HttpDispatch;
   end;
 
 procedure TAefosComponentsTestCase.RunCase(const AIndex: Integer);
@@ -248,6 +249,11 @@ end;
 procedure TAefosComponentsTestCase.Case38_Https;
 begin
   RunCase(35);
+end;
+
+procedure TAefosComponentsTestCase.Case39_HttpDispatch;
+begin
+  RunCase(36);
 end;
 
 var

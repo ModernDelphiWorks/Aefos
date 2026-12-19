@@ -399,7 +399,8 @@ type
 
   TAefosMCPTransportKind = (
     mtkHttp,
-    mtkStdio
+    mtkStdio,
+    mtkHosted
   );
 
   IAefosMCPTransport = interface

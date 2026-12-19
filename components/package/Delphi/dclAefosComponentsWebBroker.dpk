@@ -1,0 +1,39 @@
+package dclAefosComponentsWebBroker;
+
+{$IFDEF IMPLICITBUILDING This IFDEF should not be used by users}
+{$ALIGN 8}
+{$ASSERTIONS ON}
+{$BOOLEVAL OFF}
+{$DEBUGINFO OFF}
+{$EXTENDEDSYNTAX ON}
+{$IMPORTEDDATA ON}
+{$IOCHECKS ON}
+{$LOCALSYMBOLS ON}
+{$LONGSTRINGS ON}
+{$OPENSTRINGS ON}
+{$OPTIMIZATION OFF}
+{$OVERFLOWCHECKS ON}
+{$RANGECHECKS ON}
+{$REFERENCEINFO ON}
+{$SAFEDIVIDE OFF}
+{$STACKFRAMES ON}
+{$TYPEDADDRESS OFF}
+{$VARSTRINGCHECKS ON}
+{$WRITEABLECONST OFF}
+{$MINENUMSIZE 1}
+{$IMAGEBASE $400000}
+{$ENDIF IMPLICITBUILDING}
+{$DESIGNONLY}
+{$DESCRIPTION 'Aefos AI Components - WebBroker Adapter (Designtime)'}
+{$IMPLICITBUILD ON}
+{$I Aefos.Components.LibSuffix.inc}
+
+requires
+  rtl,
+  designide,
+  Aefos.Components.WebBroker;
+
+contains
+  Aefos.Comp.WebBroker.Register in '..\..\source\optional\Aefos.Comp.WebBroker.Register.pas';
+
+end.

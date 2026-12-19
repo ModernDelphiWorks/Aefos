@@ -42,6 +42,7 @@ contains
   Aefos.Comp.MCP.Tls in '..\..\source\mcp\Aefos.Comp.MCP.Tls.pas',
   Aefos.Comp.MCP.Tls.Schannel in '..\..\source\mcp\Aefos.Comp.MCP.Tls.Schannel.pas',
   Aefos.Comp.MCP.Engine in '..\..\source\mcp\Aefos.Comp.MCP.Engine.pas',
+  Aefos.Comp.MCP.Http.Dispatch in '..\..\source\mcp\Aefos.Comp.MCP.Http.Dispatch.pas',
   Aefos.Comp.MCP.Transport.Http in '..\..\source\mcp\Aefos.Comp.MCP.Transport.Http.pas',
   Aefos.Comp.MCP.Transport.Stdio in '..\..\source\mcp\Aefos.Comp.MCP.Transport.Stdio.pas',
   Aefos.Comp.MCP.Provision in '..\..\source\mcp\Aefos.Comp.MCP.Provision.pas',

@@ -42,6 +42,11 @@ resources too.** Refused static or template resource reads return `-32002`
 
 ### Added
 
+- Components Suite (Delphi IDE): **File > New > Other > Aefos AI > MCP Server Project**
+  wizard (`Aefos.Comp.Wizard`, `Aefos.Comp.Wizard.Dialog`, `Aefos.Comp.Wizard.Generator`)
+  for Console, Windows Service, ISAPI, and DataModule MCP projects (Fluent or Attributes)
+  with `DCC_UnitSearchPath` setup and tests (`components/tests/wizard/`).
+
 - Components Suite: **Optional Delphi-only attribute-based tool registration**
   (`components/source/optional/Aefos.Comp.MCP.Attributes.pas`, kept out of `.dpk`
   packages) via `TAefosMCPAttributeTools.Register` and `EAefosMCPAttributeError`,

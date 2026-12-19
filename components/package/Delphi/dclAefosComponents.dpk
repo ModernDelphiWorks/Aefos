@@ -30,9 +30,14 @@ package dclAefosComponents;
 
 requires
   rtl,
+  vcl,
+  designide,
   Aefos.Components;
 
 contains
-  Aefos.Comp.Register in '..\..\source\design\Aefos.Comp.Register.pas';
+  Aefos.Comp.Register in '..\..\source\design\Aefos.Comp.Register.pas',
+  Aefos.Comp.Wizard.Generator in '..\..\source\design\Aefos.Comp.Wizard.Generator.pas',
+  Aefos.Comp.Wizard.Dialog in '..\..\source\design\Aefos.Comp.Wizard.Dialog.pas',
+  Aefos.Comp.Wizard in '..\..\source\design\Aefos.Comp.Wizard.pas';
 
 end.

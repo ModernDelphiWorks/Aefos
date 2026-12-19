@@ -10,6 +10,7 @@
 
 1. [Visão Geral e Arquitetura](#1-visão-geral-e-arquitetura)
 2. [Instalação e Uso](#2-instalação-e-uso)
+   - [Assistente de Novo Projeto (File > New)](#assistente-de-novo-projeto-file--new)
 3. [Início Rápido — Expondo um ERP via MCP em 3 Linhas (registro fluente)](#3-início-rápido--expondo-um-erp-via-mcp-em-3-linhas-registro-fluente)
 4. [Lado Servidor MCP](#4-lado-servidor-mcp)
    - [TAefosMCPServer](#taefosmcpserver)
@@ -137,6 +138,19 @@ Os pacotes estão localizados em `components\package\Delphi\`:
    - Requer `rtl` e `Aefos.Components`.
    - Registra todos os componentes na paleta da IDE na categoria **`Aefos AI`**.
    - Para instalar: Abra o pacote no Delphi, clique com o botão direito no Project Manager e selecione **Install**.
+
+### Assistente de Novo Projeto (File > New)
+
+Disponível **somente no Delphi** (via `dclAefosComponents.dpk`), em **File > New > Other > Aefos AI > MCP Server Project**. O diálogo faz seis perguntas:
+
+1. **Tipo de projeto**: Console, Windows Service, ISAPI DLL para IIS ou DataModule adicionado ao projeto aberto.
+2. **Transporte**: HTTP (`Host` padrão `127.0.0.1` e `Port` padrão `8765`) ou `stdio` (somente Console; Service e DataModule usam HTTP; ISAPI usa modo hospedado).
+3. **Token de acesso**: gerado com 32 bytes aleatórios (`BCryptGenRandom`) em 64 caracteres hexadecimais, com botão **New**.
+4. **Ferramenta de exemplo (`hello`)**: **Fluent** (padrão) ou **Attributes** (unit separada com `Aefos.Comp.MCP.Attributes`).
+5. **Nome e pasta do projeto**: identificador Pascal válido e pasta vazia ou nova (omitidos ao adicionar DataModule ao projeto atual).
+6. **Pasta do Aefos**: diretório raiz contendo `components` e `source` (memorizado em `HKCU\Software\Aefos\Wizard`).
+
+O assistente gera um `TDataModule` com `TAefosMCPServer` e `TAefosMCPToolSet` ligados no `.dfm`, lê a variável de ambiente `AEFOS_MCP_TOKEN` com fallback para o token gerado, cria a ferramenta `hello`, gera o `.dpr`/serviço/módulo Web correspondente e adiciona os diretórios necessários ao `DCC_UnitSearchPath` do projeto.
 
 ### 2.3 Pacotes Lazarus / Free Pascal
 

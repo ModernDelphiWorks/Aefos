@@ -1,0 +1,68 @@
+unit Aefos.MCP.OTA.Lang.Registry;
+
+{
+  Central language-to-strategy registry (OCP): the ONLY OTA unit that maps
+  TSourceLanguage to language-specific implementations. Adding a language
+  requires one new implementation unit and one line per factory below.
+  slUnknown preserves the historical Pascal fallback. No unit-level globals
+  are retained, keeping IDE unload/reload clean.
+}
+
+interface
+
+uses
+  Aefos.MCP.SourceLanguage,
+  Aefos.MCP.OTA.Lang.Contracts;
+
+type
+  TLangRegistry = class sealed
+  public
+    class function MethodInserterFor(
+      const ALang: TSourceLanguage): IMethodInserter; static;
+    class function UsesEditorFor(
+      const ALang: TSourceLanguage): IUsesEditor; static;
+    class function CodeIntelReaderFor(
+      const ALang: TSourceLanguage): ICodeIntelReader; static;
+  end;
+
+implementation
+
+uses
+  Aefos.MCP.OTA.Lang.Pascal.MethodInserter,
+  Aefos.MCP.OTA.Lang.Pascal.UsesEditor,
+  Aefos.MCP.OTA.Lang.Pascal.CodeIntelReader,
+  Aefos.MCP.OTA.Lang.Cpp.MethodInserter,
+  Aefos.MCP.OTA.Lang.Cpp.UsesEditor,
+  Aefos.MCP.OTA.Lang.Cpp.CodeIntelReader;
+
+class function TLangRegistry.MethodInserterFor(
+  const ALang: TSourceLanguage): IMethodInserter;
+begin
+  case ALang of
+    slCpp: Result := NewCppMethodInserter;
+  else
+    Result := NewPascalMethodInserter;
+  end;
+end;
+
+class function TLangRegistry.UsesEditorFor(
+  const ALang: TSourceLanguage): IUsesEditor;
+begin
+  case ALang of
+    slCpp: Result := NewCppUsesEditor;
+  else
+    Result := NewPascalUsesEditor;
+  end;
+end;
+
+class function TLangRegistry.CodeIntelReaderFor(
+  const ALang: TSourceLanguage): ICodeIntelReader;
+begin
+  case ALang of
+    slCpp: Result := NewCppCodeIntelReader;
+  else
+    Result := NewPascalCodeIntelReader;
+  end;
+end;
+
+end.

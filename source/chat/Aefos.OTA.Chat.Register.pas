@@ -2962,6 +2962,17 @@ begin
   end;
 end;
 
+// The version plus the build time of the loaded package (its file date), so a
+// tester or an agent can tell which build is running: "0.6.0+20261221.1825".
+function _ServerVersionText: string;
+var
+  LBuilt: TDateTime;
+begin
+  Result := '0.6.0';
+  if FileAge(GetModuleName(HInstance), LBuilt) then
+    Result := Result + '+' + FormatDateTime('yyyymmdd"."hhnn', LBuilt);
+end;
+
 function _BuildInspectorMcpServer(const AUseHttp: Boolean = False): IMCPServer;
 var
   LServer: IMCPServer;
@@ -3017,7 +3028,7 @@ begin
         raise Exception.Create('Aefos MCP: HTTP transport is shutting down');
       TThread.Synchronize(nil, AProc);
     end,
-    '0.6.0',
+    _ServerVersionText,
     LBuildManager as IMCPCancellationSink,
     LRegistry);
   // RULE #1: arm the intent guard so design/code commands are rejected when the

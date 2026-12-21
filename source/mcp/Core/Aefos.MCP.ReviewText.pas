@@ -41,6 +41,9 @@ function AcceptedText(const ARawText: string;
 function ExpandToLines(const ABuffer, AOldText, ANewText: string;
   out AFrom, ATo: Integer; out AOldLines, ANewLines: string): Boolean;
 
+function HasEmptyRoutineBody(const AText: string;
+  const AIsCpp: Boolean): Boolean;
+
 implementation
 
 type
@@ -520,6 +523,196 @@ begin
         Inc(LPos, LSliceLen);
       end;
     end;
+  end;
+end;
+
+type
+  TBodyTokenKind = (btkNone, btkOpen, btkClose, btkOther);
+
+function _IsWordChar(const C: Char): Boolean;
+begin
+  Result := ((C >= 'A') and (C <= 'Z')) or
+            ((C >= 'a') and (C <= 'z')) or
+            ((C >= '0') and (C <= '9')) or
+            (C = '_');
+end;
+
+function _LowerAscii(const S: string): string;
+var
+  LI: Integer;
+begin
+  Result := S;
+  for LI := 1 to Length(Result) do
+    if (Result[LI] >= 'A') and (Result[LI] <= 'Z') then
+      Result[LI] := Char(Ord(Result[LI]) + 32);
+end;
+
+function HasEmptyRoutineBody(const AText: string;
+  const AIsCpp: Boolean): Boolean;
+var
+  LI, LLen, LStart: Integer;
+  LPrev, LTok: TBodyTokenKind;
+  LQuote: Char;
+  LWord: string;
+begin
+  Result := False;
+  LLen := Length(AText);
+  if LLen = 0 then
+    Exit;
+  LPrev := btkNone;
+  LI := 1;
+  while LI <= LLen do
+  begin
+    if AText[LI] <= ' ' then
+    begin
+      Inc(LI);
+      Continue;
+    end;
+
+    if (AText[LI] = '/') and (LI < LLen) and (AText[LI + 1] = '/') then
+    begin
+      Inc(LI, 2);
+      while (LI <= LLen) and (AText[LI] <> #10) and (AText[LI] <> #13) do
+        Inc(LI);
+      Continue;
+    end;
+
+    if AIsCpp then
+    begin
+      if (AText[LI] = '/') and (LI < LLen) and (AText[LI + 1] = '*') then
+      begin
+        Inc(LI, 2);
+        while (LI <= LLen) and
+              not ((AText[LI] = '*') and (LI < LLen) and (AText[LI + 1] = '/')) do
+          Inc(LI);
+        if LI <= LLen then
+          Inc(LI, 2);
+        Continue;
+      end;
+
+      if (AText[LI] = '"') or (AText[LI] = '''') then
+      begin
+        LQuote := AText[LI];
+        Inc(LI);
+        while LI <= LLen do
+        begin
+          if AText[LI] = '\' then
+            Inc(LI, 2)
+          else if AText[LI] = LQuote then
+          begin
+            Inc(LI);
+            Break;
+          end
+          else
+            Inc(LI);
+        end;
+        LTok := btkOther;
+      end
+      else if AText[LI] = '{' then
+      begin
+        Inc(LI);
+        LTok := btkOpen;
+      end
+      else if AText[LI] = '}' then
+      begin
+        Inc(LI);
+        LTok := btkClose;
+      end
+      else
+      begin
+        Inc(LI);
+        LTok := btkOther;
+      end;
+    end
+    else
+    begin
+      if AText[LI] = '{' then
+      begin
+        if (LI < LLen) and (AText[LI + 1] = '$') then
+        begin
+          Inc(LI, 2);
+          while (LI <= LLen) and (AText[LI] <> '}') do
+            Inc(LI);
+          if LI <= LLen then
+            Inc(LI);
+          LTok := btkOther;
+        end
+        else
+        begin
+          Inc(LI);
+          while (LI <= LLen) and (AText[LI] <> '}') do
+            Inc(LI);
+          if LI <= LLen then
+            Inc(LI);
+          Continue;
+        end;
+      end
+      else if (AText[LI] = '(') and (LI < LLen) and (AText[LI + 1] = '*') then
+      begin
+        if (LI + 1 < LLen) and (AText[LI + 2] = '$') then
+        begin
+          Inc(LI, 3);
+          while (LI <= LLen) and
+                not ((AText[LI] = '*') and (LI < LLen) and (AText[LI + 1] = ')')) do
+            Inc(LI);
+          if LI <= LLen then
+            Inc(LI, 2);
+          LTok := btkOther;
+        end
+        else
+        begin
+          Inc(LI, 2);
+          while (LI <= LLen) and
+                not ((AText[LI] = '*') and (LI < LLen) and (AText[LI + 1] = ')')) do
+            Inc(LI);
+          if LI <= LLen then
+            Inc(LI, 2);
+          Continue;
+        end;
+      end
+      else if AText[LI] = '''' then
+      begin
+        Inc(LI);
+        while LI <= LLen do
+        begin
+          if AText[LI] = '''' then
+          begin
+            if (LI < LLen) and (AText[LI + 1] = '''') then
+              Inc(LI, 2)
+            else
+            begin
+              Inc(LI);
+              Break;
+            end;
+          end
+          else
+            Inc(LI);
+        end;
+        LTok := btkOther;
+      end
+      else if _IsWordChar(AText[LI]) then
+      begin
+        LStart := LI;
+        while (LI <= LLen) and _IsWordChar(AText[LI]) do
+          Inc(LI);
+        LWord := _LowerAscii(Copy(AText, LStart, LI - LStart));
+        if LWord = 'begin' then
+          LTok := btkOpen
+        else if LWord = 'end' then
+          LTok := btkClose
+        else
+          LTok := btkOther;
+      end
+      else
+      begin
+        Inc(LI);
+        LTok := btkOther;
+      end;
+    end;
+
+    if (LPrev = btkOpen) and (LTok = btkClose) then
+      Exit(True);
+    LPrev := LTok;
   end;
 end;
 

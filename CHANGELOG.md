@@ -42,6 +42,11 @@ resources too.** Refused static or template resource reads return `-32002`
 
 ### Added
 
+- Chat Panel: **One line per MCP tool call** (`TMCPServer.SetToolCallObserver`,
+  `Aefos.Chat.Core.ToolCallLine`, `window.dsToolLine`) showing live status,
+  short target, duration, plain-English error reason (agent vs tool), and
+  expandable Sent/Returned details with zero token cost to the agent.
+
 - Chat Panel: **Form changes card (stage 1)** (`Aefos.Chat.Core.FormChanges`,
   `Aefos.OTA.Chat.Adapter.FormChanges`, `THarnessView.SetBeforeDesignMutation`)
   capturing before/after DFM diffs and VCL form screenshots per chat turn with

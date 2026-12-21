@@ -835,7 +835,39 @@ const
     '.fc pre .m { background: rgba(var(--ds-danger-rgb), 0.18); }' + sLineBreak +
     '.fc pre .a { background: rgba(var(--ds-success-rgb), 0.18); }' + sLineBreak +
     '@media (max-width: 460px) { .fc-list li button { grid-template-columns: minmax(0, 1fr); gap: 2px; } }' + sLineBreak +
-    '@media (prefers-reduced-motion: reduce) { .fc * { transition: none !important; animation: none !important; } }' + sLineBreak;
+    '@media (prefers-reduced-motion: reduce) { .fc * { transition: none !important; animation: none !important; } }' + sLineBreak +
+    (* ---- Tool-call lines (one compact line per MCP tool call) ---- *)
+    '.ds-tl { margin: 3px 0; border-radius: 6px; border: 1px solid var(--ds-border); ' +
+    'background: rgba(127,127,127,0.06); font-size: 12.5px; color: var(--ds-fg); }' + sLineBreak +
+    '.ds-tl-row { display: flex; align-items: center; gap: 7px; min-height: 28px; ' +
+    'padding: 3px 9px; cursor: pointer; user-select: none; }' + sLineBreak +
+    '.ds-tl-row:hover { background: rgba(var(--ds-blue-rgb), 0.08); }' + sLineBreak +
+    '.ds-tl-ico { width: 14px; height: 14px; flex: none; display: inline-flex; ' +
+    'align-items: center; justify-content: center; font-size: 12px; font-weight: 700; }' + sLineBreak +
+    '.ds-tl-ico.ok { color: var(--ds-success); }' + sLineBreak +
+    '.ds-tl-ico.err { color: var(--ds-danger); }' + sLineBreak +
+    '.ds-tl-spin { width: 11px; height: 11px; border: 2px solid var(--ds-secondary); ' +
+    'border-top-color: transparent; border-radius: 50%; ' +
+    'animation: ds-tl-spin 0.8s linear infinite; opacity: 0.75; }' + sLineBreak +
+    '@keyframes ds-tl-spin { to { transform: rotate(360deg); } }' + sLineBreak +
+    '.ds-tl-name { font-family: "Cascadia Code", Consolas, monospace; font-size: 12px; ' +
+    'font-weight: 600; color: var(--ds-fg); flex: none; }' + sLineBreak +
+    '.ds-tl-target { color: var(--ds-secondary); overflow: hidden; text-overflow: ellipsis; ' +
+    'white-space: nowrap; min-width: 0; flex: 1; }' + sLineBreak +
+    '.ds-tl-err { color: var(--ds-danger); overflow: hidden; text-overflow: ellipsis; ' +
+    'white-space: nowrap; max-width: 48%; flex: 0 1 auto; font-size: 12px; }' + sLineBreak +
+    '.ds-tl-ms { color: var(--ds-secondary); font-size: 11.5px; flex: none; margin-left: auto; }' + sLineBreak +
+    '.ds-tl-det { display: none; border-top: 1px solid var(--ds-border); padding: 7px 10px; ' +
+    'background: var(--ds-bg); }' + sLineBreak +
+    '.ds-tl.open .ds-tl-det { display: block; }' + sLineBreak +
+    '.ds-tl-det-lbl { font-size: 10.5px; font-weight: 600; color: var(--ds-secondary); ' +
+    'text-transform: uppercase; letter-spacing: 0.3px; margin: 4px 0 3px; }' + sLineBreak +
+    '.ds-tl-det-pre { margin: 0 0 6px; padding: 6px 8px; border-radius: 6px; ' +
+    'border: 1px solid var(--ds-border); background: rgba(127,127,127,0.08); ' +
+    'font-family: "Cascadia Code", Consolas, monospace; font-size: 11.5px; line-height: 1.45; ' +
+    'color: var(--ds-fg); white-space: pre-wrap; word-break: break-word; ' +
+    'max-height: 200px; overflow: auto; }' + sLineBreak +
+    '@media (prefers-reduced-motion: reduce) { .ds-tl-spin { animation: none; border-top-color: var(--ds-secondary); opacity: 0.6; } }' + sLineBreak;
 
   // BEGIN GENERATED HIGHLIGHT_CSS
   {
@@ -4804,6 +4836,108 @@ const
     '    }' + sLineBreak +
     '      try { window.scrollTo(0, document.body.scrollHeight); } catch(e){}' + sLineBreak +
     '    }catch(e){ _fcErr(e); }' + sLineBreak +
+    '  };' + sLineBreak +
+    '})();' + sLineBreak +
+    '</script>' + sLineBreak +
+    '<script>' + sLineBreak +
+    '(function(){' + sLineBreak +
+    '  window.dsToolLine = function(payload){' + sLineBreak +
+    '    try{' + sLineBreak +
+    '      var p = (typeof payload === "string") ? JSON.parse(payload) : payload;' + sLineBreak +
+    '      if (!p || !p.id) return;' + sLineBreak +
+    '      var emp = document.getElementById("ds-empty");' + sLineBreak +
+    '      if (emp) emp.style.display = "none";' + sLineBreak +
+    '      var feed = document.getElementById("ds-feed") || document.body;' + sLineBreak +
+    '      var tid = "tl-" + String(p.id);' + sLineBreak +
+    '      var el = document.getElementById(tid);' + sLineBreak +
+    '      if (!el){' + sLineBreak +
+    '        el = document.createElement("div");' + sLineBreak +
+    '        el.id = tid;' + sLineBreak +
+    '        el.className = "ds-tl";' + sLineBreak +
+    '        var row = document.createElement("div");' + sLineBreak +
+    '        row.className = "ds-tl-row";' + sLineBreak +
+    '        var ico = document.createElement("span");' + sLineBreak +
+    '        ico.className = "ds-tl-ico";' + sLineBreak +
+    '        var nm = document.createElement("span");' + sLineBreak +
+    '        nm.className = "ds-tl-name";' + sLineBreak +
+    '        var tgt = document.createElement("span");' + sLineBreak +
+    '        tgt.className = "ds-tl-target";' + sLineBreak +
+    '        var err = document.createElement("span");' + sLineBreak +
+    '        err.className = "ds-tl-err";' + sLineBreak +
+    '        err.style.display = "none";' + sLineBreak +
+    '        var ms = document.createElement("span");' + sLineBreak +
+    '        ms.className = "ds-tl-ms";' + sLineBreak +
+    '        row.appendChild(ico);' + sLineBreak +
+    '        row.appendChild(nm);' + sLineBreak +
+    '        row.appendChild(tgt);' + sLineBreak +
+    '        row.appendChild(err);' + sLineBreak +
+    '        row.appendChild(ms);' + sLineBreak +
+    '        var det = document.createElement("div");' + sLineBreak +
+    '        det.className = "ds-tl-det";' + sLineBreak +
+    '        var sLbl = document.createElement("div");' + sLineBreak +
+    '        sLbl.className = "ds-tl-det-lbl";' + sLineBreak +
+    '        sLbl.textContent = "Sent";' + sLineBreak +
+    '        var sPre = document.createElement("pre");' + sLineBreak +
+    '        sPre.className = "ds-tl-det-pre ds-tl-sent";' + sLineBreak +
+    '        var rLbl = document.createElement("div");' + sLineBreak +
+    '        rLbl.className = "ds-tl-det-lbl";' + sLineBreak +
+    '        rLbl.textContent = "Returned";' + sLineBreak +
+    '        var rPre = document.createElement("pre");' + sLineBreak +
+    '        rPre.className = "ds-tl-det-pre ds-tl-ret";' + sLineBreak +
+    '        det.appendChild(sLbl);' + sLineBreak +
+    '        det.appendChild(sPre);' + sLineBreak +
+    '        det.appendChild(rLbl);' + sLineBreak +
+    '        det.appendChild(rPre);' + sLineBreak +
+    '        el.appendChild(row);' + sLineBreak +
+    '        el.appendChild(det);' + sLineBreak +
+    '        row.addEventListener("click", function(){' + sLineBreak +
+    '          try{ el.classList.toggle("open"); }catch(e){}' + sLineBreak +
+    '        });' + sLineBreak +
+    '        feed.appendChild(el);' + sLineBreak +
+    '      }' + sLineBreak +
+    '      var icoEl = el.querySelector(".ds-tl-ico");' + sLineBreak +
+    '      var nmEl = el.querySelector(".ds-tl-name");' + sLineBreak +
+    '      var tgtEl = el.querySelector(".ds-tl-target");' + sLineBreak +
+    '      var errEl = el.querySelector(".ds-tl-err");' + sLineBreak +
+    '      var msEl = el.querySelector(".ds-tl-ms");' + sLineBreak +
+    '      var sentEl = el.querySelector(".ds-tl-sent");' + sLineBreak +
+    '      var retEl = el.querySelector(".ds-tl-ret");' + sLineBreak +
+    '      if (nmEl) nmEl.textContent = p.tool || "";' + sLineBreak +
+    '      if (tgtEl) tgtEl.textContent = p.target || "";' + sLineBreak +
+    '      if (sentEl) sentEl.textContent = p.sent || "";' + sLineBreak +
+    '      if (retEl) retEl.textContent = p.returned || "";' + sLineBreak +
+    '      if (p.phase === "start"){' + sLineBreak +
+    '        if (icoEl){' + sLineBreak +
+    '          icoEl.className = "ds-tl-ico";' + sLineBreak +
+    '          icoEl.textContent = "";' + sLineBreak +
+    '          var sp = document.createElement("span");' + sLineBreak +
+    '          sp.className = "ds-tl-spin";' + sLineBreak +
+    '          icoEl.appendChild(sp);' + sLineBreak +
+    '        }' + sLineBreak +
+    '        if (errEl){ errEl.style.display = "none"; errEl.textContent = ""; }' + sLineBreak +
+    '        if (msEl){ msEl.textContent = ""; }' + sLineBreak +
+    '      } else {' + sLineBreak +
+    '        var isOk = (p.kind === "ok");' + sLineBreak +
+    '        if (icoEl){' + sLineBreak +
+    '          icoEl.className = "ds-tl-ico " + (isOk ? "ok" : "err");' + sLineBreak +
+    '          icoEl.textContent = isOk ? "\u2713" : "\u2715";' + sLineBreak +
+    '        }' + sLineBreak +
+    '        if (errEl){' + sLineBreak +
+    '          if (!isOk && p.label){' + sLineBreak +
+    '            errEl.textContent = p.label;' + sLineBreak +
+    '            errEl.style.display = "";' + sLineBreak +
+    '          } else {' + sLineBreak +
+    '            errEl.textContent = "";' + sLineBreak +
+    '            errEl.style.display = "none";' + sLineBreak +
+    '          }' + sLineBreak +
+    '        }' + sLineBreak +
+    '        if (msEl){' + sLineBreak +
+    '          var sec = (Math.max(0, Number(p.ms) || 0) / 1000).toFixed(1);' + sLineBreak +
+    '          msEl.textContent = sec + " s";' + sLineBreak +
+    '        }' + sLineBreak +
+    '      }' + sLineBreak +
+    '      try { window.scrollTo(0, document.body.scrollHeight); } catch(e){}' + sLineBreak +
+    '    }catch(e){}' + sLineBreak +
     '  };' + sLineBreak +
     '})();' + sLineBreak +
     '</script>' + sLineBreak +

@@ -53,6 +53,7 @@ uses
   Aefos.MCP.AddonGateway,
   Aefos.Chat.Core.VisualBroadcast,
   Aefos.Chat.Core.VisualReporter,
+  Aefos.Chat.Core.ToolCallLine,
   Aefos.MCP.AuditLog,
   Aefos.MCP.Consent,
   Aefos.MCP.InspectorBridge,
@@ -2917,6 +2918,27 @@ begin
   GFormChangesAdapter.InstallHook;
 end;
 
+procedure _OnChatToolCall(const ACallId: string; const AStarted: Boolean;
+  const AToolName, AArgumentsJson: string;
+  const AOutcome: TMCPToolCallOutcome; const ADurationMs: Int64;
+  const AReturnedText: string);
+var
+  LPayload: string;
+begin
+  try
+    if not (Assigned(GCommandExecutor) and GCommandExecutor.IsRunning) then
+      Exit;
+    if not (Assigned(GChatPanel) and not GChatPanelShuttingDown) then
+      Exit;
+    LPayload := BuildToolCallLineJson(ACallId, AStarted, AToolName,
+      AArgumentsJson, AOutcome, ADurationMs, AReturnedText);
+    if Assigned(GChatPanel) and not GChatPanelShuttingDown then
+      GChatPanel.EnqueueToolLinePayload(LPayload);
+  except
+    // A drawing concern must never surface on the tool path.
+  end;
+end;
+
 function _BuildInspectorMcpServer(const AUseHttp: Boolean = False): IMCPServer;
 var
   LServer: IMCPServer;
@@ -3180,6 +3202,7 @@ begin
     Exit;
   try
     GDevSessionServer := _BuildInspectorMcpServer;
+    GDevSessionServer.SetToolCallObserver(_OnChatToolCall);
     GDevSessionServer.Start(MCP_PIPE_PREFIX + 'plugin');
   except
     on E: Exception do
@@ -3195,6 +3218,7 @@ begin
   for LPort := CFirstPort to CLastPort do
     try
       GHttpSessionServer := _BuildInspectorMcpServer(True);
+      GHttpSessionServer.SetToolCallObserver(_OnChatToolCall);
       GHttpSessionServer.Start(IntToStr(LPort));
       GHttpSessionPort := LPort;
       TMCPProvision.SetHttpEndpoint(
@@ -4490,6 +4514,12 @@ finalization
   // globals; UnregisterNotifier also nils the injected cross-BPL handlers.
   _GuardedShutdown('DebuggerNotifier', procedure begin
     TAefosDebuggerNotifierAdapter.UnregisterNotifier;
+  end);
+  _GuardedShutdown('ToolCallObserver', procedure begin
+    if Assigned(GDevSessionServer) then
+      GDevSessionServer.SetToolCallObserver(nil);
+    if Assigned(GHttpSessionServer) then
+      GHttpSessionServer.SetToolCallObserver(nil);
   end);
   _GuardedShutdown('DevSessionServer', procedure begin _ShutdownDevSessionServer; end);
   // ESP-002 Epic 4/4 (RN-007): unregister the Options pages on unload so a

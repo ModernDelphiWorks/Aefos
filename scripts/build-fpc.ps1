@@ -92,7 +92,9 @@ $chatUnits = @(
   # is the whole point -- two editions must not drift into two scanners.
   @{ Name = 'Aefos.Chat.Core.VisualSession';                  Dir = $chatcore },
   # Inline completion policy -- same reason: it claims purity, so prove it.
-  @{ Name = 'Aefos.Chat.Core.InlineCompletion';               Dir = $chatcore }
+  @{ Name = 'Aefos.Chat.Core.InlineCompletion';               Dir = $chatcore },
+  @{ Name = 'Aefos.Chat.Core.FormChanges';                    Dir = $chatcore },
+  @{ Name = 'Aefos.Chat.Core.ToolCallLine';                   Dir = $chatcore }
 )
 
 Write-Host "== FPC compile gate ($($units.Count + $chatUnits.Count) units) ==" -ForegroundColor Cyan

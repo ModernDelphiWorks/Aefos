@@ -68,6 +68,8 @@ type
     // Watches addon tool calls so a host can draw what the agent is doing to a
     // window. nil (the default) = nothing is watched, and nothing is drawn.
     procedure SetVisualReport(const AReport: TMCPVisualReport);
+    // Optional per-call lifecycle observer (start + end). nil by default.
+    procedure SetToolCallObserver(const AObserver: TMCPToolCallObserver);
   end;
 
   TMCPServer = class(TInterfacedObject, IMCPServer, IMCPToolContext,
@@ -86,6 +88,8 @@ type
     FViewProvider: TMCPViewProvider;
     FToolGateway: IMCPToolGateway;
     FVisualReport: TMCPVisualReport;
+    FToolCallObserver: TMCPToolCallObserver;
+    FNextCallSeq: Int64;
     FResourceRegistry: IMCPResourceRegistry;
     FSubscriptions: TDictionary<string, Boolean>;
     FSubLock: TCriticalSection;
@@ -128,6 +132,15 @@ type
     procedure _EmitErrorFromException(const AId: TJSONValue;
       const AException: Exception);
     function _ApplyBudget(const AResult: TMCPToolResult): TMCPToolResult;
+    function _NextCallId: string;
+    function _ElapsedMs(const AStartTime: TDateTime): Int64;
+    function _ClassifyToolError(const AException: Exception): TMCPToolCallOutcome;
+    function _ExtractAddonResultText(const AResult: TJSONObject;
+      const ARaw: string): string;
+    procedure _NotifyToolCall(const ACallId: string; const AStarted: Boolean;
+      const AToolName, AArgumentsJson: string;
+      const AOutcome: TMCPToolCallOutcome; const ADurationMs: Int64;
+      const AReturnedText: string);
   public
     constructor Create(const ATransportFactory: TMCPTransportFactory;
       const AMarshal: TMCPMainThreadMarshal;
@@ -143,6 +156,7 @@ type
     procedure SetViewProvider(const AProvider: TMCPViewProvider);
     procedure SetToolGateway(const AGateway: IMCPToolGateway);
     procedure SetVisualReport(const AReport: TMCPVisualReport);
+    procedure SetToolCallObserver(const AObserver: TMCPToolCallObserver);
     // IMCPToolContext
     procedure MarshalToMainThread(const AProc: TThreadProcedure);
     function BudgetBytes: Integer;
@@ -309,6 +323,108 @@ end;
 procedure TMCPServer.SetVisualReport(const AReport: TMCPVisualReport);
 begin
   FVisualReport := AReport;
+end;
+
+procedure TMCPServer.SetToolCallObserver(
+  const AObserver: TMCPToolCallObserver);
+begin
+  FToolCallObserver := AObserver;
+end;
+
+function TMCPServer._NextCallId: string;
+begin
+  FLock.Enter;
+  try
+    Inc(FNextCallSeq);
+    Result := 'tc-' + IntToStr(FNextCallSeq);
+  finally
+    FLock.Leave;
+  end;
+end;
+
+function TMCPServer._ElapsedMs(const AStartTime: TDateTime): Int64;
+begin
+  Result := Round((Now - AStartTime) * 86400000.0);
+  if Result < 0 then
+    Result := 0;
+end;
+
+function TMCPServer._ClassifyToolError(
+  const AException: Exception): TMCPToolCallOutcome;
+begin
+  if AException is EMCPInvalidParams then
+    Result := tcoBadParams
+  else if AException is EMCPWrongView then
+    Result := tcoWrongView
+  else if AException is EMCPMethodNotFound then
+    Result := tcoUnknownTool
+  else if AException is EMCPUserDenied then
+    Result := tcoDenied
+  else
+    Result := tcoToolError;
+end;
+
+function TMCPServer._ExtractAddonResultText(const AResult: TJSONObject;
+  const ARaw: string): string;
+var
+  LContentVal: TJSONValue;
+  LContentArr: TJSONArray;
+  LItem: TJSONValue;
+  LObj: TJSONObject;
+  LTextVal: TJSONValue;
+  LIndex: Integer;
+  LSB: TStringBuilder;
+begin
+  Result := '';
+  if Assigned(AResult) then
+  begin
+    LContentVal := AResult.GetValue('content');
+    if LContentVal is TJSONArray then
+    begin
+      LContentArr := TJSONArray(LContentVal);
+      LSB := TStringBuilder.Create;
+      try
+        for LIndex := 0 to LContentArr.Count - 1 do
+        begin
+          LItem := LContentArr.Items[LIndex];
+          if LItem is TJSONObject then
+          begin
+            LObj := TJSONObject(LItem);
+            LTextVal := LObj.GetValue('text');
+            if LTextVal is TJSONString then
+            begin
+              if LSB.Length > 0 then
+                LSB.Append(sLineBreak);
+              LSB.Append(TJSONString(LTextVal).Value);
+            end;
+          end;
+        end;
+        Result := LSB.ToString;
+      finally
+        LSB.Free;
+      end;
+    end;
+  end;
+  if Result = '' then
+    Result := ARaw;
+end;
+
+procedure TMCPServer._NotifyToolCall(const ACallId: string;
+  const AStarted: Boolean; const AToolName, AArgumentsJson: string;
+  const AOutcome: TMCPToolCallOutcome; const ADurationMs: Int64;
+  const AReturnedText: string);
+var
+  LObserver: TMCPToolCallObserver;
+begin
+  LObserver := FToolCallObserver;
+  if not Assigned(LObserver) then
+    Exit;
+  try
+    LObserver(ACallId, AStarted, AToolName, AArgumentsJson, AOutcome,
+      ADurationMs, AReturnedText);
+  except
+    // Observer must never fail or slow a tool call.
+  end;
 end;
 
 procedure TMCPServer.Start(const APipeName: string);
@@ -847,6 +963,9 @@ var
   LName: string;
   LArgsValue: TJSONValue;
   LArgs: TJSONObject;
+  LArgsJson: string;
+  LCallId: string;
+  LStartTime: TDateTime;
   LDescriptor: TMCPToolDescriptor;
   LValidation: string;
   LIntent, LCurrentView: TMCPToolIntent;
@@ -877,48 +996,68 @@ begin
     _HandleAddonToolCall(ARequest, LName, LParams);
     Exit;
   end;
-  FLock.Enter;
-  try
-    if not FTools.TryGetValue(LName, LDescriptor) then
-      raise EMCPMethodNotFound.Create('tool: ' + LName);
-  finally
-    FLock.Leave;
-  end;
   LArgsValue := LParams.GetValue('arguments');
   if Assigned(LArgsValue) and (LArgsValue is TJSONObject) then
-    LArgs := TJSONObject(LArgsValue)
-  else
-    LArgs := nil;
-  if not _ValidateAgainstSchema(LArgs, LDescriptor.InputSchema, LValidation) then
-    raise EMCPInvalidParams.Create(LValidation);
-  // RULE #1 guard (CLAUDE.md): reject a design/code command sent while the IDE
-  // shows the wrong view, BEFORE the handler mutates anything — each command is
-  // its own guardian. The view read touches OTA, so it runs on the main thread
-  // via FMarshal. No provider (tests / no OTA host) => guard is off.
-  if Assigned(FViewProvider) then
   begin
-    LIntent := LDescriptor.Intent;
-    if LIntent <> tiNeutral then
+    LArgs := TJSONObject(LArgsValue);
+    LArgsJson := LArgs.ToJSON;
+  end
+  else
+  begin
+    LArgs := nil;
+    LArgsJson := '{}';
+  end;
+  LCallId := _NextCallId;
+  LStartTime := Now;
+  _NotifyToolCall(LCallId, True, LName, LArgsJson, tcoOk, 0, '');
+  try
+    FLock.Enter;
+    try
+      if not FTools.TryGetValue(LName, LDescriptor) then
+        raise EMCPMethodNotFound.Create('tool: ' + LName);
+    finally
+      FLock.Leave;
+    end;
+    if not _ValidateAgainstSchema(LArgs, LDescriptor.InputSchema, LValidation) then
+      raise EMCPInvalidParams.Create(LValidation);
+    // RULE #1 guard (CLAUDE.md): reject a design/code command sent while the IDE
+    // shows the wrong view, BEFORE the handler mutates anything — each command is
+    // its own guardian. The view read touches OTA, so it runs on the main thread
+    // via FMarshal. No provider (tests / no OTA host) => guard is off.
+    if Assigned(FViewProvider) then
     begin
-      // FMarshal is synchronous: the carrier's result is written before the
-      // call returns, and the per-call instance keeps concurrent clients from
-      // clobbering each other's read. RULE #1's own principle: never block —
-      // and so never crash — on an uncertain view read.
-      LViewRead := TMarshalledViewRead.Create(FViewProvider);
-      try
-        FMarshal(LViewRead.Run);
-        LCurrentView := LViewRead.View;
-      finally
-        LViewRead.Free;
+      LIntent := LDescriptor.Intent;
+      if LIntent <> tiNeutral then
+      begin
+        // FMarshal is synchronous: the carrier's result is written before the
+        // call returns, and the per-call instance keeps concurrent clients from
+        // clobbering each other's read. RULE #1's own principle: never block —
+        // and so never crash — on an uncertain view read.
+        LViewRead := TMarshalledViewRead.Create(FViewProvider);
+        try
+          FMarshal(LViewRead.Run);
+          LCurrentView := LViewRead.View;
+        finally
+          LViewRead.Free;
+        end;
+        LWrongView := TIntentGuard.WrongViewReason(LIntent, LCurrentView);
+        if LWrongView <> '' then
+          raise EMCPWrongView.Create(
+            LWrongView + ': ' + TIntentGuard.WrongViewMessage(LWrongView));
       end;
-      LWrongView := TIntentGuard.WrongViewReason(LIntent, LCurrentView);
-      if LWrongView <> '' then
-        raise EMCPWrongView.Create(
-          LWrongView + ': ' + TIntentGuard.WrongViewMessage(LWrongView));
+    end;
+    LResult := LDescriptor.Handler(LArgs, Self);
+    LResult := _ApplyBudget(LResult);
+  except
+    on E: Exception do
+    begin
+      _NotifyToolCall(LCallId, False, LName, LArgsJson,
+        _ClassifyToolError(E), _ElapsedMs(LStartTime), E.Message);
+      raise;
     end;
   end;
-  LResult := LDescriptor.Handler(LArgs, Self);
-  LResult := _ApplyBudget(LResult);
+  _NotifyToolCall(LCallId, False, LName, LArgsJson, tcoOk,
+    _ElapsedMs(LStartTime), LResult.Content);
   LStructured := TJSONObject.Create;
   LStructured.AddPair('content', LResult.Content);
   LStructured.AddPair('has_more', TJSONBool.Create(LResult.HasMore));
@@ -969,10 +1108,14 @@ procedure TMCPServer._HandleAddonToolCall(const ARequest: TMCPRequest;
 var
   LArgsValue: TJSONValue;
   LArgsJson, LRaw: string;
+  LCallId: string;
+  LStartTime: TDateTime;
   LResult: TJSONValue;
   LFallback: TJSONObject;
   LContentArr: TJSONArray;
   LItem: TJSONObject;
+  LOutcome: TMCPToolCallOutcome;
+  LReturnedText: string;
 begin
   // Extract the caller's `arguments` object as raw JSON for the child.
   LArgsValue := nil;
@@ -982,6 +1125,9 @@ begin
     LArgsJson := LArgsValue.ToJSON
   else
     LArgsJson := '{}';
+  LCallId := _NextCallId;
+  LStartTime := Now;
+  _NotifyToolCall(LCallId, True, AName, LArgsJson, tcoOk, 0, '');
   LRaw := '';
   try
     LRaw := FToolGateway.CallTool(AName, LArgsJson);
@@ -996,17 +1142,30 @@ begin
     LResult.Free; // nil-safe
     // Synthesize an isError result so the agent always gets feedback, never a
     // dead call (the addon child failed to answer or returned junk).
+    LReturnedText := 'Aefos addon tool "' + AName +
+      '" is unavailable (the addon server did not respond).';
+    LOutcome := tcoToolError;
     LItem := TJSONObject.Create;
     LItem.AddPair('type', 'text');
-    LItem.AddPair('text', 'Aefos addon tool "' + AName +
-      '" is unavailable (the addon server did not respond).');
+    LItem.AddPair('text', LReturnedText);
     LContentArr := TJSONArray.Create;
     LContentArr.AddElement(LItem);
     LFallback := TJSONObject.Create;
     LFallback.AddPair('content', LContentArr);
     LFallback.AddPair('isError', TJSONBool.Create(True));
     LResult := LFallback;
+  end
+  else
+  begin
+    if (TJSONObject(LResult).GetValue('isError') is TJSONBool)
+      and TJSONBool(TJSONObject(LResult).GetValue('isError')).AsBoolean then
+      LOutcome := tcoToolReportedError
+    else
+      LOutcome := tcoOk;
+    LReturnedText := _ExtractAddonResultText(TJSONObject(LResult), LRaw);
   end;
+  _NotifyToolCall(LCallId, False, AName, LArgsJson, LOutcome,
+    _ElapsedMs(LStartTime), LReturnedText);
   // Report the call to whoever is watching, BEFORE the result leaves. The tool
   // has already run and its result is already decided, so this cannot change the
   // answer -- and it is wrapped because a drawing concern must never be able to

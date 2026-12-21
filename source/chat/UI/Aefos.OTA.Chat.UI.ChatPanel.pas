@@ -415,6 +415,7 @@ type
     procedure EnqueueScannerImage(const AImageId, ADataUri: string);
     procedure EnqueueFormChangesPayload(const APayloadJson: string);
     procedure EnqueueFormChangesImage(const AImageId, ADataUri: string);
+    procedure EnqueueToolLinePayload(const APayloadJson: string);
     procedure RefreshOnboarding;
     // Reset the panel to a fresh IDLE session (empty welcome, footer "ready.",
     // no typing indicator, Send button restored, turn state reconciled). Unlike
@@ -3296,6 +3297,19 @@ begin
     begin
       _EnsureOutputVisible;
       FController.EnqueueFormChangesImage(AImageId, ADataUri);
+    end;
+  end);
+end;
+
+procedure TAefosChatPanel.EnqueueToolLinePayload(
+  const APayloadJson: string);
+begin
+  _RunOnMainThread(procedure
+  begin
+    if _UseBrowser then
+    begin
+      _EnsureOutputVisible;
+      FController.EnqueueToolLine(APayloadJson);
     end;
   end);
 end;

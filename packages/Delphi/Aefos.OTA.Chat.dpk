@@ -87,6 +87,7 @@ contains
   Aefos.Chat.Core.InlineCompletion in '..\..\source\chat\Core\Aefos.Chat.Core.InlineCompletion.pas',
   Aefos.Chat.Core.VisualSession in '..\..\source\chat\Core\Aefos.Chat.Core.VisualSession.pas',
   Aefos.Chat.Core.FormChanges in '..\..\source\chat\Core\Aefos.Chat.Core.FormChanges.pas',
+  Aefos.Chat.Core.ToolCallLine in '..\..\source\chat\Core\Aefos.Chat.Core.ToolCallLine.pas',
   Aefos.Chat.Core.VisualBroadcast in '..\..\source\chat\Core\Aefos.Chat.Core.VisualBroadcast.pas',
   Aefos.Chat.Core.VisualToolMap in '..\..\source\chat\Core\Aefos.Chat.Core.VisualToolMap.pas',
   Aefos.Chat.Core.VisualReporter in '..\..\source\chat\Core\Aefos.Chat.Core.VisualReporter.pas',

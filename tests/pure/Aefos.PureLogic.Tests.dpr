@@ -11,6 +11,7 @@
 uses
   System.SysUtils,
   System.IOUtils,
+  System.Classes,
   System.JSON,
   System.StrUtils,
   Aefos.MCP.Types,
@@ -50,6 +51,8 @@ uses
   // no UI can animate a step that never happened.
   Aefos.Chat.Core.VisualSession,
   Aefos.Chat.Core.FormChanges,
+  Aefos.Chat.Core.ToolCallLine,
+  Aefos.MCP.Server,
   Aefos.Chat.Core.VisualBroadcast,
   Aefos.Chat.Core.VisualToolMap,
   Aefos.Chat.Core.VisualReporter,
@@ -6303,6 +6306,279 @@ begin
   end;
 end;
 
+type
+  TFakeServerTransport = class(TInterfacedObject, IMCPTransport)
+  public
+    procedure Start(const APipeName: string);
+    procedure Stop;
+    procedure Send(const AFrame: string);
+    procedure SetOnFrame(const ACallback: TMCPFrameCallback);
+  end;
+
+  TFakeAddonGateway = class(TInterfacedObject, IMCPToolGateway)
+  public
+    NextRaw: string;
+    function ListToolsJson: string;
+    function OwnsTool(const AToolName: string): Boolean;
+    function CallTool(const AToolName, AArgumentsJson: string): string;
+    procedure Shutdown;
+  end;
+
+procedure TFakeServerTransport.Start(const APipeName: string);
+begin
+end;
+
+procedure TFakeServerTransport.Stop;
+begin
+end;
+
+procedure TFakeServerTransport.Send(const AFrame: string);
+begin
+end;
+
+procedure TFakeServerTransport.SetOnFrame(const ACallback: TMCPFrameCallback);
+begin
+end;
+
+function TFakeAddonGateway.ListToolsJson: string;
+begin
+  Result := '[]';
+end;
+
+function TFakeAddonGateway.OwnsTool(const AToolName: string): Boolean;
+begin
+  Result := Pos('addon__', AToolName) = 1;
+end;
+
+function TFakeAddonGateway.CallTool(const AToolName,
+  AArgumentsJson: string): string;
+begin
+  Result := NextRaw;
+end;
+
+procedure TFakeAddonGateway.Shutdown;
+begin
+end;
+
+procedure Test_ToolCallLine;
+var
+  LLong, LJson, LLongMsg: string;
+  LVal: TJSONValue;
+  LObj: TJSONObject;
+begin
+  Writeln('-- Test_ToolCallLine --');
+
+  // Target summaries
+  Check('target: AddComponent -> TEdit -> edtEmail',
+    SummarizeToolTarget('AddComponent',
+      '{"unit_name":"Unit5.pas","component_class":"TEdit","component_name":"edtEmail"}') =
+      'TEdit ' + #$2192 + ' edtEmail');
+  Check('target: SetComponentProperty -> Unit5 · edtEmail.TextHint',
+    SummarizeToolTarget('SetComponentProperty',
+      '{"unit_name":"C:\\proj\\Unit5.pas","component_name":"edtEmail","property_name":"TextHint"}') =
+      'Unit5 ' + #$00B7 + ' edtEmail.TextHint');
+  Check('target: file tool -> basename',
+    SummarizeToolTarget('ReadUnit', '{"unit_path":"D:\\src\\MainForm.pas"}') =
+      'MainForm.pas');
+  Check('target: unknown args -> empty or <= 60',
+    (SummarizeToolTarget('CustomTool', '{}') = '') and
+    (Length(SummarizeToolTarget('CustomTool',
+      '{"path":"' + StringOfChar('a', 120) + '.pas"}')) <= TOOL_LINE_TARGET_MAX));
+
+  // Outcome kinds and labels
+  Check('kind/label: ok',
+    (ToolOutcomeKind(tcoOk) = 'ok') and (ToolOutcomeLabel(tcoOk, 'x') = ''));
+  Check('kind/label: bad-params',
+    (ToolOutcomeKind(tcoBadParams) = 'bad-params') and
+    (ToolOutcomeLabel(tcoBadParams, 'missing field') = 'Agent sent a wrong parameter: missing field'));
+  Check('kind/label: wrong-view',
+    (ToolOutcomeKind(tcoWrongView) = 'wrong-view') and
+    (ToolOutcomeLabel(tcoWrongView, 'open designer') = 'Wrong view: open designer'));
+  Check('kind/label: unknown-tool',
+    (ToolOutcomeKind(tcoUnknownTool) = 'unknown-tool') and
+    (ToolOutcomeLabel(tcoUnknownTool, 'x') = 'Unknown tool'));
+  Check('kind/label: denied',
+    (ToolOutcomeKind(tcoDenied) = 'denied') and
+    (ToolOutcomeLabel(tcoDenied, 'x') = 'Denied by you'));
+  Check('kind/label: tool-error',
+    (ToolOutcomeKind(tcoToolError) = 'tool-error') and
+    (ToolOutcomeLabel(tcoToolError, 'disk full') = 'Tool failed: disk full'));
+  Check('kind/label: tool-reported-error',
+    (ToolOutcomeKind(tcoToolReportedError) = 'tool-reported-error') and
+    (ToolOutcomeLabel(tcoToolReportedError, 'bad window') = 'Tool reported an error: bad window'));
+
+  // Label message truncation at 160 chars
+  LLongMsg := StringOfChar('x', 220);
+  Check('label: message cut at 160',
+    Length(ToolOutcomeLabel(tcoToolError, LLongMsg)) <= Length('Tool failed: ') + TOOL_LINE_MSG_MAX);
+
+  // Sent / returned truncation at 4000 chars
+  LLong := StringOfChar('z', 4500);
+  Check('detail: cut at 4000 with suffix',
+    (Length(TruncateToolDetail(LLong)) = TOOL_LINE_DETAIL_MAX) and
+    EndsText('... (truncated)', TruncateToolDetail(LLong)));
+
+  // JSON escaping: quotes, backslash, line breaks, <script>
+  LJson := BuildToolCallLineJson('id"1', False, 'Read\Tool',
+    '{"a":"b\\c\n<script>alert(1)</script>"}', tcoToolError, 240,
+    'line1'#13#10'line2"<script>');
+  Check('json: no raw <script> or raw line breaks',
+    (Pos('<script>', LJson) = 0) and (Pos(#10, LJson) = 0) and (Pos(#13, LJson) = 0));
+  LVal := TJSONObject.ParseJSONValue(LJson);
+  try
+    Check('json: parses cleanly', LVal is TJSONObject);
+    if LVal is TJSONObject then
+    begin
+      LObj := TJSONObject(LVal);
+      Check('json: phase=end, kind=tool-error, ms=240',
+        (LObj.GetValue<string>('phase', '') = 'end') and
+        (LObj.GetValue<string>('kind', '') = 'tool-error') and
+        (LObj.GetValue<Integer>('ms', -1) = 240) and
+        (Pos('<script>', LObj.GetValue<string>('returned', '')) > 0));
+    end;
+  finally
+    LVal.Free;
+  end;
+end;
+
+procedure Test_MCPServerToolObserver;
+var
+  LServer: TMCPServer;
+  LGateway: TFakeAddonGateway;
+  LGatewayRef: IMCPToolGateway;
+  LStartCount, LEndCount: Integer;
+  LLastCallIdStart, LLastCallIdEnd: string;
+  LLastOutcome: TMCPToolCallOutcome;
+  LRespNoObs, LRespWithObs: string;
+  LSchema: TJSONObject;
+
+  function MakeTool(const AName: string; const AIntent: TMCPToolIntent;
+    const AHandler: TMCPToolHandler): TMCPToolDescriptor;
+  begin
+    LSchema := TJSONObject.Create;
+    Result := TMCPToolDescriptor.Create(AName, AName, AName, LSchema, nil,
+      AHandler, AIntent);
+  end;
+
+begin
+  Writeln('-- Test_MCPServerToolObserver --');
+  LGateway := TFakeAddonGateway.Create;
+  LGatewayRef := LGateway;
+  LServer := TMCPServer.Create(
+    function: IMCPTransport
+    begin
+      Result := TFakeServerTransport.Create;
+    end,
+    procedure(const AProc: TThreadProcedure)
+    begin
+      AProc;
+    end,
+    '0.1.0');
+  try
+    LServer.SetToolGateway(LGatewayRef);
+    LServer.SetViewProvider(
+      function: TMCPToolIntent
+      begin
+        Result := tiCode;
+      end);
+    LServer.RegisterTool(MakeTool('OkTool', tiNeutral,
+      function(const AParams: TJSONObject; const AContext: IMCPToolContext): TMCPToolResult
+      begin
+        Result := TMCPToolResult.Text('ok-body');
+      end));
+    LServer.RegisterTool(MakeTool('DesignTool', tiDesign,
+      function(const AParams: TJSONObject; const AContext: IMCPToolContext): TMCPToolResult
+      begin
+        Result := TMCPToolResult.Text('should-not-run');
+      end));
+    LServer.RegisterTool(MakeTool('BadParamsTool', tiNeutral,
+      function(const AParams: TJSONObject; const AContext: IMCPToolContext): TMCPToolResult
+      begin
+        raise EMCPInvalidParams.Create('bad arg');
+      end));
+    LServer.RegisterTool(MakeTool('DeniedTool', tiNeutral,
+      function(const AParams: TJSONObject; const AContext: IMCPToolContext): TMCPToolResult
+      begin
+        raise EMCPUserDenied.Create('denied');
+      end));
+    LServer.RegisterTool(MakeTool('CrashTool', tiNeutral,
+      function(const AParams: TJSONObject; const AContext: IMCPToolContext): TMCPToolResult
+      begin
+        raise Exception.Create('boom');
+      end));
+
+    // Byte-identical response without vs with throwing observer
+    LRespNoObs := LServer.DispatchInspectorFrame(
+      '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"OkTool","arguments":{}}}');
+
+    LStartCount := 0;
+    LEndCount := 0;
+    LLastOutcome := tcoToolError;
+    LServer.SetToolCallObserver(
+      procedure(const ACallId: string; const AStarted: Boolean;
+        const AToolName, AArgumentsJson: string;
+        const AOutcome: TMCPToolCallOutcome; const ADurationMs: Int64;
+        const AReturnedText: string)
+      begin
+        if AStarted then
+        begin
+          Inc(LStartCount);
+          LLastCallIdStart := ACallId;
+        end
+        else
+        begin
+          Inc(LEndCount);
+          LLastCallIdEnd := ACallId;
+          LLastOutcome := AOutcome;
+        end;
+        raise Exception.Create('observer failure must be swallowed');
+      end);
+
+    LRespWithObs := LServer.DispatchInspectorFrame(
+      '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"OkTool","arguments":{}}}');
+    Check('server observer: response byte-identical with throwing observer',
+      LRespNoObs = LRespWithObs);
+    Check('server observer: OkTool start+end matching id and tcoOk',
+      (LStartCount = 1) and (LEndCount = 1) and
+      (LLastCallIdStart = LLastCallIdEnd) and (LLastOutcome = tcoOk));
+
+    LServer.DispatchInspectorFrame(
+      '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"BadParamsTool","arguments":{}}}');
+    Check('server observer: EMCPInvalidParams -> tcoBadParams',
+      LLastOutcome = tcoBadParams);
+
+    LServer.DispatchInspectorFrame(
+      '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"DesignTool","arguments":{}}}');
+    Check('server observer: EMCPWrongView -> tcoWrongView',
+      LLastOutcome = tcoWrongView);
+
+    LServer.DispatchInspectorFrame(
+      '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"NoSuchTool","arguments":{}}}');
+    Check('server observer: EMCPMethodNotFound -> tcoUnknownTool',
+      LLastOutcome = tcoUnknownTool);
+
+    LServer.DispatchInspectorFrame(
+      '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"DeniedTool","arguments":{}}}');
+    Check('server observer: EMCPUserDenied -> tcoDenied',
+      LLastOutcome = tcoDenied);
+
+    LServer.DispatchInspectorFrame(
+      '{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"CrashTool","arguments":{}}}');
+    Check('server observer: generic Exception -> tcoToolError',
+      LLastOutcome = tcoToolError);
+
+    LGateway.NextRaw := '{"content":[{"type":"text","text":"addon failed"}],"isError":true}';
+    LServer.DispatchInspectorFrame(
+      '{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"addon__act","arguments":{}}}');
+    Check('server observer: addon isError=true -> tcoToolReportedError',
+      LLastOutcome = tcoToolReportedError);
+
+    LServer.SetToolCallObserver(nil);
+  finally
+    LServer.Free;
+  end;
+end;
+
 begin
   try
     Writeln('=== Aefos pure-logic headless tests ===');
@@ -6310,6 +6586,8 @@ begin
     Test_CliHarness;
     Test_VisualSession;
     Test_FormChanges;
+    Test_ToolCallLine;
+    Test_MCPServerToolObserver;
     Test_ConfigUnknownKeysSurvive;
     Test_TerminalCellScalar;
     Test_DfmEnumerateAll;

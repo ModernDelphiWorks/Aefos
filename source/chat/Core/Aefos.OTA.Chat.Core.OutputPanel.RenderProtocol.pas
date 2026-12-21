@@ -98,6 +98,8 @@ type
     class function FormChangesScript(const APayloadJson: string): string; static;
     class function FormChangesImageScript(const AImageId,
       ADataUri: string): string; static;
+    { Tool-call line: compact one-line status per MCP tool call. }
+    class function ToolLineScript(const APayloadJson: string): string; static;
   end;
 
 type
@@ -154,6 +156,12 @@ class function TRenderProtocol.FormChangesScript(
   const APayloadJson: string): string;
 begin
   Result := 'window.dsFormChanges && window.dsFormChanges(' + JSEncode(APayloadJson) + ');';
+end;
+
+class function TRenderProtocol.ToolLineScript(
+  const APayloadJson: string): string;
+begin
+  Result := 'window.dsToolLine && window.dsToolLine(' + JSEncode(APayloadJson) + ');';
 end;
 
 class function TPanelTheme.Dark: TPanelTheme;

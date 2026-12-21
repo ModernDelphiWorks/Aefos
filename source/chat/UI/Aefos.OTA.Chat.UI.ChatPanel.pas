@@ -2261,6 +2261,11 @@ begin
   if AMessage.StartsWith('shell-error:') then
   begin
     OutputDebugString(PChar('[Aefos] chat ' + AMessage));
+    if AMessage.StartsWith('shell-error:form-changes:') then
+    begin
+      _DbgLog('[Aefos] chat ' + AMessage);
+      Exit;
+    end;
     if Assigned(FController) then
       FController.ReloadShellOnce(_BuildPanelTheme);
     Exit;

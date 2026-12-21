@@ -4120,7 +4120,9 @@ const
     'window.chrome.webview.postMessage("shell-error:" + msg); }catch(e){}' + sLineBreak +
     '  }' + sLineBreak +
     '  window.addEventListener("error", function(ev){ ' +
-    'dsShellError("js: " + (ev && ev.message ? ev.message : "unknown")); });' + sLineBreak +
+    'var m = (ev && ev.message) ? String(ev.message) : "unknown"; ' +
+    'if(m.indexOf("ResizeObserver loop") === 0) return; ' +
+    'dsShellError("js: " + m); });' + sLineBreak +
     '  if(!(window.marked && window.marked.parse)){ dsShellError("marked-missing"); }' + sLineBreak +
     '  function dsHideEmpty(){' + sLineBreak +
     '    var e = document.getElementById("ds-empty");' + sLineBreak +
@@ -4555,19 +4557,25 @@ const
     '      ''<span class="vs-title">Visual scanner</span>'' +' + sLineBreak +
     '      ''<span class="vs-status">'' + _vsEsc(p.status) + ''</span></div>'' +' + sLineBreak +
     '      ''<ul class="vs-steps">'' + steps + ''</ul>'' + detail + cmp;' + sLineBreak +
-    '    try { window.scrollTo(0, document.body.scrollHeight); } catch(e){}' + sLineBreak +
+    '      try { window.scrollTo(0, document.body.scrollHeight); } catch(e){}' + sLineBreak +
     '  };' + sLineBreak +
     '  /* Form Changes card (stage 1: capture, list, slider). */' + sLineBreak +
     '  var _fcImages = {}, _fcImageOrder = [], _FC_IMAGE_MAX = 24;' + sLineBreak +
     '  function _fcEsc(s){ return String(s == null ? "" : s)' + sLineBreak +
     '    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")' + sLineBreak +
     '    .replace(/"/g, "&quot;").replace(/''/g, "&#39;"); }' + sLineBreak +
+    '  function _fcErr(e){' + sLineBreak +
+    '    try{ if(window.chrome && window.chrome.webview)' + sLineBreak +
+    '      window.chrome.webview.postMessage("shell-error:form-changes: " + (e && e.message ? e.message : String(e))); }catch(err){}' + sLineBreak +
+    '  }' + sLineBreak +
     '  window.dsFormChangesImage = function(id, dataUri){' + sLineBreak +
-    '    if (!id || !dataUri || _fcImages[id]) return;' + sLineBreak +
-    '    _fcImages[id] = dataUri;' + sLineBreak +
-    '    _fcImageOrder.push(id);' + sLineBreak +
-    '    while (_fcImageOrder.length > _FC_IMAGE_MAX)' + sLineBreak +
-    '      delete _fcImages[_fcImageOrder.shift()];' + sLineBreak +
+    '    try{' + sLineBreak +
+    '      if (!id || !dataUri || _fcImages[id]) return;' + sLineBreak +
+    '      _fcImages[id] = dataUri;' + sLineBreak +
+    '      _fcImageOrder.push(id);' + sLineBreak +
+    '      while (_fcImageOrder.length > _FC_IMAGE_MAX)' + sLineBreak +
+    '        delete _fcImages[_fcImageOrder.shift()];' + sLineBreak +
+    '    }catch(e){ _fcErr(e); }' + sLineBreak +
     '  };' + sLineBreak +
     '  function _fcDescribeChange(c){' + sLineBreak +
     '    var k = c.kind || "";' + sLineBreak +
@@ -4580,9 +4588,9 @@ const
     '    return _fcEsc(c.label) + '': <del>'' + _fcEsc(c.before) + ''</del> \u2192 <ins>'' + _fcEsc(c.after) + ''</ins>'';' + sLineBreak +
     '  }' + sLineBreak +
     '  window.dsFormChanges = function(payload){' + sLineBreak +
-    '    var p; try { p = (typeof payload === "string") ? JSON.parse(payload) : payload; }' + sLineBreak +
-    '    catch(e){ return; }' + sLineBreak +
-    '    if (!p || !p.id) return;' + sLineBreak +
+    '    try{' + sLineBreak +
+    '      var p = (typeof payload === "string") ? JSON.parse(payload) : payload;' + sLineBreak +
+    '      if (!p || !p.id) return;' + sLineBreak +
     '    var cid = "fc-" + p.id, el = document.getElementById(cid);' + sLineBreak +
     '    if (!el){' + sLineBreak +
     '      el = document.createElement("div");' + sLineBreak +
@@ -4646,13 +4654,14 @@ const
     '      var imgA = el.querySelector(".fc-after img");' + sLineBreak +
     '      var btnB = el.querySelector(".fc-btn-b");' + sLineBreak +
     '      var btnA = el.querySelector(".fc-btn-a");' + sLineBreak +
-    '      var xVal = 50;' + sLineBreak +
+    '      var xVal = 50, lastW = 0, rafId = 0;' + sLineBreak +
     '      function setX(v){' + sLineBreak +
     '        xVal = Math.max(0, Math.min(100, v));' + sLineBreak +
     '        stage.style.setProperty("--x", xVal + "%");' + sLineBreak +
     '        rng.value = xVal;' + sLineBreak +
     '      }' + sLineBreak +
     '      function fit(){' + sLineBreak +
+    '        lastW = el.clientWidth || 0;' + sLineBreak +
     '        var bw = imgB.naturalWidth || 0, bh = imgB.naturalHeight || 0;' + sLineBreak +
     '        var aw = imgA.naturalWidth || 0, ah = imgA.naturalHeight || 0;' + sLineBreak +
     '        var mw = Math.max(bw, aw, 1), mh = Math.max(bh, ah, 1);' + sLineBreak +
@@ -4680,9 +4689,14 @@ const
     '      if (btnB) btnB.addEventListener("click", function(){ glide(100); });' + sLineBreak +
     '      if (btnA) btnA.addEventListener("click", function(){ glide(0); });' + sLineBreak +
     '      setX(50); fit();' + sLineBreak +
-    '      if (window.ResizeObserver){ try { new ResizeObserver(fit).observe(stage); } catch(e){} }' + sLineBreak +
+    '      if (window.ResizeObserver){ try { new ResizeObserver(function(){' + sLineBreak +
+    '        var w = el.clientWidth || 0; if (w === lastW) return;' + sLineBreak +
+    '        if (rafId) cancelAnimationFrame(rafId);' + sLineBreak +
+    '        rafId = requestAnimationFrame(function(){ rafId = 0; fit(); });' + sLineBreak +
+    '      }).observe(el); } catch(e){} }' + sLineBreak +
     '    }' + sLineBreak +
-    '    try { window.scrollTo(0, document.body.scrollHeight); } catch(e){}' + sLineBreak +
+    '      try { window.scrollTo(0, document.body.scrollHeight); } catch(e){}' + sLineBreak +
+    '    }catch(e){ _fcErr(e); }' + sLineBreak +
     '  };' + sLineBreak +
     '})();' + sLineBreak +
     '</script>' + sLineBreak +

@@ -2890,6 +2890,10 @@ begin
     procedure(const AImageId, ADataUri: string)
     begin
       try
+        TAefosFormChangesAdapter.Trace(Format(
+          'Panel push image: id="%s" panelAssigned=%s shuttingDown=%s',
+          [AImageId, BoolToStr(Assigned(GChatPanel), True),
+           BoolToStr(GChatPanelShuttingDown, True)]));
         if Assigned(GChatPanel) and not GChatPanelShuttingDown then
           GChatPanel.EnqueueFormChangesImage(AImageId, ADataUri);
       except
@@ -2899,6 +2903,10 @@ begin
     procedure(const APayloadJson: string)
     begin
       try
+        TAefosFormChangesAdapter.Trace(Format(
+          'Panel push payload: len=%d panelAssigned=%s shuttingDown=%s',
+          [Length(APayloadJson), BoolToStr(Assigned(GChatPanel), True),
+           BoolToStr(GChatPanelShuttingDown, True)]));
         if Assigned(GChatPanel) and not GChatPanelShuttingDown then
           GChatPanel.EnqueueFormChangesPayload(APayloadJson);
       except

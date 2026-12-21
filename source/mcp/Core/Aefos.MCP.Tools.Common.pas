@@ -73,8 +73,9 @@ end;
 class function TMCPConsentToken.Token(const ADecision: TMCPConsentDecision): string;
 begin
   case ADecision of
-    cdAllowOnce:    Result := 'once';
-    cdAllowSession: Result := 'session';
+    cdAllowOnce:              Result := 'once';
+    cdAllowSession:           Result := 'session';
+    cdAllowSessionRemembered: Result := 'session-remembered';
   else
     Result := 'denied';
   end;

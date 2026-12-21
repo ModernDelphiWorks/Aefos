@@ -121,7 +121,7 @@ begin
   // every call prompts the maintainer. Low-risk tools follow the
   // session-wide grant.
   if SameText(ARisk, 'low') and FConsent.IsSessionAllowed(AToolName) then
-    Exit(cdAllowSession);
+    Exit(cdAllowSessionRemembered);
   LDecision := cdDenied;
   AContext.MarshalToMainThread(
     procedure

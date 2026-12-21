@@ -170,9 +170,10 @@ type
   // User decision returned by the destructive-action confirmation modal
   // (ADR-064). Drives the session-scoped per-tool consent gate.
   TMCPConsentDecision = (
-    cdAllowOnce,     // proceed once; record no session grant
-    cdAllowSession,  // proceed and grant the tool for the rest of the session
-    cdDenied         // refuse the action (also the safe default on dismissal)
+    cdAllowOnce,              // proceed once; record no session grant
+    cdAllowSession,           // proceed and grant the tool's kind for this session
+    cdDenied,                 // refuse the action (also the safe default on dismissal)
+    cdAllowSessionRemembered  // skipped modal because a session grant already existed
   );
 
   // Decoupled consent UI (ADR-064/216; Dependency Inversion). The workspace

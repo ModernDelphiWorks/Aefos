@@ -26,6 +26,7 @@ uses
   Aefos.OTA.Chat.UI.OutputPanel.Edge, // TInspectorEvalProc (IOutputPanelInspector contract)
   Aefos.WebView.Types,
   Aefos.WebView.Control,
+  Aefos.MCP.ConsentView,
   Aefos.OTA.Chat.Core.OutputPanel.RenderProtocol;
 
 type
@@ -685,6 +686,8 @@ begin
     LObj.AddPair('tool', AToolName);
     LObj.AddPair('summary', ASummary);
     LObj.AddPair('detail', ADetail);
+    LObj.AddPair('allowSession',
+      TAefosConsentModel.ForTool(AToolName, ASummary).AllowSession);
     FBrowser.ExecuteScript('window.dsShowPermission(' + LObj.ToString + ');');
   finally
     LObj.Free;

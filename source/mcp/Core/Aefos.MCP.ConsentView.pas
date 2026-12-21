@@ -98,8 +98,13 @@ type
 
 implementation
 
+uses
+  Aefos.MCP.Consent;
+
 class function TAefosConsentModel.ForTool(const AToolName,
   ASummary: string): TAefosConsentView;
+var
+  LKind: string;
 begin
   // Verbatim from the card. Do not "improve" these strings here -- the point of
   // the model is that three surfaces say the same thing.
@@ -113,7 +118,13 @@ begin
   Result.FootHint := 'Safe default: Deny.';
   Result.Note := '';
   Result.Deny := 'Deny';
-  Result.AllowSession := 'Allow for this session';
+  LKind := MCPConsentKind(AToolName);
+  if LKind = CONSENT_KIND_FORM_DESIGN then
+    Result.AllowSession := 'Allow form design for this session'
+  else if LKind = CONSENT_KIND_CODE_EDIT then
+    Result.AllowSession := 'Allow code edits for this session'
+  else
+    Result.AllowSession := 'Allow for this session';
   Result.AllowOnce := 'Allow once';
 end;
 

@@ -187,6 +187,17 @@ resources too.** Refused static or template resource reads return `-32002`
 
 ### Fixed
 
+- **MCP consent ("Allow for this session")**: grouped session grants by kind in
+  `Aefos.MCP.Consent` (`'form-design'` for live Form Designer tools and
+  `'code-edit'` for buffer-only code edits) while keeping file-destructive
+  tools (`OverwriteFile`, `DeleteUnit`, `SetDFMContent`, renames, etc.) keyed
+  by exact tool name; wired a single shared `TMCPConsentRegistry` across all
+  registrars in `Aefos.OTA.Chat.Register._BuildInspectorMcpServer`; added
+  distinct `'session'` vs `'session-remembered'` audit tokens; and updated
+  `TAefosConsentModel.ForTool` / the chat consent card to label the session
+  button with the covered kind (`Allow form design for this session` /
+  `Allow code edits for this session`).
+
 - Components Suite: **chunked request bodies (`Transfer-Encoding: chunked`, RFC 9112 §7.1)
   in the embedded MCP HTTP server**. Added `TAefosMCPChunkedDecoder` and `408`/`501`
   status texts in `Aefos.Comp.MCP.Http.Dispatch`; updated `TAefosMCPHttpTransport`

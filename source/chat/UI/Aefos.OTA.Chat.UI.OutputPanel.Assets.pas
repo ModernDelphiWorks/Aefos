@@ -131,6 +131,7 @@ const
     '  var toolEl = document.getElementById("ds-perm-tool");' + sLineBreak +
     '  var whatEl = document.getElementById("ds-perm-what");' + sLineBreak +
     '  var detEl = document.getElementById("ds-perm-detail");' + sLineBreak +
+    '  var sesEl = document.getElementById("ds-perm-session");' + sLineBreak +
     '  function post(msg){ try{ if(window.chrome && window.chrome.webview){ ' +
     'window.chrome.webview.postMessage(msg); } }catch(e){} }' + sLineBreak +
     '  window.dsShowPermission = function(d){' + sLineBreak +
@@ -138,6 +139,7 @@ const
     '    if(toolEl){ toolEl.textContent = d.tool || "?"; }' + sLineBreak +
     '    if(whatEl){ whatEl.textContent = d.summary || ""; }' + sLineBreak +
     '    if(detEl){ detEl.textContent = d.detail || ""; }' + sLineBreak +
+    '    if(sesEl){ sesEl.textContent = d.allowSession || "Allow for this session"; }' + sLineBreak +
     '    if(bd){ bd.style.display = ""; }' + sLineBreak +
     '  };' + sLineBreak +
     '  window.dsHidePermission = function(){ if(bd){ bd.style.display = "none"; } };' + sLineBreak +

@@ -134,7 +134,7 @@ var
   LDecision: TMCPConsentDecision;
 begin
   if SameText(ARisk, 'low') and FConsent.IsSessionAllowed(AToolName) then
-    Exit(cdAllowSession);
+    Exit(cdAllowSessionRemembered);
   LDecision := cdDenied;
   AContext.MarshalToMainThread(
     procedure

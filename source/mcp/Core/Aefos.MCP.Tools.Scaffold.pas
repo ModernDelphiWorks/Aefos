@@ -171,7 +171,7 @@ var
   LDecision: TMCPConsentDecision;
 begin
   if Assigned(FConsent) and FConsent.IsSessionAllowed(AToolName) then
-    Exit(cdAllowSession);
+    Exit(cdAllowSessionRemembered);
   LDecision := cdDenied;
   AContext.MarshalToMainThread(
     procedure

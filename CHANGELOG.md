@@ -42,6 +42,11 @@ resources too.** Refused static or template resource reads return `-32002`
 
 ### Added
 
+- Chat Panel: **Form changes card (stage 1)** (`Aefos.Chat.Core.FormChanges`,
+  `Aefos.OTA.Chat.Adapter.FormChanges`, `THarnessView.SetBeforeDesignMutation`)
+  capturing before/after DFM diffs and VCL form screenshots per chat turn with
+  interactive Before/After divider, change list, and collapsible `.dfm` lines.
+
 - Components Suite: **Usage metrics & Prometheus endpoint** (`Aefos.Comp.MCP.Metrics`,
   `TAefosMCPMetrics`, `TAefosMCPServer.MetricsEnabled`/`Metrics`/`MetricsPath`/`MetricsToken`)
   with bounded-memory counters, duration histogram, Bearer-protected `/metrics` (`0.0.4`),

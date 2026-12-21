@@ -750,6 +750,10 @@ begin
         LReason := LGuard;
         Exit; // refused BEFORE the write — nothing mutated
       end;
+      if Assigned(LModule) then
+        THarnessView.NotifyBeforeDesignMutation(LModule.FileName, nil)
+      else
+        THarnessView.NotifyBeforeDesignMutation(ChangeFileExt(LDfmPath, '.pas'), nil);
       try
         TFile.WriteAllText(LDfmPath, ADFMSource, TEncoding.UTF8);
         // Silent reload so an open designer/text view re-renders the new DFM
@@ -1197,54 +1201,28 @@ begin
     procedure(const Ctx: ILiveFormContext)
     var
       LForm: TComponent;
-      LBmp: TBitmap;
-      LPng: TPngImage;
-      LStream: TMemoryStream;
       LBytes: TBytes;
+      LCapReason: string;
       LDir, LFile: string;
     begin
       LForm := Ctx.Form;
-      if not (LForm is TCustomForm) then
+      if not TFacadeShared.TryCaptureFormPng(LForm, LBytes, LCapReason) then
       begin
-        Ctx.Fail('capture-unsupported: only VCL forms can be captured as an image');
+        Ctx.Fail(LCapReason);
         Exit;
       end;
-      LBmp := TCustomForm(LForm).GetFormImage;
+      LB64 := TNetEncoding.Base64.EncodeBytesToString(LBytes);
+      // Also persist the PNG so a human can open it (visual audit trail).
+      // Named by the form so re-captures overwrite rather than pile up.
+      LDir := TPath.Combine(TPath.GetTempPath, 'Aefos' + PathDelim + 'captures');
       try
-        LPng := TPngImage.Create;
-        try
-          LPng.Assign(LBmp);
-          LStream := TMemoryStream.Create;
-          try
-            LPng.SaveToStream(LStream);
-            SetLength(LBytes, LStream.Size);
-            if LStream.Size > 0 then
-            begin
-              LStream.Position := 0;
-              LStream.ReadBuffer(LBytes[0], LStream.Size);
-            end;
-            LB64 := TNetEncoding.Base64.EncodeBytesToString(LBytes);
-            // Also persist the PNG so a human can open it (visual audit trail).
-            // Named by the form so re-captures overwrite rather than pile up.
-            LDir := TPath.Combine(TPath.GetTempPath, 'Aefos' + PathDelim + 'captures');
-            try
-              TDirectory.CreateDirectory(LDir);
-              LFile := TPath.Combine(LDir, LForm.Name + '.png');
-              LStream.Position := 0;
-              LStream.SaveToFile(LFile);
-              LPath := LFile;
-            except
-              // Disk write is best-effort; the base64 (agent vision) still returns.
-              LPath := '';
-            end;
-          finally
-            LStream.Free;
-          end;
-        finally
-          LPng.Free;
-        end;
-      finally
-        LBmp.Free;
+        TDirectory.CreateDirectory(LDir);
+        LFile := TPath.Combine(LDir, LForm.Name + '.png');
+        TFile.WriteAllBytes(LFile, LBytes);
+        LPath := LFile;
+      except
+        // Disk write is best-effort; the base64 (agent vision) still returns.
+        LPath := '';
       end;
     end,
     LChanged, AReason);

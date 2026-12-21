@@ -47,6 +47,7 @@ uses
   // Visual Scanner stage 1: the pure session state machine. Kept honest HERE so
   // no UI can animate a step that never happened.
   Aefos.Chat.Core.VisualSession,
+  Aefos.Chat.Core.FormChanges,
   Aefos.Chat.Core.VisualBroadcast,
   Aefos.Chat.Core.VisualToolMap,
   Aefos.Chat.Core.VisualReporter,
@@ -5892,11 +5893,297 @@ begin
     Pos('pas-lfm-desync', LPrompt) > 0);
 end;
 
+procedure Test_FormChanges;
+var
+  LP: TDfmParseResult;
+  LD: TFormDiffResult;
+  LT: TAefosFormChangesTurn;
+  LBeforeDfm, LAfterDfm, LJson, LLongVal, LManyB, LManyA: string;
+  LI: Integer;
+  LVal: TJSONValue;
+  LObj: TJSONObject;
+begin
+  Writeln('-- Aefos.Chat.Core.FormChanges (DFM parser, diff, turn, JSON) --');
+
+  // Parser: nesting, collections, binary, lists, multi-line strings, "object" in string
+  LBeforeDfm :=
+    'object MainForm: TMainForm' + sLineBreak +
+    '  Caption = ''An object inside a string''' + sLineBreak +
+    '  Hint = ''Line1 '' +' + sLineBreak +
+    '    ''Line2''' + sLineBreak +
+    '  Icon.Data = {' + sLineBreak +
+    '    00010203' + sLineBreak +
+    '  }' + sLineBreak +
+    '  inherited Panel1: TPanel' + sLineBreak +
+    '    Left = 10' + sLineBreak +
+    '    Top = 20' + sLineBreak +
+    '    inline Frame1: TFrame1' + sLineBreak +
+    '      Columns = <' + sLineBreak +
+    '        item' + sLineBreak +
+    '          Title.Caption = ''Col1''' + sLineBreak +
+    '        end>' + sLineBreak +
+    '      Items.Strings = (' + sLineBreak +
+    '        ''object Fake: TFake''' + sLineBreak +
+    '        ''Two'')' + sLineBreak +
+    '    end' + sLineBreak +
+    '  end' + sLineBreak +
+    'end';
+  LP := ParseTextDfm(LBeforeDfm);
+  Check('parser: valid nested DFM parses Ok', LP.Ok and (Length(LP.Components) = 3));
+  Check('parser: root has no parent', LP.Components[0].ParentName = '');
+  Check('parser: inherited child has parent MainForm',
+    (LP.Components[1].Name = 'Panel1') and (LP.Components[1].ParentName = 'MainForm'));
+  Check('parser: inline grandchild has parent Panel1',
+    (LP.Components[2].Name = 'Frame1') and (LP.Components[2].ParentName = 'Panel1'));
+  Check('parser: empty input -> not Ok', not ParseTextDfm('').Ok);
+  Check('parser: malformed unclosed object -> not comparable',
+    (not ParseTextDfm('object Foo: TFoo' + sLineBreak + '  Caption = ''x''').Ok) and
+    (ParseTextDfm('object Foo: TFoo').Reason = 'not comparable'));
+  LP := ParseTextDfm('object F: TF' + sLineBreak + 'end' + sLineBreak + 'end');
+  Check('parser: surplus end line -> not Ok', not LP.Ok);
+
+  // Diff: identical -> 0 entries
+  LD := DiffTextDfms(LBeforeDfm, LBeforeDfm);
+  Check('diff: identical DFMs -> 0 entries', LD.Comparable and (LD.TotalCount = 0));
+
+  // Diff: added, removed, class changed, parent changed, prop added/removed/changed, geometry grouping
+  LLongVal := '''' + StringOfChar('A', 80) + '''';
+  LAfterDfm :=
+    'object MainForm: TMainForm' + sLineBreak +
+    '  Caption = ''<script>alert("x")</script>''' + sLineBreak +
+    '  Hint = ''SingleLine''' + sLineBreak +
+    '  Tag = 42' + sLineBreak +
+    '  Icon.Data = {' + sLineBreak +
+    '    FFFEFDFC' + sLineBreak +
+    '  }' + sLineBreak +
+    '  object Panel1: TPanelEx' + sLineBreak +
+    '    Left = 50' + sLineBreak +
+    '    Top = 20' + sLineBreak +
+    '    Width = 200' + sLineBreak +
+    '  end' + sLineBreak +
+    '  object NewBtn: TButton' + sLineBreak +
+    '    Caption = ' + LLongVal + sLineBreak +
+    '  end' + sLineBreak +
+    'end';
+  LD := DiffTextDfms(LBeforeDfm, LAfterDfm);
+  Check('diff: comparable with changes', LD.Comparable and (LD.TotalCount > 0));
+  Check('diff: geometry Left+Width grouped into one entry on Panel1',
+    (function: Boolean
+     var K, GeomCnt: Integer;
+     begin
+       GeomCnt := 0;
+       for K := 0 to High(LD.Entries) do
+         if (LD.Entries[K].ComponentName = 'Panel1')
+           and (LD.Entries[K].Kind = fckGeometryChanged) then
+           Inc(GeomCnt);
+       Result := GeomCnt = 1;
+     end)());
+  Check('diff: opaque binary/multiline says changed without dumping hex',
+    (function: Boolean
+     var K: Integer;
+     begin
+       Result := False;
+       for K := 0 to High(LD.Entries) do
+         if (LD.Entries[K].LabelText = 'Icon.Data') and LD.Entries[K].IsOpaque
+           and (Pos('FFFE', LD.Entries[K].AfterValue) = 0) then
+           Exit(True);
+     end)());
+  // Opaque added / changed / removed for {binary}, (list), <collection>, multiline
+  Check('diff: removed component Frame1 is last',
+    (Length(LD.Entries) > 0) and
+    (LD.Entries[High(LD.Entries)].ComponentName = 'Frame1') and
+    (LD.Entries[High(LD.Entries)].Kind = fckRemoved));
+
+  // Diff: changed 80-char Caption truncated to 60 ending '...'
+  LD := DiffTextDfms(
+    'object F: TF' + sLineBreak +
+    '  object Button1: TButton' + sLineBreak +
+    '    Caption = ''Short''' + sLineBreak +
+    '  end' + sLineBreak +
+    'end',
+    'object F: TF' + sLineBreak +
+    '  object Button1: TButton' + sLineBreak +
+    '    Caption = ' + LLongVal + sLineBreak +
+    '  end' + sLineBreak +
+    'end');
+  Check('diff: changed 80-char Caption -> AfterValue length 60 ending ...',
+    LD.Comparable and (Length(LD.Entries) = 1) and
+    (LD.Entries[0].ComponentName = 'Button1') and
+    (LD.Entries[0].Kind = fckPropChanged) and
+    (LD.Entries[0].LabelText = 'Caption') and
+    (Length(LD.Entries[0].AfterValue) = 60) and
+    (Copy(LD.Entries[0].AfterValue, 58, 3) = '...'));
+
+  // Diff: class change Button1: TButton -> TBitBtn
+  LD := DiffTextDfms(
+    'object F: TF' + sLineBreak +
+    '  object Button1: TButton' + sLineBreak +
+    '  end' + sLineBreak +
+    'end',
+    'object F: TF' + sLineBreak +
+    '  object Button1: TBitBtn' + sLineBreak +
+    '  end' + sLineBreak +
+    'end');
+  Check('diff: Button1 TButton -> TBitBtn gives one fckClassChanged',
+    LD.Comparable and (Length(LD.Entries) = 1) and
+    (LD.Entries[0].ComponentName = 'Button1') and
+    (LD.Entries[0].Kind = fckClassChanged) and
+    (LD.Entries[0].BeforeValue = 'TButton') and
+    (LD.Entries[0].AfterValue = 'TBitBtn'));
+
+  // Diff: parent change Edit1 moved from Panel1 to Panel2
+  LD := DiffTextDfms(
+    'object F: TF' + sLineBreak +
+    '  object Panel1: TPanel' + sLineBreak +
+    '    object Edit1: TEdit' + sLineBreak +
+    '    end' + sLineBreak +
+    '  end' + sLineBreak +
+    '  object Panel2: TPanel' + sLineBreak +
+    '  end' + sLineBreak +
+    'end',
+    'object F: TF' + sLineBreak +
+    '  object Panel1: TPanel' + sLineBreak +
+    '  end' + sLineBreak +
+    '  object Panel2: TPanel' + sLineBreak +
+    '    object Edit1: TEdit' + sLineBreak +
+    '    end' + sLineBreak +
+    '  end' + sLineBreak +
+    'end');
+  Check('diff: Edit1 moved Panel1 -> Panel2 gives fckParentChanged',
+    LD.Comparable and (Length(LD.Entries) = 1) and
+    (LD.Entries[0].ComponentName = 'Edit1') and
+    (LD.Entries[0].Kind = fckParentChanged) and
+    (LD.Entries[0].BeforeValue = 'Panel1') and
+    (LD.Entries[0].AfterValue = 'Panel2'));
+  LD := DiffTextDfms(
+    'object F: TF' + sLineBreak +
+    '  OldBin = {AABB}' + sLineBreak +
+    '  OldList = (' + sLineBreak +
+    '    ''a'')' + sLineBreak +
+    '  OldCol = <' + sLineBreak +
+    '    item' + sLineBreak +
+    '    end>' + sLineBreak +
+    '  OldMulti = ''m1 '' +' + sLineBreak +
+    '    ''m2''' + sLineBreak +
+    '  ChgList = (' + sLineBreak +
+    '    ''x'')' + sLineBreak +
+    '  ChgCol = <' + sLineBreak +
+    '    item' + sLineBreak +
+    '      A = 1' + sLineBreak +
+    '    end>' + sLineBreak +
+    'end',
+    'object F: TF' + sLineBreak +
+    '  NewBin = {CCDD}' + sLineBreak +
+    '  NewList = (' + sLineBreak +
+    '    ''b'')' + sLineBreak +
+    '  NewCol = <' + sLineBreak +
+    '    item' + sLineBreak +
+    '    end>' + sLineBreak +
+    '  NewMulti = ''n1 '' +' + sLineBreak +
+    '    ''n2''' + sLineBreak +
+    '  ChgList = (' + sLineBreak +
+    '    ''y'')' + sLineBreak +
+    '  ChgCol = <' + sLineBreak +
+    '    item' + sLineBreak +
+    '      A = 2' + sLineBreak +
+    '    end>' + sLineBreak +
+    'end');
+  Check('diff: opaque added/changed/removed hide content and mark IsOpaque',
+    (function: Boolean
+     var K, Seen: Integer;
+     begin
+       Seen := 0;
+       for K := 0 to High(LD.Entries) do
+       begin
+         if not LD.Entries[K].IsOpaque then
+           Exit(False);
+         if (Pos('AABB', LD.Entries[K].BeforeValue) > 0) or
+            (Pos('CCDD', LD.Entries[K].AfterValue) > 0) or
+            (Pos('m1', LD.Entries[K].BeforeValue) > 0) or
+            (Pos('n1', LD.Entries[K].AfterValue) > 0) then
+           Exit(False);
+         if (LD.Entries[K].Kind = fckPropRemoved) and
+            (LD.Entries[K].BeforeValue <> 'changed') then
+           Exit(False);
+         if (LD.Entries[K].Kind in [fckPropAdded, fckPropChanged]) and
+            (LD.Entries[K].AfterValue <> 'changed') then
+           Exit(False);
+         Inc(Seen);
+       end;
+       Result := Seen = 10;
+     end)());
+
+  // Diff: cap at 200 entries + MoreCount
+  LManyB := 'object F: TF' + sLineBreak;
+  LManyA := 'object F: TF' + sLineBreak;
+  for LI := 1 to 210 do
+  begin
+    LManyB := LManyB + '  object B' + IntToStr(LI) + ': TButton' + sLineBreak + '  end' + sLineBreak;
+    LManyA := LManyA + '  object A' + IntToStr(LI) + ': TButton' + sLineBreak + '  end' + sLineBreak;
+  end;
+  LManyB := LManyB + 'end';
+  LManyA := LManyA + 'end';
+  LD := DiffTextDfms(LManyB, LManyA);
+  Check('diff: entries capped at 200 with MoreCount > 0',
+    (Length(LD.Entries) = 200) and (LD.TotalCount = 420) and (LD.MoreCount = 220));
+
+  // Turn + JSON escaping
+  Check('json: JsonEscapeString escapes #10 as \n',
+    JsonEscapeString('a'#10'b') = 'a\nb');
+  LT := TAefosFormChangesTurn.Create;
+  try
+    Check('turn: finish without begin -> empty',
+      LT.Finish('u1.pas', LAfterDfm, 'img2') = '');
+    LT.BeginTurn;
+    Check('turn: HasNote false before NoteBefore', not LT.HasNote('u1.pas'));
+    LT.NoteBefore('u1.pas', 'Main"Form\1', LBeforeDfm, 'img1');
+    Check('turn: HasNote true after NoteBefore', LT.HasNote('u1.pas'));
+    LT.NoteBefore('u1.pas', 'IgnoredSecond', LAfterDfm, 'imgX');
+    Check('turn: HasNote true after two NoteBefore; first DFM kept',
+      LT.HasNote('u1.pas'));
+    LT.NoteBefore('u2.pas', 'OtherForm', LBeforeDfm, 'imgA');
+    Check('turn: two forms tracked', Length(LT.Forms) = 2);
+    // Equal image IDs -> pictureState=unchanged, before/after empty, changes kept
+    LJson := LT.Finish('u1.pas', LAfterDfm, 'img1');
+    Check('turn: non-empty JSON emitted', LJson <> '');
+    LVal := TJSONObject.ParseJSONValue(LJson);
+    try
+      Check('turn: JSON parses cleanly even with quotes/backslash/<script>',
+        LVal is TJSONObject);
+      if LVal is TJSONObject then
+      begin
+        LObj := TJSONObject(LVal);
+        Check('turn: first note title won',
+          LObj.GetValue<string>('title', '') = 'Main"Form\1');
+        Check('turn: equal image ids -> empty before/after',
+          (LObj.GetValue<string>('before', 'x') = '') and
+          (LObj.GetValue<string>('after', 'x') = '') and
+          (LObj.GetValue<string>('pictureState', '') = 'unchanged'));
+        Check('turn: changes array present',
+          LObj.GetValue<Integer>('count', 0) > 0);
+      end;
+    finally
+      LVal.Free;
+    end;
+    Check('turn: identical form u2 -> empty JSON',
+      LT.Finish('u2.pas', LBeforeDfm, 'imgB') = '');
+    LT.NoteBefore('u3.pas', 'Cap'#10'Title',
+      'object F: TF' + sLineBreak + '  Caption = ''One''' + sLineBreak + 'end', 'imgC');
+    LJson := LT.Finish('u3.pas',
+      'object F: TF' + sLineBreak + '  Caption = ''Line1' + #10 + 'Line2''' + sLineBreak + 'end', 'imgC');
+    Check('turn: Finish payload for Caption with line break holds no #10/#13',
+      (LJson <> '') and (Pos(#10, LJson) = 0) and (Pos(#13, LJson) = 0));
+  finally
+    LT.Free;
+  end;
+end;
+
 begin
   try
     Writeln('=== Aefos pure-logic headless tests ===');
     Test_CliHarness;
     Test_VisualSession;
+    Test_FormChanges;
     Test_ConfigUnknownKeysSurvive;
     Test_TerminalCellScalar;
     Test_DfmEnumerateAll;

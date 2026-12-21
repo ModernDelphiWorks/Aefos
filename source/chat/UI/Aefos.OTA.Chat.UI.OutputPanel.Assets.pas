@@ -764,7 +764,76 @@ const
     '   vs-off does not mean finished: it means no step is spinning RIGHT NOW.' + sLineBreak +
     '   A live session between two steps landed there and lost its scan line,' + sLineBreak +
     '   which read as the whole frame having vanished. Two places deciding the' + sLineBreak +
-    '   same thing is how they end up disagreeing. */' + sLineBreak;
+    '   same thing is how they end up disagreeing. */' + sLineBreak +
+    '/* ---- Form Changes card (stage 1: capture, list, slider) ---------------- */' + sLineBreak +
+    '.fc { border: 1px solid var(--ds-border); border-radius: 12px;' + sLineBreak +
+    '  background: var(--ds-code-bg, rgba(127,127,127,0.08)); margin: 10px 0 14px;' + sLineBreak +
+    '  overflow: hidden; }' + sLineBreak +
+    '.fc-head { display: flex; flex-wrap: wrap; gap: 4px 10px;' + sLineBreak +
+    '  align-items: baseline; padding: 12px 14px; }' + sLineBreak +
+    '.fc-head b { font-size: 14.5px; color: var(--ds-fg); }' + sLineBreak +
+    '.fc-head span { color: var(--ds-secondary); font-size: 12.5px; margin-left: auto; }' + sLineBreak +
+    '.fc-stage { position: relative; margin: 0 14px; border: 1px solid var(--ds-border);' + sLineBreak +
+    '  border-radius: 8px; overflow: hidden;' + sLineBreak +
+    '  background: repeating-linear-gradient(45deg, rgba(139,145,155,0.14) 0 6px,' + sLineBreak +
+    '    rgba(139,145,155,0.26) 6px 12px);' + sLineBreak +
+    '  touch-action: pan-y; cursor: ew-resize; user-select: none; }' + sLineBreak +
+    '.fc-layer { position: absolute; inset: 0; overflow: hidden; }' + sLineBreak +
+    '.fc-after { clip-path: inset(0 0 0 var(--x, 0%)); }' + sLineBreak +
+    '.fc-before { clip-path: inset(0 calc(100% - var(--x, 0%)) 0 0); }' + sLineBreak +
+    '.fc-layer img { position: absolute; left: 0; top: 0; display: block;' + sLineBreak +
+    '  max-width: none; pointer-events: none; }' + sLineBreak +
+    '.fc-tag { position: absolute; top: 8px; z-index: 2; padding: 2px 8px;' + sLineBreak +
+    '  border-radius: 999px; font-size: 11px; font-weight: 600; letter-spacing: .2px;' + sLineBreak +
+    '  background: rgba(13,15,19,0.78); color: #f0f2f5;' + sLineBreak +
+    '  border: 1px solid rgba(255,255,255,0.18); pointer-events: none;' + sLineBreak +
+    '  transition: opacity .15s ease; }' + sLineBreak +
+    '.fc-tag-b { left: 8px; }' + sLineBreak +
+    '.fc-tag-a { right: 8px; }' + sLineBreak +
+    '.fc-tag.off { opacity: 0; }' + sLineBreak +
+    '.fc-seam { position: absolute; top: 0; bottom: 0; left: var(--x, 0%);' + sLineBreak +
+    '  width: 3px; margin-left: -1.5px; z-index: 3; background: var(--ds-blue); pointer-events: none; }' + sLineBreak +
+    '.fc-handle { position: absolute; top: 50%; left: clamp(17px, var(--x, 0%), calc(100% - 17px));' + sLineBreak +
+    '  width: 34px; height: 34px; margin: -17px 0 0 -17px; border-radius: 9px; z-index: 3;' + sLineBreak +
+    '  background: var(--ds-blue); color: #fff; pointer-events: none;' + sLineBreak +
+    '  font: 700 17px/32px "Segoe UI", sans-serif; text-align: center;' + sLineBreak +
+    '  box-shadow: 0 2px 8px rgba(0,0,0,0.4); }' + sLineBreak +
+    '.fc-stage input[type=range] { position: absolute; inset: 0; width: 100%; height: 100%;' + sLineBreak +
+    '  margin: 0; opacity: 0; pointer-events: none; }' + sLineBreak +
+    '.fc-stage:focus-within { outline: 2px solid var(--ds-blue); outline-offset: 2px; }' + sLineBreak +
+    '.fc-ends { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 14px 2px; }' + sLineBreak +
+    '.fc-ends button { font: inherit; color: var(--ds-fg); background: none;' + sLineBreak +
+    '  border: 1px solid var(--ds-border); border-radius: 8px; min-height: 36px;' + sLineBreak +
+    '  padding: 5px 12px; font-size: 13px; cursor: pointer; }' + sLineBreak +
+    '.fc-ends button:hover { border-color: var(--ds-blue); }' + sLineBreak +
+    '.fc-ends button.on, .fc-ends button[aria-pressed="true"] {' + sLineBreak +
+    '  border-color: var(--ds-blue); background: rgba(var(--ds-blue-rgb), 0.16);' + sLineBreak +
+    '  font-weight: 600; }' + sLineBreak +
+    '.fc-ends button.fc-btn-z { font-size: 12px; color: var(--ds-secondary); }' + sLineBreak +
+    '.fc-ends button:focus-visible, .fc-list button:focus-visible {' + sLineBreak +
+    '  outline: 2px solid var(--ds-blue); outline-offset: 2px; }' + sLineBreak +
+    '.fc-note { color: var(--ds-secondary); font-size: 12.5px; padding: 0 14px; margin: 0; }' + sLineBreak +
+    '.fc-list { list-style: none; margin: 8px 0 0; padding: 0 14px; }' + sLineBreak +
+    '.fc-list li button { width: 100%; border: 0; border-top: 1px solid var(--ds-border);' + sLineBreak +
+    '  border-radius: 0; background: none; color: var(--ds-fg); font: inherit;' + sLineBreak +
+    '  text-align: left; display: grid; grid-template-columns: minmax(0, 120px) minmax(0, 1fr);' + sLineBreak +
+    '  gap: 10px; font-size: 13px; padding: 8px 4px; cursor: pointer; }' + sLineBreak +
+    '.fc-list li button:hover, .fc-list li button.sel {' + sLineBreak +
+    '  background: rgba(var(--ds-blue-rgb), 0.13); }' + sLineBreak +
+    '.fc-list li b { overflow-wrap: anywhere; }' + sLineBreak +
+    '.fc-list del { color: var(--ds-danger); }' + sLineBreak +
+    '.fc-list ins { color: var(--ds-success); text-decoration: none; font-weight: 600; }' + sLineBreak +
+    '.fc-more { color: var(--ds-secondary); font-size: 12px; padding: 6px 14px 2px; }' + sLineBreak +
+    '.fc details { padding: 0 14px 12px; font-size: 13px; }' + sLineBreak +
+    '.fc summary { cursor: pointer; min-height: 38px; display: flex; align-items: center;' + sLineBreak +
+    '  color: var(--ds-accent); }' + sLineBreak +
+    '.fc pre { margin: 4px 0 0; font: 12.5px/1.5 "Cascadia Code", Consolas, monospace;' + sLineBreak +
+    '  overflow-x: auto; padding: 8px 0; }' + sLineBreak +
+    '.fc pre span { display: block; padding: 0 8px; }' + sLineBreak +
+    '.fc pre .m { background: rgba(var(--ds-danger-rgb), 0.18); }' + sLineBreak +
+    '.fc pre .a { background: rgba(var(--ds-success-rgb), 0.18); }' + sLineBreak +
+    '@media (max-width: 460px) { .fc-list li button { grid-template-columns: minmax(0, 1fr); gap: 2px; } }' + sLineBreak +
+    '@media (prefers-reduced-motion: reduce) { .fc * { transition: none !important; animation: none !important; } }' + sLineBreak;
 
   // BEGIN GENERATED HIGHLIGHT_CSS
   {
@@ -4063,7 +4132,9 @@ const
     'window.chrome.webview.postMessage("shell-error:" + msg); }catch(e){}' + sLineBreak +
     '  }' + sLineBreak +
     '  window.addEventListener("error", function(ev){ ' +
-    'dsShellError("js: " + (ev && ev.message ? ev.message : "unknown")); });' + sLineBreak +
+    'var m = (ev && ev.message) ? String(ev.message) : "unknown"; ' +
+    'if(m.indexOf("ResizeObserver loop") === 0) return; ' +
+    'dsShellError("js: " + m); });' + sLineBreak +
     '  if(!(window.marked && window.marked.parse)){ dsShellError("marked-missing"); }' + sLineBreak +
     '  function dsHideEmpty(){' + sLineBreak +
     '    var e = document.getElementById("ds-empty");' + sLineBreak +
@@ -4498,7 +4569,239 @@ const
     '      ''<span class="vs-title">Visual scanner</span>'' +' + sLineBreak +
     '      ''<span class="vs-status">'' + _vsEsc(p.status) + ''</span></div>'' +' + sLineBreak +
     '      ''<ul class="vs-steps">'' + steps + ''</ul>'' + detail + cmp;' + sLineBreak +
-    '    try { window.scrollTo(0, document.body.scrollHeight); } catch(e){}' + sLineBreak +
+    '      try { window.scrollTo(0, document.body.scrollHeight); } catch(e){}' + sLineBreak +
+    '  };' + sLineBreak +
+    '  /* Form Changes card (stage 1: capture, list, slider). */' + sLineBreak +
+    '  var _fcImages = {}, _fcImageOrder = [], _FC_IMAGE_MAX = 24;' + sLineBreak +
+    '  function _fcEsc(s){ return String(s == null ? "" : s)' + sLineBreak +
+    '    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")' + sLineBreak +
+    '    .replace(/"/g, "&quot;").replace(/''/g, "&#39;"); }' + sLineBreak +
+    '  function _fcErr(e){' + sLineBreak +
+    '    try{ if(window.chrome && window.chrome.webview)' + sLineBreak +
+    '      window.chrome.webview.postMessage("shell-error:form-changes: " + (e && e.message ? e.message : String(e))); }catch(err){}' + sLineBreak +
+    '  }' + sLineBreak +
+    '  window.dsFormChangesImage = function(id, dataUri){' + sLineBreak +
+    '    try{' + sLineBreak +
+    '      if (!id || !dataUri || _fcImages[id]) return;' + sLineBreak +
+    '      _fcImages[id] = dataUri;' + sLineBreak +
+    '      _fcImageOrder.push(id);' + sLineBreak +
+    '      while (_fcImageOrder.length > _FC_IMAGE_MAX)' + sLineBreak +
+    '        delete _fcImages[_fcImageOrder.shift()];' + sLineBreak +
+    '    }catch(e){ _fcErr(e); }' + sLineBreak +
+    '  };' + sLineBreak +
+    '  function _fcDescribeChange(c){' + sLineBreak +
+    '    var k = c.kind || "";' + sLineBreak +
+    '    if (k === "added") return ''<ins>added</ins>'' + (c.after ? '' ('' + _fcEsc(c.after) + '')'' : '''');' + sLineBreak +
+    '    if (k === "removed") return ''<del>removed</del>'' + (c.before ? '' ('' + _fcEsc(c.before) + '')'' : '''');' + sLineBreak +
+    '    if (c.opaque)' + sLineBreak +
+    '      return _fcEsc(c.label) + '': changed'';' + sLineBreak +
+    '    if (k === "prop-added") return _fcEsc(c.label) + '': <ins>'' + _fcEsc(c.after) + ''</ins>'';' + sLineBreak +
+    '    if (k === "prop-removed") return _fcEsc(c.label) + '': <del>'' + _fcEsc(c.before) + ''</del>'';' + sLineBreak +
+    '    return _fcEsc(c.label) + '': <del>'' + _fcEsc(c.before) + ''</del> \u2192 <ins>'' + _fcEsc(c.after) + ''</ins>'';' + sLineBreak +
+    '  }' + sLineBreak +
+    '  window.dsFormChanges = function(payload){' + sLineBreak +
+    '    try{' + sLineBreak +
+    '      var p = (typeof payload === "string") ? JSON.parse(payload) : payload;' + sLineBreak +
+    '      if (!p || !p.id) return;' + sLineBreak +
+    '    var cid = "fc-" + p.id, el = document.getElementById(cid);' + sLineBreak +
+    '    if (!el){' + sLineBreak +
+    '      el = document.createElement("div");' + sLineBreak +
+    '      el.id = cid;' + sLineBreak +
+    '      var feed = document.getElementById("ds-feed") || document.body;' + sLineBreak +
+    '      feed.appendChild(el);' + sLineBreak +
+    '    }' + sLineBreak +
+    '    var cnt = p.count || 0;' + sLineBreak +
+    '    var cntText = (p.comparable === false) ? "not comparable"' + sLineBreak +
+    '      : (cnt + (cnt === 1 ? " change" : " changes"));' + sLineBreak +
+    '    var beforeSrc = (p.pictureState === "pair" && p.before) ? _fcImages[p.before] : "";' + sLineBreak +
+    '    var afterSrc = (p.pictureState === "pair" && p.after) ? _fcImages[p.after] : "";' + sLineBreak +
+    '    var hasPair = !!(beforeSrc && afterSrc);' + sLineBreak +
+    '    var stageHtml = "";' + sLineBreak +
+    '    if (hasPair){' + sLineBreak +
+    '      stageHtml = ''<div class="fc-stage">'' +' + sLineBreak +
+    '        ''<div class="fc-layer fc-after"><img alt="After"><span class="fc-tag fc-tag-a">After</span></div>'' +' + sLineBreak +
+    '        ''<div class="fc-layer fc-before"><img alt="Before"><span class="fc-tag fc-tag-b">Before</span></div>'' +' + sLineBreak +
+    '        ''<div class="fc-seam"></div><div class="fc-handle">\u2039\u00a0\u203a</div>'' +' + sLineBreak +
+    '        ''<input type="range" min="0" max="100" value="0" aria-label="Divider position"></div>'' +' + sLineBreak +
+    '        ''<div class="fc-ends"><button type="button" class="fc-btn-b" aria-pressed="false">Before</button>'' +' + sLineBreak +
+    '        ''<button type="button" class="fc-btn-z" style="display:none">Whole form</button>'' +' + sLineBreak +
+    '        ''<button type="button" class="fc-btn-a" aria-pressed="true">After</button></div>'';' + sLineBreak +
+    '    } else if (p.pictureState === "unchanged"){' + sLineBreak +
+    '      stageHtml = ''<p class="fc-note">Nothing changes visually, so there is no picture.</p>'';' + sLineBreak +
+    '    } else {' + sLineBreak +
+    '      stageHtml = ''<p class="fc-note">No picture for this form.</p>'';' + sLineBreak +
+    '    }' + sLineBreak +
+    '    var listHtml = "";' + sLineBreak +
+    '    if (p.changes && p.changes.length){' + sLineBreak +
+    '      listHtml = ''<ul class="fc-list">'' + p.changes.map(function(c, idx){' + sLineBreak +
+    '        return ''<li><button type="button" data-idx="'' + idx + ''"><b>'' + _fcEsc(c.comp) + ''</b>'' +' + sLineBreak +
+    '          ''<span>'' + _fcDescribeChange(c) + ''</span></button></li>'';' + sLineBreak +
+    '      }).join("") + ''</ul>'';' + sLineBreak +
+    '    }' + sLineBreak +
+    '    var moreHtml = (p.more > 0) ? ''<div class="fc-more">...and '' + p.more + '' more changes</div>'' : "";' + sLineBreak +
+    '    var diffHtml = "";' + sLineBreak +
+    '    if (p.diff && p.diff.length){' + sLineBreak +
+    '      var lines = p.diff.map(function(l){' + sLineBreak +
+    '        var cls = (l.charAt(0) === "-") ? "m" : ((l.charAt(0) === "+") ? "a" : "");' + sLineBreak +
+    '        return ''<span class="'' + cls + ''">'' + _fcEsc(l) + ''</span>'';' + sLineBreak +
+    '      }).join("");' + sLineBreak +
+    '      var truncNote = p.diffTruncated ? ''<span class="fc-more">(truncated at 400 lines)</span>'' : "";' + sLineBreak +
+    '      diffHtml = ''<details><summary>Show .dfm lines</summary><pre>'' + lines + truncNote + ''</pre></details>'';' + sLineBreak +
+    '    }' + sLineBreak +
+    '    el.className = "fc";' + sLineBreak +
+    '    el.innerHTML = ''<div class="fc-head"><b>'' + _fcEsc(p.title || "Form") + ''</b>'' +' + sLineBreak +
+    '      ''<span>'' + _fcEsc(cntText) + ''</span></div>'' + stageHtml + listHtml + moreHtml + diffHtml;' + sLineBreak +
+    '    var selIdx = -1;' + sLineBreak +
+    '    var btns = el.querySelectorAll(".fc-list li button");' + sLineBreak +
+    '    for (var i = 0; i < btns.length; i++){' + sLineBreak +
+    '      (function(b, idx){' + sLineBreak +
+    '        b.addEventListener("click", function(){' + sLineBreak +
+    '          selIdx = (selIdx === idx) ? -1 : idx;' + sLineBreak +
+    '          for (var j = 0; j < btns.length; j++)' + sLineBreak +
+    '            btns[j].classList.toggle("sel", j === selIdx);' + sLineBreak +
+    '        });' + sLineBreak +
+    '      })(btns[i], i);' + sLineBreak +
+    '    }' + sLineBreak +
+    '    if (hasPair){' + sLineBreak +
+    '      var stage = el.querySelector(".fc-stage");' + sLineBreak +
+    '      var rng = el.querySelector("input[type=range]");' + sLineBreak +
+    '      var imgB = el.querySelector(".fc-before img");' + sLineBreak +
+    '      var imgA = el.querySelector(".fc-after img");' + sLineBreak +
+    '      var tagB = el.querySelector(".fc-tag-b");' + sLineBreak +
+    '      var tagA = el.querySelector(".fc-tag-a");' + sLineBreak +
+    '      var btnB = el.querySelector(".fc-btn-b");' + sLineBreak +
+    '      var btnZ = el.querySelector(".fc-btn-z");' + sLineBreak +
+    '      var btnA = el.querySelector(".fc-btn-a");' + sLineBreak +
+    '      var xVal = 0, lastW = 0, rafId = 0;' + sLineBreak +
+    '      var zoomBox = null, zoomed = false, diffMidX = -1, analyzed = false, userMoved = false;' + sLineBreak +
+    '      function setX(v){' + sLineBreak +
+    '        xVal = Math.max(0, Math.min(100, v));' + sLineBreak +
+    '        stage.style.setProperty("--x", xVal + "%");' + sLineBreak +
+    '        rng.value = xVal;' + sLineBreak +
+    '        if (tagB) tagB.classList.toggle("off", xVal <= 0);' + sLineBreak +
+    '        if (tagA) tagA.classList.toggle("off", xVal >= 100);' + sLineBreak +
+    '        var atB = xVal >= 100, atA = xVal <= 0;' + sLineBreak +
+    '        if (btnB){ btnB.classList.toggle("on", atB); btnB.setAttribute("aria-pressed", atB ? "true" : "false"); }' + sLineBreak +
+    '        if (btnA){ btnA.classList.toggle("on", atA); btnA.setAttribute("aria-pressed", atA ? "true" : "false"); }' + sLineBreak +
+    '      }' + sLineBreak +
+    '      function fit(){' + sLineBreak +
+    '        lastW = el.clientWidth || 0;' + sLineBreak +
+    '        var bw = imgB.naturalWidth || 0, bh = imgB.naturalHeight || 0;' + sLineBreak +
+    '        var aw = imgA.naturalWidth || 0, ah = imgA.naturalHeight || 0;' + sLineBreak +
+    '        var mw = Math.max(bw, aw, 1), mh = Math.max(bh, ah, 1);' + sLineBreak +
+    '        var w = stage.clientWidth || 1;' + sLineBreak +
+    '        var vx = (zoomed && zoomBox) ? zoomBox.x : 0;' + sLineBreak +
+    '        var vy = (zoomed && zoomBox) ? zoomBox.y : 0;' + sLineBreak +
+    '        var vw = (zoomed && zoomBox) ? zoomBox.w : mw;' + sLineBreak +
+    '        var vh = (zoomed && zoomBox) ? zoomBox.h : mh;' + sLineBreak +
+    '        var k = w / vw;' + sLineBreak +
+    '        stage.style.height = Math.max(40, Math.round(vh * k)) + "px";' + sLineBreak +
+    '        var ox = Math.round(-vx * k) + "px", oy = Math.round(-vy * k) + "px";' + sLineBreak +
+    '        if (bw > 0){' + sLineBreak +
+    '          imgB.style.width = Math.round(bw * k) + "px"; imgB.style.height = Math.round(bh * k) + "px";' + sLineBreak +
+    '          imgB.style.left = ox; imgB.style.top = oy;' + sLineBreak +
+    '        }' + sLineBreak +
+    '        if (aw > 0){' + sLineBreak +
+    '          imgA.style.width = Math.round(aw * k) + "px"; imgA.style.height = Math.round(ah * k) + "px";' + sLineBreak +
+    '          imgA.style.left = ox; imgA.style.top = oy;' + sLineBreak +
+    '        }' + sLineBreak +
+    '      }' + sLineBreak +
+    '      function findDiffBox(){' + sLineBreak +
+    '        try{' + sLineBreak +
+    '          var bw = imgB.naturalWidth || 0, bh = imgB.naturalHeight || 0;' + sLineBreak +
+    '          var aw = imgA.naturalWidth || 0, ah = imgA.naturalHeight || 0;' + sLineBreak +
+    '          if (bw <= 0 || bh <= 0 || aw <= 0 || ah <= 0) return null;' + sLineBreak +
+    '          var mw = Math.max(bw, aw), mh = Math.max(bh, ah);' + sLineBreak +
+    '          var cs = (mw > 4000 || mh > 4000) ? (4000 / Math.max(mw, mh)) : 1;' + sLineBreak +
+    '          var cw = Math.max(1, Math.round(mw * cs)), ch = Math.max(1, Math.round(mh * cs));' + sLineBreak +
+    '          var cv = document.createElement("canvas"); cv.width = cw; cv.height = ch;' + sLineBreak +
+    '          var ctx = cv.getContext("2d", { willReadFrequently: true });' + sLineBreak +
+    '          if (!ctx) return null;' + sLineBreak +
+    '          ctx.clearRect(0, 0, cw, ch);' + sLineBreak +
+    '          ctx.drawImage(imgB, 0, 0, Math.round(bw * cs), Math.round(bh * cs));' + sLineBreak +
+    '          var dB = ctx.getImageData(0, 0, cw, ch).data;' + sLineBreak +
+    '          ctx.clearRect(0, 0, cw, ch);' + sLineBreak +
+    '          ctx.drawImage(imgA, 0, 0, Math.round(aw * cs), Math.round(ah * cs));' + sLineBreak +
+    '          var dA = ctx.getImageData(0, 0, cw, ch).data;' + sLineBreak +
+    '          var minX = cw, minY = ch, maxX = -1, maxY = -1;' + sLineBreak +
+    '          for (var y = 0; y < ch; y += 2){' + sLineBreak +
+    '            var row = y * cw * 4;' + sLineBreak +
+    '            for (var x = 0; x < cw; x += 2){' + sLineBreak +
+    '              var idx = row + x * 4;' + sLineBreak +
+    '              if (Math.abs(dB[idx] - dA[idx]) > 8 || Math.abs(dB[idx+1] - dA[idx+1]) > 8 ||' + sLineBreak +
+    '                  Math.abs(dB[idx+2] - dA[idx+2]) > 8 || Math.abs(dB[idx+3] - dA[idx+3]) > 8){' + sLineBreak +
+    '                if (x < minX) minX = x; if (x > maxX) maxX = x;' + sLineBreak +
+    '                if (y < minY) minY = y; if (y > maxY) maxY = y;' + sLineBreak +
+    '              }' + sLineBreak +
+    '            }' + sLineBreak +
+    '          }' + sLineBreak +
+    '          if (maxX < 0) return null;' + sLineBreak +
+    '          var bx0 = minX / cs, by0 = minY / cs;' + sLineBreak +
+    '          var bx1 = (maxX + 1) / cs, by1 = (maxY + 1) / cs;' + sLineBreak +
+    '          diffMidX = (bx0 + bx1) / 2;' + sLineBreak +
+    '          var pad = 24;' + sLineBreak +
+    '          var rx0 = Math.max(0, bx0 - pad), ry0 = Math.max(0, by0 - pad);' + sLineBreak +
+    '          var rx1 = Math.min(mw, bx1 + pad), ry1 = Math.min(mh, by1 + pad);' + sLineBreak +
+    '          var rw = Math.max(rx1 - rx0, mw * 0.4), rh = ry1 - ry0;' + sLineBreak +
+    '          var cx = (rx0 + rx1) / 2, cy = (ry0 + ry1) / 2;' + sLineBreak +
+    '          var aspect = mw / mh;' + sLineBreak +
+    '          if (rw / rh < aspect) rw = rh * aspect; else rh = rw / aspect;' + sLineBreak +
+    '          if (rw > mw){ rw = mw; rh = mw / aspect; }' + sLineBreak +
+    '          if (rh > mh){ rh = mh; rw = mh * aspect; }' + sLineBreak +
+    '          var x0 = cx - rw / 2, y0 = cy - rh / 2;' + sLineBreak +
+    '          if (x0 < 0) x0 = 0; if (y0 < 0) y0 = 0;' + sLineBreak +
+    '          if (x0 + rw > mw) x0 = mw - rw; if (y0 + rh > mh) y0 = mh - rh;' + sLineBreak +
+    '          return { x: x0, y: y0, w: rw, h: rh };' + sLineBreak +
+    '        }catch(e){ return null; }' + sLineBreak +
+    '      }' + sLineBreak +
+    '      function onImgLoad(){' + sLineBreak +
+    '        if (!analyzed && imgB.complete && imgA.complete && imgB.naturalWidth > 0 && imgA.naturalWidth > 0){' + sLineBreak +
+    '          analyzed = true;' + sLineBreak +
+    '          zoomBox = findDiffBox();' + sLineBreak +
+    '          if (zoomBox){' + sLineBreak +
+    '            zoomed = true;' + sLineBreak +
+    '            if (btnZ){ btnZ.textContent = "Whole form"; btnZ.style.display = ""; }' + sLineBreak +
+    '            if (!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches)){' + sLineBreak +
+    '              var target = Math.max(0, Math.min(100, ((diffMidX - zoomBox.x) / zoomBox.w) * 100));' + sLineBreak +
+    '              setTimeout(function(){ if (!userMoved) glide(target); }, 400);' + sLineBreak +
+    '            }' + sLineBreak +
+    '          }' + sLineBreak +
+    '        }' + sLineBreak +
+    '        fit();' + sLineBreak +
+    '      }' + sLineBreak +
+    '      function glide(to){' + sLineBreak +
+    '        if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches){ setX(to); return; }' + sLineBreak +
+    '        var a = xVal, t0 = performance.now();' + sLineBreak +
+    '        function step(t){' + sLineBreak +
+    '          var pr = Math.min(1, (t - t0) / 450);' + sLineBreak +
+    '          setX(a + (to - a) * (1 - Math.pow(1 - pr, 3)));' + sLineBreak +
+    '          if (pr < 1) requestAnimationFrame(step);' + sLineBreak +
+    '        }' + sLineBreak +
+    '        requestAnimationFrame(step);' + sLineBreak +
+    '      }' + sLineBreak +
+    '      imgB.onload = onImgLoad; imgA.onload = onImgLoad;' + sLineBreak +
+    '      imgB.src = beforeSrc; imgA.src = afterSrc;' + sLineBreak +
+    '      function mv(e){ var r = stage.getBoundingClientRect(); if (r.width > 0) setX((e.clientX - r.left) / r.width * 100); }' + sLineBreak +
+    '      stage.addEventListener("pointerdown", function(e){ userMoved = true; stage.setPointerCapture(e.pointerId); mv(e); });' + sLineBreak +
+    '      stage.addEventListener("pointermove", function(e){ if (stage.hasPointerCapture(e.pointerId)) mv(e); });' + sLineBreak +
+    '      rng.addEventListener("input", function(e){ userMoved = true; setX(+e.target.value); });' + sLineBreak +
+    '      if (btnB) btnB.addEventListener("click", function(){ userMoved = true; glide(100); });' + sLineBreak +
+    '      if (btnA) btnA.addEventListener("click", function(){ userMoved = true; glide(0); });' + sLineBreak +
+    '      if (btnZ) btnZ.addEventListener("click", function(){' + sLineBreak +
+    '        if (!zoomBox) return;' + sLineBreak +
+    '        zoomed = !zoomed;' + sLineBreak +
+    '        btnZ.textContent = zoomed ? "Whole form" : "Zoom to change";' + sLineBreak +
+    '        fit();' + sLineBreak +
+    '      });' + sLineBreak +
+    '      setX(0); onImgLoad();' + sLineBreak +
+    '      if (window.ResizeObserver){ try { new ResizeObserver(function(){' + sLineBreak +
+    '        var w = el.clientWidth || 0; if (w === lastW) return;' + sLineBreak +
+    '        if (rafId) cancelAnimationFrame(rafId);' + sLineBreak +
+    '        rafId = requestAnimationFrame(function(){ rafId = 0; fit(); });' + sLineBreak +
+    '      }).observe(el); } catch(e){} }' + sLineBreak +
+    '    }' + sLineBreak +
+    '      try { window.scrollTo(0, document.body.scrollHeight); } catch(e){}' + sLineBreak +
+    '    }catch(e){ _fcErr(e); }' + sLineBreak +
     '  };' + sLineBreak +
     '})();' + sLineBreak +
     '</script>' + sLineBreak +

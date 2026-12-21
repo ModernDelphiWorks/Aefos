@@ -58,6 +58,11 @@ type
   // refcount churn and matches the facade's `procedure(const Ctx: ...)` blocks.
   TLiveFormWork = reference to procedure(const ACtx: ILiveFormContext);
 
+  // Fired on the IDE main thread before a design mutation runs, with the
+  // module file name and live root form (or nil for disk-only DFM writes).
+  TBeforeDesignMutationProc = reference to procedure(
+    const AModuleFileName: string; const AForm: TComponent);
+
   // The CODE-side counterpart of TLiveIntent. A code mutation brings the source
   // editor forward and ends in Code (EnsureCodeView); a code read is view-agnostic.
   TLiveSourceIntent = (lsCodeMutation, lsCodeRead);
@@ -118,7 +123,13 @@ type
   // instantiated — the class is the namespace. WithLiveForm/WithLiveSource are the
   // symmetric design/code transactions every live tool draws on.
   THarnessView = class sealed
+  private
+    class var FBeforeDesignMutation: TBeforeDesignMutationProc;
   public
+    class procedure SetBeforeDesignMutation(
+      const AHandler: TBeforeDesignMutationProc); static;
+    class procedure NotifyBeforeDesignMutation(const AModuleFileName: string;
+      const AForm: TComponent); static;
     // ── Resolution primitives — the canonical home (the facade delegates here) ──
     // Resolves a unit by bare name or path; retries with `.pas` for a bare name.
     class function ResolveUnitModule(const AUnitNameOrPath: string;
@@ -182,6 +193,27 @@ uses
   System.Rtti,
   System.TypInfo,
   Vcl.Forms;
+
+class procedure THarnessView.SetBeforeDesignMutation(
+  const AHandler: TBeforeDesignMutationProc);
+begin
+  FBeforeDesignMutation := AHandler;
+end;
+
+class procedure THarnessView.NotifyBeforeDesignMutation(
+  const AModuleFileName: string; const AForm: TComponent);
+var
+  LHandler: TBeforeDesignMutationProc;
+begin
+  LHandler := FBeforeDesignMutation;
+  if not Assigned(LHandler) then
+    Exit;
+  try
+    LHandler(AModuleFileName, AForm);
+  except
+    // A listener must never break or raise into a tool call.
+  end;
+end;
 
 class function THarnessView.ResolveUnitModule(const AUnitNameOrPath: string;
   out AModule: IOTAModule): Boolean;
@@ -454,6 +486,13 @@ begin
         begin
           LReason := 'access-error';
           Exit;
+        end;
+        if AIntent = liDesignMutation then
+        begin
+          if Assigned(LModule) then
+            THarnessView.NotifyBeforeDesignMutation(LModule.FileName, LForm)
+          else
+            THarnessView.NotifyBeforeDesignMutation('', LForm);
         end;
         LCtx := TLiveFormContext.Create(LFormEditor, LForm);
         if Assigned(AWork) then

@@ -190,6 +190,7 @@
         <DCCReference Include="..\..\source\chat\Adapter\Aefos.OTA.Chat.Adapter.IDENotifier.pas"/>
         <DCCReference Include="..\..\source\chat\Adapter\Aefos.OTA.Chat.Adapter.DebuggerNotifier.pas"/>
         <DCCReference Include="..\..\source\chat\Adapter\Aefos.OTA.Chat.Adapter.MainMenu.pas"/>
+        <DCCReference Include="..\..\source\chat\Adapter\Aefos.OTA.Chat.Adapter.FormChanges.pas"/>
         <DCCReference Include="..\..\source\chat\Core\Aefos.OTA.Chat.Core.AgentSuggest.pas"/>
         <DCCReference Include="..\..\source\chat\Core\Aefos.OTA.Chat.Core.ChatCommand.pas"/>
         <DCCReference Include="..\..\source\chat\Core\Aefos.OTA.Chat.Core.CLIBinaryResolver.pas"/>
@@ -220,6 +221,7 @@
         <DCCReference Include="..\..\source\chat\Core\Aefos.Chat.Core.CliHarness.pas"/>
         <DCCReference Include="..\..\source\chat\Core\Aefos.Chat.Core.InlineCompletion.pas"/>
         <DCCReference Include="..\..\source\chat\Core\Aefos.Chat.Core.VisualSession.pas"/>
+        <DCCReference Include="..\..\source\chat\Core\Aefos.Chat.Core.FormChanges.pas"/>
         <DCCReference Include="..\..\source\chat\Core\Aefos.OTA.Chat.Core.CommandExecutor.pas"/>
         <DCCReference Include="..\..\source\chat\Core\Aefos.OTA.Chat.Core.CommandRegistry.pas"/>
         <DCCReference Include="..\..\source\chat\Core\Aefos.OTA.Chat.Core.CommandRegistry.Types.pas"/>

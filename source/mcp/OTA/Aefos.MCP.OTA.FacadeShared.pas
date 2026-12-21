@@ -23,6 +23,8 @@ unit Aefos.MCP.OTA.FacadeShared;
 interface
 
 uses
+  System.SysUtils,
+  System.Classes,
   ToolsAPI;
 
 type
@@ -102,6 +104,12 @@ type
     class function TryModuleLiveDfmText(const AModule: IOTAModule;
       out AText: string): Boolean; static;
 
+    // Captures a VCL TCustomForm to PNG bytes. False + AReason on FMX,
+    // oversized form (when AMaxSide > 0), or capture failure. Main thread only.
+    class function TryCaptureFormPng(const AForm: TComponent;
+      out APngBytes: TBytes; out AReason: string;
+      const AMaxSide: Integer = 0): Boolean; static;
+
     // --- Tier 4: unit resolution ----------------------------------------------
     // Resolves a unit by bare name or path (retries with `.pas` for a bare name).
     class function ResolveUnitModule(const AUnitNameOrPath: string;
@@ -153,11 +161,12 @@ type
 implementation
 
 uses
-  System.SysUtils,
-  System.Classes,
   System.Variants,
   System.Generics.Collections,
-  System.IOUtils;
+  System.IOUtils,
+  Vcl.Forms,
+  Vcl.Graphics,
+  Vcl.Imaging.pngimage;
 
 class function TFacadeShared.TryProject(out AProject: IOTAProject): Boolean;
 var
@@ -662,6 +671,69 @@ begin
     Result := True;
   except
     Result := False;
+  end;
+end;
+
+class function TFacadeShared.TryCaptureFormPng(const AForm: TComponent;
+  out APngBytes: TBytes; out AReason: string;
+  const AMaxSide: Integer): Boolean;
+var
+  LBmp: TBitmap;
+  LPng: TPngImage;
+  LStream: TMemoryStream;
+  LCustomForm: TCustomForm;
+begin
+  SetLength(APngBytes, 0);
+  AReason := '';
+  Result := False;
+  if not (AForm is TCustomForm) then
+  begin
+    AReason := 'capture-unsupported: only VCL forms can be captured as an image';
+    Exit;
+  end;
+  LCustomForm := TCustomForm(AForm);
+  if (AMaxSide > 0) and ((LCustomForm.Width > AMaxSide) or (LCustomForm.Height > AMaxSide)) then
+  begin
+    AReason := 'capture-too-large';
+    Exit;
+  end;
+  try
+    LBmp := LCustomForm.GetFormImage;
+    try
+      if (AMaxSide > 0) and ((LBmp.Width > AMaxSide) or (LBmp.Height > AMaxSide)) then
+      begin
+        AReason := 'capture-too-large';
+        Exit;
+      end;
+      LPng := TPngImage.Create;
+      try
+        LPng.Assign(LBmp);
+        LStream := TMemoryStream.Create;
+        try
+          LPng.SaveToStream(LStream);
+          SetLength(APngBytes, LStream.Size);
+          if LStream.Size > 0 then
+          begin
+            LStream.Position := 0;
+            LStream.ReadBuffer(APngBytes[0], LStream.Size);
+          end;
+          Result := Length(APngBytes) > 0;
+        finally
+          LStream.Free;
+        end;
+      finally
+        LPng.Free;
+      end;
+    finally
+      LBmp.Free;
+    end;
+  except
+    on E: Exception do
+    begin
+      SetLength(APngBytes, 0);
+      AReason := 'capture-failed: ' + E.Message;
+      Result := False;
+    end;
   end;
 end;
 

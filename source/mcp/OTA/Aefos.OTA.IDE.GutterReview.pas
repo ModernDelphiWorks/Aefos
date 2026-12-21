@@ -1215,7 +1215,8 @@ begin
     'line is "<unit-path>:<start>-<end>  pending". The review NEVER blocks you: edits ' +
     'apply immediately and are fully readable via ReadUnit/GetMethodBody/GetClassMembers, ' +
     'so use this to know which of your changes are still awaiting the user''s decision ' +
-    'and revalidate with confidence. Does NOT clear anything. Empty when nothing is pending.';
+    'and revalidate with confidence. Does NOT clear anything. Empty when nothing is pending. ' +
+    '`auto_save` true: a save approves what is pending.';
   LDesc.InputSchema := TJSONObject.Create;
   LDesc.InputSchema.AddPair('type', 'object');
   LDesc.InputSchema.AddPair('properties', TJSONObject.Create);
@@ -1250,6 +1251,8 @@ begin
       try
         LObj.AddPair('pending', LText);
         LObj.AddPair('count', TJSONNumber.Create(LCount));
+        // True: a save approves what is pending. False: the agent's save is refused.
+        LObj.AddPair('auto_save', TJSONBool.Create(TReviewGate.ReviewAutoAccept));
         Result.Content := LObj.ToJSON;
       finally
         LObj.Free;

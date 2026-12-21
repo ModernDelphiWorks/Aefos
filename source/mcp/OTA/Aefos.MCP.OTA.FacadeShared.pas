@@ -168,6 +168,7 @@ uses
   Vcl.Forms,
   Vcl.Graphics,
   Vcl.Imaging.pngimage,
+  Aefos.MCP.SourceLanguage,
   Aefos.MCP.OTA.FmxFormCapture;
 
 class function TFacadeShared.TryProject(out AProject: IOTAProject): Boolean;
@@ -390,19 +391,29 @@ class function TFacadeShared.ResolveUnitModule(const AUnitNameOrPath: string;
   out AModule: IOTAModule): Boolean;
 var
   LServices: IOTAModuleServices;
+  LCandidates: TArray<string>;
+  LI: Integer;
 begin
   AModule := nil;
   Result := False;
   if AUnitNameOrPath = '' then Exit;
   if not TryModuleServices(LServices) then Exit;
   AModule := LServices.FindModule(AUnitNameOrPath);
-  // Retry with `.pas` only for bare unit names. Dotted names like
+  // Retry with `.pas` / `.cpp` only for bare unit names. Dotted names like
   // "Aefos.MCP.AuditLog" have ExtractFileExt = ".AuditLog" (not ""),
   // so check for path separators instead of relying on ExtractFileExt = ''.
   if not Assigned(AModule)
     and (Pos('\', AUnitNameOrPath) = 0) and (Pos('/', AUnitNameOrPath) = 0)
-    and not SameText(ExtractFileExt(AUnitNameOrPath), '.pas') then
-    AModule := LServices.FindModule(AUnitNameOrPath + '.pas');
+    and not IsUnitSourceFile(AUnitNameOrPath) then
+  begin
+    LCandidates := UnitSourceCandidates(AUnitNameOrPath);
+    for LI := 0 to High(LCandidates) do
+    begin
+      AModule := LServices.FindModule(LCandidates[LI]);
+      if Assigned(AModule) then
+        Break;
+    end;
+  end;
   Result := Assigned(AModule);
 end;
 
@@ -421,7 +432,7 @@ begin
     begin
       LInfo := LProject.GetModule(LFor);
       if not Assigned(LInfo) then Continue;
-      if SameText(ExtractFileExt(LInfo.FileName), '.pas') then
+      if IsUnitSourceFile(LInfo.FileName) then
         LList.Add(LInfo.FileName);
     end;
     Result := LList.ToArray;
@@ -636,8 +647,9 @@ var
 begin
   try
     if not ResolveUnitModule(APath, LModule)
-      and SameText(ExtractFileExt(APath), '.dfm') then
-      ResolveUnitModule(ChangeFileExt(APath, '.pas'), LModule);
+      and (SameText(ExtractFileExt(APath), '.dfm')
+        or SameText(ExtractFileExt(APath), '.fmx')) then
+      ResolveUnitModule(SourceForDesignFile(APath), LModule);
     // R3: Refresh(True) reloads the ENTIRE module from disk, discarding unsaved
     // edits in EVERY file of it — but the write only changed APath. Skip the forced
     // refresh when a SIBLING file has unsaved buffer edits, so SetDFMContent (writes

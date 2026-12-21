@@ -48,6 +48,7 @@ uses
   Aefos.OTA.Chat.Core.Config.Types,
   Aefos.OTA.Chat.Core.Config,
   Aefos.MCP.Types,
+  Aefos.MCP.SourceLanguage,
   Aefos.MCP.IntentGuard,
   Aefos.MCP.Server,
   Aefos.MCP.AddonGateway,
@@ -817,6 +818,8 @@ function _ResolveUnitModule(const AUnitNameOrPath: string;
   out AModule: IOTAModule): Boolean;
 var
   LServices: IOTAModuleServices;
+  LCandidates: TArray<string>;
+  LI: Integer;
 begin
   AModule := nil;
   Result := False;
@@ -825,8 +828,18 @@ begin
   if not _TryGetModuleServices(LServices) then
     Exit;
   AModule := LServices.FindModule(AUnitNameOrPath);
-  if not Assigned(AModule) and (ExtractFileExt(AUnitNameOrPath) = '') then
-    AModule := LServices.FindModule(AUnitNameOrPath + '.pas');
+  if not Assigned(AModule)
+    and (Pos('\', AUnitNameOrPath) = 0) and (Pos('/', AUnitNameOrPath) = 0)
+    and not IsUnitSourceFile(AUnitNameOrPath) then
+  begin
+    LCandidates := UnitSourceCandidates(AUnitNameOrPath);
+    for LI := 0 to High(LCandidates) do
+    begin
+      AModule := LServices.FindModule(LCandidates[LI]);
+      if Assigned(AModule) then
+        Break;
+    end;
+  end;
   Result := Assigned(AModule);
 end;
 
@@ -1850,7 +1863,8 @@ begin
   LForms := LFacade.ListProjectForms;
   for LFor := 0 to High(LForms) do
     if SameText(LForms[LFor].Name, AUnitName)
-      or SameText(LForms[LFor].Name + '.pas', AUnitName) then
+      or SameText(LForms[LFor].Name + '.pas', AUnitName)
+      or SameText(LForms[LFor].Name + '.cpp', AUnitName) then
       Exit(LForms[LFor].DfmPath);
 end;
 
@@ -1913,7 +1927,7 @@ begin
       LModuleInfo := LProject.GetModule(LFor);
       if not Assigned(LModuleInfo) then
         Continue;
-      if SameText(ExtractFileExt(LModuleInfo.FileName), '.pas') then
+      if IsUnitSourceFile(LModuleInfo.FileName) then
         LList.Add(LModuleInfo.FileName);
     end;
     Result := LList.ToArray;

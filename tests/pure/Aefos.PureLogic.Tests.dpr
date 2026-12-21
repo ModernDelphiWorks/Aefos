@@ -16,6 +16,7 @@ uses
   System.JSON,
   System.StrUtils,
   Aefos.MCP.Types,
+  Aefos.MCP.SourceLanguage,
   Aefos.MCP.Consent,
   Aefos.MCP.Tools.Common,
   Aefos.MCP.IntentGuard,
@@ -6326,53 +6327,105 @@ begin
   // Undo/Redo decision + card store cap + expired
   LStore := TAefosFormChangeCardStore.Create(FORM_CHANGES_MAX_CARDS);
   try
+    LSnap := Default(TFormChangeSnapshot);
     LSnap.CardId := '1-1';
     LSnap.ModuleFileName := 'C:\proj\Unit1.pas';
-    LSnap.PasBefore := 'unit Unit1; // before'#13#10;
+    SetLength(LSnap.SourceFiles, 1);
+    LSnap.SourceFiles[0].FileName := 'C:\proj\Unit1.pas';
+    LSnap.SourceFiles[0].BeforeText := 'unit Unit1; // before'#13#10;
+    LSnap.SourceFiles[0].AfterText := 'unit Unit1; // after'#13#10;
     LSnap.DfmBefore := 'object F: TF'#13#10'  Caption = ''B'''#13#10'end'#13#10;
-    LSnap.PasAfter := 'unit Unit1; // after'#13#10;
     LSnap.DfmAfter := 'object F: TF'#13#10'  Caption = ''A'''#13#10'end'#13#10;
     LStore.Add(LSnap);
 
     // Undo unchanged (CRLF vs LF difference ignored) -> write before
     LDec := DecideFormChangeForCard(LStore, '1-1', fcaUndo, False,
-      'unit Unit1; // after'#10, 'object F: TF'#10'  Caption = ''A'''#10'end',
+      ['unit Unit1; // after'#10], 'object F: TF'#10'  Caption = ''A'''#10'end',
       LOutSnap);
     Check('undo unchanged -> fcdsWrite with before texts',
       (LDec.Status = fcdsWrite) and
-      (LDec.TargetPas = LSnap.PasBefore) and
+      (Length(LDec.TargetSourceFiles) = 1) and
+      (LDec.TargetSourceFiles[0].FileName = 'C:\proj\Unit1.pas') and
+      (LDec.TargetSourceFiles[0].Text = LSnap.SourceFiles[0].BeforeText) and
       (LDec.TargetDfm = LSnap.DfmBefore));
 
     // Redo unchanged -> write after
     LDec := DecideFormChangeForCard(LStore, '1-1', fcaRedo, False,
-      LSnap.PasBefore, LSnap.DfmBefore, LOutSnap);
+      [LSnap.SourceFiles[0].BeforeText], LSnap.DfmBefore, LOutSnap);
     Check('redo unchanged -> fcdsWrite with after texts',
       (LDec.Status = fcdsWrite) and
-      (LDec.TargetPas = LSnap.PasAfter) and
+      (Length(LDec.TargetSourceFiles) = 1) and
+      (LDec.TargetSourceFiles[0].Text = LSnap.SourceFiles[0].AfterText) and
       (LDec.TargetDfm = LSnap.DfmAfter));
 
     // Changed -> fcdsChanged
     LDec := DecideFormChangeForCard(LStore, '1-1', fcaUndo, False,
-      'unit Unit1; // hand-edited', LSnap.DfmAfter, LOutSnap);
+      ['unit Unit1; // hand-edited'], LSnap.DfmAfter, LOutSnap);
     Check('undo changed -> fcdsChanged', LDec.Status = fcdsChanged);
     // Only the form changed (unit text identical) -> still fcdsChanged
     LDec := DecideFormChangeForCard(LStore, '1-1', fcaUndo, False,
-      LSnap.PasAfter, LSnap.DfmAfter + #13#10 + 'object X: TButton end', LOutSnap);
+      [LSnap.SourceFiles[0].AfterText], LSnap.DfmAfter + #13#10 + 'object X: TButton end', LOutSnap);
     Check('undo with only the form edited -> fcdsChanged', LDec.Status = fcdsChanged);
 
     // Forced -> fcdsWrite
     LDec := DecideFormChangeForCard(LStore, '1-1', fcaUndo, True,
-      'unit Unit1; // hand-edited', LSnap.DfmAfter, LOutSnap);
+      ['unit Unit1; // hand-edited'], LSnap.DfmAfter, LOutSnap);
     Check('undo forced -> fcdsWrite with before texts',
       (LDec.Status = fcdsWrite) and
-      (LDec.TargetPas = LSnap.PasBefore) and
+      (Length(LDec.TargetSourceFiles) = 1) and
+      (LDec.TargetSourceFiles[0].Text = LSnap.SourceFiles[0].BeforeText) and
       (LDec.TargetDfm = LSnap.DfmBefore));
 
     // Unknown card id -> error "card-expired"
     LDec := DecideFormChangeForCard(LStore, '99-9', fcaUndo, False,
-      '', '', LOutSnap);
+      nil, '', LOutSnap);
     Check('unknown card id -> fcdsError card-expired',
       (LDec.Status = fcdsError) and (LDec.ErrorMessage = 'card-expired'));
+
+    // C++ 2-file shape (.cpp + .h)
+    LSnap := Default(TFormChangeSnapshot);
+    LSnap.CardId := 'cpp-1';
+    LSnap.ModuleFileName := 'C:\proj\Unit1.cpp';
+    SetLength(LSnap.SourceFiles, 2);
+    LSnap.SourceFiles[0].FileName := 'C:\proj\Unit1.cpp';
+    LSnap.SourceFiles[0].BeforeText := '// cpp before'#13#10;
+    LSnap.SourceFiles[0].AfterText := '// cpp after'#13#10;
+    LSnap.SourceFiles[1].FileName := 'C:\proj\Unit1.h';
+    LSnap.SourceFiles[1].BeforeText := '// h before'#13#10;
+    LSnap.SourceFiles[1].AfterText := '// h after'#13#10;
+    LSnap.DfmBefore := 'object F: TF'#13#10'  Caption = ''B'''#13#10'end'#13#10;
+    LSnap.DfmAfter := 'object F: TF'#13#10'  Caption = ''A'''#13#10'end'#13#10;
+    LStore.Add(LSnap);
+
+    // C++ undo unchanged -> writes both .cpp and .h + .dfm
+    LDec := DecideFormChangeForCard(LStore, 'cpp-1', fcaUndo, False,
+      ['// cpp after'#10, '// h after'#10], 'object F: TF'#10'  Caption = ''A'''#10'end',
+      LOutSnap);
+    Check('cpp undo unchanged -> fcdsWrite with both .cpp and .h before texts',
+      (LDec.Status = fcdsWrite) and
+      (Length(LDec.TargetSourceFiles) = 2) and
+      (LDec.TargetSourceFiles[0].FileName = 'C:\proj\Unit1.cpp') and
+      (LDec.TargetSourceFiles[0].Text = '// cpp before'#13#10) and
+      (LDec.TargetSourceFiles[1].FileName = 'C:\proj\Unit1.h') and
+      (LDec.TargetSourceFiles[1].Text = '// h before'#13#10) and
+      (LDec.TargetDfm = LSnap.DfmBefore));
+
+    // C++ header-only edit -> counts as fcdsChanged
+    LDec := DecideFormChangeForCard(LStore, 'cpp-1', fcaUndo, False,
+      ['// cpp after'#13#10, '// h hand-edited'#13#10], LSnap.DfmAfter, LOutSnap);
+    Check('cpp header-only edit -> fcdsChanged', LDec.Status = fcdsChanged);
+    // Header no longer readable (only the .cpp came back) -> fcdsChanged, never a write
+    LDec := DecideFormChangeForCard(LStore, 'cpp-1', fcaUndo, False,
+      ['// cpp after'#13#10], LSnap.DfmAfter, LOutSnap);
+    Check('cpp undo with a missing header -> fcdsChanged', LDec.Status = fcdsChanged);
+
+    // C++ forced undo -> restores both .cpp and .h
+    LDec := DecideFormChangeForCard(LStore, 'cpp-1', fcaUndo, True,
+      ['// cpp after'#13#10, '// h hand-edited'#13#10], LSnap.DfmAfter, LOutSnap);
+    Check('cpp forced undo -> fcdsWrite restores both .cpp and .h',
+      (LDec.Status = fcdsWrite) and
+      (Length(LDec.TargetSourceFiles) = 2) and
+      (LDec.TargetSourceFiles[1].Text = '// h before'#13#10));
 
     // Cap at 20 drops oldest
     for LI := 2 to 21 do
@@ -6805,9 +6858,140 @@ begin
   end;
 end;
 
+procedure Test_SourceLanguage;
+var
+  LCands, LCompanions: TArray<string>;
+begin
+  Writeln('-- Aefos.MCP.SourceLanguage (Pascal + C++ classification) --');
+
+  // LanguageOfFile
+  Check('LanguageOfFile: .pas -> slPascal',
+    LanguageOfFile('C:\proj\Unit1.pas') = slPascal);
+  Check('LanguageOfFile: .PAS uppercase -> slPascal',
+    LanguageOfFile('Unit1.PAS') = slPascal);
+  Check('LanguageOfFile: .dpr -> slPascal',
+    LanguageOfFile('App.dpr') = slPascal);
+  Check('LanguageOfFile: .dpk -> slPascal',
+    LanguageOfFile('Pkg.dpk') = slPascal);
+  Check('LanguageOfFile: .cpp -> slCpp',
+    LanguageOfFile('Unit1.cpp') = slCpp);
+  Check('LanguageOfFile: .cc -> slCpp',
+    LanguageOfFile('Unit1.cc') = slCpp);
+  Check('LanguageOfFile: .cxx -> slCpp',
+    LanguageOfFile('Unit1.cxx') = slCpp);
+  Check('LanguageOfFile: .c -> slCpp',
+    LanguageOfFile('Unit1.c') = slCpp);
+  Check('LanguageOfFile: .h -> slCpp',
+    LanguageOfFile('Unit1.h') = slCpp);
+  Check('LanguageOfFile: .hpp -> slCpp',
+    LanguageOfFile('Unit1.hpp') = slCpp);
+  Check('LanguageOfFile: .dfm -> slUnknown',
+    LanguageOfFile('Unit1.dfm') = slUnknown);
+  Check('LanguageOfFile: empty -> slUnknown',
+    LanguageOfFile('') = slUnknown);
+
+  // UnitSourceCandidates
+  LCands := UnitSourceCandidates('Unit1');
+  Check('UnitSourceCandidates: Pascal first, then C++',
+    (Length(LCands) = 2) and (LCands[0] = 'Unit1.pas') and (LCands[1] = 'Unit1.cpp'));
+  Check('UnitSourceCandidates: empty -> empty array',
+    Length(UnitSourceCandidates('')) = 0);
+
+  // IsUnitSourceFile
+  Check('IsUnitSourceFile: .pas -> True', IsUnitSourceFile('C:\p\Unit1.pas'));
+  Check('IsUnitSourceFile: .cpp -> True', IsUnitSourceFile('C:\p\Unit1.cpp'));
+  Check('IsUnitSourceFile: .h -> False', not IsUnitSourceFile('C:\p\Unit1.h'));
+  Check('IsUnitSourceFile: .dfm -> False', not IsUnitSourceFile('C:\p\Unit1.dfm'));
+  Check('IsUnitSourceFile: .dpr -> False', not IsUnitSourceFile('C:\p\App.dpr'));
+
+  // CompanionSourceFiles
+  LCompanions := CompanionSourceFiles('C:\p\Unit1.pas',
+    function(const P: string): Boolean
+    begin
+      Result := True;
+    end);
+  Check('CompanionSourceFiles: Pascal -> [Unit1.pas]',
+    (Length(LCompanions) = 1) and (LCompanions[0] = 'C:\p\Unit1.pas'));
+
+  LCompanions := CompanionSourceFiles('C:\p\Unit1.cpp',
+    function(const P: string): Boolean
+    begin
+      Result := SameText(P, 'C:\p\Unit1.h') or SameText(P, 'C:\p\Unit1.hpp');
+    end);
+  Check('CompanionSourceFiles: C++ prefers .h when both .h and .hpp exist',
+    (Length(LCompanions) = 2) and (LCompanions[0] = 'C:\p\Unit1.cpp') and
+    (LCompanions[1] = 'C:\p\Unit1.h'));
+
+  LCompanions := CompanionSourceFiles('C:\p\Unit1.cpp',
+    function(const P: string): Boolean
+    begin
+      Result := SameText(P, 'C:\p\Unit1.hpp');
+    end);
+  Check('CompanionSourceFiles: C++ falls back to .hpp when only .hpp exists',
+    (Length(LCompanions) = 2) and (LCompanions[0] = 'C:\p\Unit1.cpp') and
+    (LCompanions[1] = 'C:\p\Unit1.hpp'));
+
+  LCompanions := CompanionSourceFiles('C:\p\Unit1.cpp',
+    function(const P: string): Boolean
+    begin
+      Result := False;
+    end);
+  Check('CompanionSourceFiles: C++ defaults to .h when neither exists',
+    (Length(LCompanions) = 2) and (LCompanions[0] = 'C:\p\Unit1.cpp') and
+    (LCompanions[1] = 'C:\p\Unit1.h'));
+
+  Check('CompanionSourceFiles: unknown -> empty',
+    Length(CompanionSourceFiles('C:\p\Unit1.txt',
+      function(const P: string): Boolean
+      begin
+        Result := True;
+      end)) = 0);
+
+  // DesignFileFor
+  Check('DesignFileFor: .dfm when .dfm exists',
+    DesignFileFor('C:\p\Unit1.cpp',
+      function(const P: string): Boolean
+      begin
+        Result := SameText(P, 'C:\p\Unit1.dfm') or SameText(P, 'C:\p\Unit1.fmx');
+      end) = 'C:\p\Unit1.dfm');
+  Check('DesignFileFor: .fmx when only .fmx exists',
+    DesignFileFor('C:\p\Unit1.cpp',
+      function(const P: string): Boolean
+      begin
+        Result := SameText(P, 'C:\p\Unit1.fmx');
+      end) = 'C:\p\Unit1.fmx');
+  Check('DesignFileFor: defaults to .dfm when neither exists',
+    DesignFileFor('C:\p\Unit1.pas',
+      function(const P: string): Boolean
+      begin
+        Result := False;
+      end) = 'C:\p\Unit1.dfm');
+
+  // SourceForDesignFile
+  Check('SourceForDesignFile: .pas when .pas exists',
+    SourceForDesignFile('C:\p\Unit1.dfm',
+      function(const P: string): Boolean
+      begin
+        Result := SameText(P, 'C:\p\Unit1.pas') or SameText(P, 'C:\p\Unit1.cpp');
+      end) = 'C:\p\Unit1.pas');
+  Check('SourceForDesignFile: .cpp when only .cpp exists',
+    SourceForDesignFile('C:\p\Unit1.fmx',
+      function(const P: string): Boolean
+      begin
+        Result := SameText(P, 'C:\p\Unit1.cpp');
+      end) = 'C:\p\Unit1.cpp');
+  Check('SourceForDesignFile: defaults to .pas when neither exists',
+    SourceForDesignFile('C:\p\Unit1.dfm',
+      function(const P: string): Boolean
+      begin
+        Result := False;
+      end) = 'C:\p\Unit1.pas');
+end;
+
 begin
   try
     Writeln('=== Aefos pure-logic headless tests ===');
+    Test_SourceLanguage;
     Test_ComponentRefResolution;
     Test_ConsentKinds;
     Test_CliHarness;

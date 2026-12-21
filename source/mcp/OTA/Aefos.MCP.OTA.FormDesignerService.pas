@@ -97,6 +97,7 @@ uses
   DesignIntf,
   ToolsAPI,
   Aefos.MCP.DFMParser,
+  Aefos.MCP.SourceLanguage,
   Aefos.Harness.View,
   Aefos.MCP.FlowGuide, // TFlowGuide.DanglingHandlerReason (SaveAllFiles guard V2)
   Aefos.MCP.OTA.FacadeShared,
@@ -161,7 +162,7 @@ begin
   Result := False;
   AItem := Default(TMCPRecordProjectForm);
   if not Assigned(AInfo) then Exit;
-  if not SameText(ExtractFileExt(AInfo.FileName), '.pas') then Exit;
+  if not IsUnitSourceFile(AInfo.FileName) then Exit;
   LDFMPath := _ExistingFormFile(AInfo.FileName); // .dfm (VCL) or .fmx (FMX)
   if LDFMPath = '' then Exit;
   LUnitName := AInfo.Name;
@@ -193,6 +194,7 @@ begin
     if _TryBuildProjectForm(LProject.GetModule(LFor), LItem) then
       if SameText(LItem.Name, AUnitName)
         or SameText(LItem.Name + '.pas', AUnitName)
+        or SameText(LItem.Name + '.cpp', AUnitName)
         or SameText(ChangeFileExt(ExtractFileName(LItem.ModulePath), ''), LBase) then
       begin
         ADfmPath := LItem.DfmPath;
@@ -658,6 +660,7 @@ begin
     for LFor := 0 to High(LForms) do
       if SameText(LForms[LFor].Name, AUnitName)
         or SameText(LForms[LFor].Name + '.pas', AUnitName)
+        or SameText(LForms[LFor].Name + '.cpp', AUnitName)
         or SameText(ChangeFileExt(ExtractFileName(LForms[LFor].ModulePath), ''),
           LBase) then
       begin
@@ -709,7 +712,7 @@ begin
     end;
     if Result <> '' then
       Exit;
-    LPasPath := ChangeFileExt(ADfmPath, '.pas');
+    LPasPath := SourceForDesignFile(ADfmPath);
     if TFile.Exists(LPasPath) then
       Result := TFile.ReadAllText(LPasPath);
   except
@@ -782,7 +785,7 @@ begin
       if Assigned(LModule) then
         THarnessView.NotifyBeforeDesignMutation(LModule.FileName, nil)
       else
-        THarnessView.NotifyBeforeDesignMutation(ChangeFileExt(LDfmPath, '.pas'), nil);
+        THarnessView.NotifyBeforeDesignMutation(SourceForDesignFile(LDfmPath), nil);
       try
         TFile.WriteAllText(LDfmPath, ADFMSource, TEncoding.UTF8);
         // Silent reload so an open designer/text view re-renders the new DFM

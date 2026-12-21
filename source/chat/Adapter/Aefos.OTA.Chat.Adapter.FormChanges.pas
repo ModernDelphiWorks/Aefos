@@ -31,7 +31,7 @@ type
     FTurn: TAefosFormChangesTurn;
     FBeforePngByForm: TDictionary<string, TBytes>;
     FBeforeImgIdByForm: TDictionary<string, string>;
-    FPasBeforeByForm: TDictionary<string, string>;
+    FSourcesBeforeByForm: TDictionary<string, TArray<TFormSourceFileWrite>>;
     FCardStore: TAefosFormChangeCardStore;
     FImgSeq: Integer;
     FSuspended: Boolean;
@@ -63,7 +63,8 @@ uses
   ToolsAPI,
   Aefos.Compat.IO,
   Aefos.Harness.View,
-  Aefos.MCP.OTA.FacadeShared;
+  Aefos.MCP.OTA.FacadeShared,
+  Aefos.MCP.SourceLanguage;
 
 function _SameBytes(const A, B: TBytes): Boolean;
 var
@@ -104,7 +105,7 @@ begin
     Exit;
   if AModuleFileName <> '' then
   begin
-    LDfmPath := ChangeFileExt(AModuleFileName, '.dfm');
+    LDfmPath := DesignFileFor(AModuleFileName);
     if TFile.Exists(LDfmPath) then
     try
       Result := TAefosText.ReadAllUtf8(LDfmPath);
@@ -114,17 +115,42 @@ begin
   end;
 end;
 
-function _ReadPasForModule(const AModule: IOTAModule;
-  const AModuleFileName: string): string;
+function _FindSourceEditorByFileName(const AModule: IOTAModule;
+  const AFileName: string): IOTASourceEditor;
+var
+  LIdx: Integer;
+  LEditor: IOTAEditor;
+  LSource: IOTASourceEditor;
+begin
+  Result := nil;
+  if (not Assigned(AModule)) or (AFileName = '') then
+    Exit;
+  for LIdx := 0 to AModule.GetModuleFileCount - 1 do
+  begin
+    LEditor := AModule.GetModuleFileEditor(LIdx);
+    if Supports(LEditor, IOTASourceEditor, LSource) and
+       SameText(LSource.FileName, AFileName) then
+      Exit(LSource);
+  end;
+  for LIdx := 0 to AModule.GetModuleFileCount - 1 do
+  begin
+    LEditor := AModule.GetModuleFileEditor(LIdx);
+    if Supports(LEditor, IOTASourceEditor, LSource) and
+       SameText(ExtractFileName(LSource.FileName), ExtractFileName(AFileName)) then
+      Exit(LSource);
+  end;
+end;
+
+function _ReadSourceFileForModule(const AModule: IOTAModule;
+  const AFileName: string): string;
 var
   LSource: IOTASourceEditor;
   LReader: IOTAEditReader;
-  LPasPath: string;
 begin
   Result := '';
-  if Assigned(AModule) then
+  if Assigned(AModule) and (AFileName <> '') then
   begin
-    LSource := TFacadeShared.FirstSourceEditor(AModule);
+    LSource := _FindSourceEditorByFileName(AModule, AFileName);
     if Assigned(LSource) then
     begin
       LReader := LSource.CreateReader;
@@ -135,15 +161,11 @@ begin
       end;
     end;
   end;
-  if AModuleFileName <> '' then
-  begin
-    LPasPath := ChangeFileExt(AModuleFileName, '.pas');
-    if TFile.Exists(LPasPath) then
-    try
-      Result := TAefosText.ReadAllUtf8(LPasPath);
-    except
-      Result := '';
-    end;
+  if (AFileName <> '') and TFile.Exists(AFileName) then
+  try
+    Result := TAefosText.ReadAllUtf8(AFileName);
+  except
+    Result := '';
   end;
 end;
 
@@ -158,7 +180,7 @@ begin
   FTurn := TAefosFormChangesTurn.Create;
   FBeforePngByForm := TDictionary<string, TBytes>.Create;
   FBeforeImgIdByForm := TDictionary<string, string>.Create;
-  FPasBeforeByForm := TDictionary<string, string>.Create;
+  FSourcesBeforeByForm := TDictionary<string, TArray<TFormSourceFileWrite>>.Create;
   FCardStore := TAefosFormChangeCardStore.Create(FORM_CHANGES_MAX_CARDS);
   FImgSeq := 0;
   FSuspended := False;
@@ -171,7 +193,7 @@ destructor TAefosFormChangesAdapter.Destroy;
 begin
   UninstallHook;
   FCardStore.Free;
-  FPasBeforeByForm.Free;
+  FSourcesBeforeByForm.Free;
   FBeforeImgIdByForm.Free;
   FBeforePngByForm.Free;
   FTurn.Free;
@@ -262,7 +284,7 @@ procedure TAefosFormChangesAdapter.BeginTurn;
 begin
   FBeforePngByForm.Clear;
   FBeforeImgIdByForm.Clear;
-  FPasBeforeByForm.Clear;
+  FSourcesBeforeByForm.Clear;
   FTurn.BeginTurn;
   Trace('BeginTurn');
 end;
@@ -270,11 +292,14 @@ end;
 procedure TAefosFormChangesAdapter._OnBeforeDesignMutation(
   const AModuleFileName: string; const AForm: TComponent);
 var
-  LFormId, LTitle, LDfmBefore, LPasBefore, LImgId, LReason, LKey: string;
+  LFormId, LTitle, LDfmBefore, LImgId, LReason, LKey: string;
   LModule: IOTAModule;
   LForm: TComponent;
   LPngBytes: TBytes;
   LResolved, LCaptureOk: Boolean;
+  LCompanions: TArray<string>;
+  LBeforeSources: TArray<TFormSourceFileWrite>;
+  LIdx: Integer;
 begin
   try
     if FSuspended then
@@ -302,9 +327,15 @@ begin
     LModule := nil;
     LResolved := TFacadeShared.ResolveUnitModule(LFormId, LModule);
     LDfmBefore := _ReadDfmForModule(LModule, LFormId);
-    LPasBefore := _ReadPasForModule(LModule, LFormId);
+    LCompanions := CompanionSourceFiles(LFormId);
+    SetLength(LBeforeSources, Length(LCompanions));
+    for LIdx := 0 to High(LCompanions) do
+    begin
+      LBeforeSources[LIdx].FileName := LCompanions[LIdx];
+      LBeforeSources[LIdx].Text := _ReadSourceFileForModule(LModule, LCompanions[LIdx]);
+    end;
     LKey := LowerCase(LFormId);
-    FPasBeforeByForm.AddOrSetValue(LKey, LPasBefore);
+    FSourcesBeforeByForm.AddOrSetValue(LKey, LBeforeSources);
 
     LForm := AForm;
     if not Assigned(LForm) then
@@ -345,7 +376,7 @@ end;
 procedure TAefosFormChangesAdapter.FinishTurn;
 var
   LForms: TArray<string>;
-  LFormId, LKey, LDfmAfter, LPasAfter, LPasBefore, LBeforeImgId, LAfterImgId,
+  LFormId, LKey, LDfmAfter, LBeforeImgId, LAfterImgId,
   LReason, LPayload: string;
   LPayloadInfo: string;
   LModule: IOTAModule;
@@ -353,6 +384,10 @@ var
   LBeforeBytes, LAfterBytes: TBytes;
   LHasBefore, LHasAfter, LResolved: Boolean;
   LSnapshot: TFormChangeSnapshot;
+  LBeforeSources, LCompanions: TArray<string>;
+  LStoredBefore: TArray<TFormSourceFileWrite>;
+  LSnapSources: TArray<TFormSourceFileSnapshot>;
+  LIdx: Integer;
 begin
   try
     if not FTurn.Active then
@@ -377,7 +412,6 @@ begin
         Trace(Format('FinishTurn form="%s": resolve=True dfmAfterLen=0', [LFormId]));
         Continue;
       end;
-      LPasAfter := _ReadPasForModule(LModule, LFormId);
 
       LKey := LowerCase(LFormId);
       LHasBefore := FBeforePngByForm.TryGetValue(LKey, LBeforeBytes)
@@ -413,11 +447,33 @@ begin
       LSnapshot := Default(TFormChangeSnapshot);
       LSnapshot.CardId := FTurn.LastCardId;
       LSnapshot.ModuleFileName := LFormId;
-      if not FPasBeforeByForm.TryGetValue(LKey, LPasBefore) then
-        LPasBefore := '';
-      LSnapshot.PasBefore := LPasBefore;
+      if not FSourcesBeforeByForm.TryGetValue(LKey, LStoredBefore) then
+        SetLength(LStoredBefore, 0);
+      if Length(LStoredBefore) > 0 then
+      begin
+        SetLength(LSnapSources, Length(LStoredBefore));
+        for LIdx := 0 to High(LStoredBefore) do
+        begin
+          LSnapSources[LIdx].FileName := LStoredBefore[LIdx].FileName;
+          LSnapSources[LIdx].BeforeText := LStoredBefore[LIdx].Text;
+          LSnapSources[LIdx].AfterText := _ReadSourceFileForModule(
+            LModule, LStoredBefore[LIdx].FileName);
+        end;
+      end
+      else
+      begin
+        LCompanions := CompanionSourceFiles(LFormId);
+        SetLength(LSnapSources, Length(LCompanions));
+        for LIdx := 0 to High(LCompanions) do
+        begin
+          LSnapSources[LIdx].FileName := LCompanions[LIdx];
+          LSnapSources[LIdx].BeforeText := '';
+          LSnapSources[LIdx].AfterText := _ReadSourceFileForModule(
+            LModule, LCompanions[LIdx]);
+        end;
+      end;
+      LSnapshot.SourceFiles := LSnapSources;
       LSnapshot.DfmBefore := FTurn.LastDfmBefore;
-      LSnapshot.PasAfter := LPasAfter;
       LSnapshot.DfmAfter := LDfmAfter;
       FCardStore.Add(LSnapshot);
 
@@ -441,7 +497,7 @@ begin
     FTurn.EndTurn;
     FBeforePngByForm.Clear;
     FBeforeImgIdByForm.Clear;
-    FPasBeforeByForm.Clear;
+    FSourcesBeforeByForm.Clear;
     Trace('EndTurn');
   except
     // Never raise on turn completion.
@@ -449,7 +505,7 @@ begin
       FTurn.EndTurn;
       FBeforePngByForm.Clear;
       FBeforeImgIdByForm.Clear;
-      FPasBeforeByForm.Clear;
+      FSourcesBeforeByForm.Clear;
     except
     end;
   end;
@@ -465,11 +521,13 @@ procedure TAefosFormChangesAdapter.HandleAction(const AMessage: string);
 var
   LAction: TFormChangeActionKind;
   LForced: Boolean;
-  LCardId, LActionStr, LCurrentPas, LCurrentDfm, LPasPath, LDfmPath: string;
+  LCardId, LActionStr, LCurrentDfm, LDfmPath: string;
+  LCurrentSources: TArray<string>;
   LSnapshot: TFormChangeSnapshot;
   LDecision: TFormChangeDecision;
   LModule: IOTAModule;
   LFormEditor: IOTAFormEditor;
+  LIdx: Integer;
 begin
   LCardId := '';
   LActionStr := 'undo';
@@ -490,10 +548,13 @@ begin
 
     LModule := nil;
     TFacadeShared.ResolveUnitModule(LSnapshot.ModuleFileName, LModule);
-    LCurrentPas := _ReadPasForModule(LModule, LSnapshot.ModuleFileName);
+    SetLength(LCurrentSources, Length(LSnapshot.SourceFiles));
+    for LIdx := 0 to High(LSnapshot.SourceFiles) do
+      LCurrentSources[LIdx] := _ReadSourceFileForModule(
+        LModule, LSnapshot.SourceFiles[LIdx].FileName);
     LCurrentDfm := _ReadDfmForModule(LModule, LSnapshot.ModuleFileName);
 
-    LDecision := DecideFormChangeAction(LAction, LForced, LCurrentPas,
+    LDecision := DecideFormChangeAction(LAction, LForced, LCurrentSources,
       LCurrentDfm, LSnapshot);
     if LDecision.Status = fcdsChanged then
     begin
@@ -507,18 +568,17 @@ begin
       Exit;
     end;
 
-    LPasPath := ChangeFileExt(LSnapshot.ModuleFileName, '.pas');
-    LDfmPath := ChangeFileExt(LSnapshot.ModuleFileName, '.dfm');
-    // FMX forms keep their design in .fmx, not .dfm.
-    if (not FileExists(LDfmPath)) and FileExists(ChangeFileExt(LSnapshot.ModuleFileName, '.fmx')) then
-      LDfmPath := ChangeFileExt(LSnapshot.ModuleFileName, '.fmx');
+    LDfmPath := DesignFileFor(LSnapshot.ModuleFileName);
     FSuspended := True;
     try
-      // Write both files to disk first and refresh the module once, because
-      // TFacadeShared.RefreshModuleFromDisk vetoes Refresh(True) whenever a
-      // sibling buffer (.pas) is dirty (_ModuleHasUnsavedSibling). Writing both
-      // together and refreshing once keeps .pas and .dfm consistent.
-      TFile.WriteAllText(LPasPath, LDecision.TargetPas, TEncoding.UTF8);
+      // Write all companion source files + design file to disk first and refresh
+      // the module once, because TFacadeShared.RefreshModuleFromDisk vetoes
+      // Refresh(True) whenever a sibling buffer is dirty (_ModuleHasUnsavedSibling).
+      // Writing together and refreshing once keeps sources and .dfm/.fmx consistent.
+      for LIdx := 0 to High(LDecision.TargetSourceFiles) do
+        if LDecision.TargetSourceFiles[LIdx].FileName <> '' then
+          TFile.WriteAllText(LDecision.TargetSourceFiles[LIdx].FileName,
+            LDecision.TargetSourceFiles[LIdx].Text, TEncoding.UTF8);
       TFile.WriteAllText(LDfmPath, LDecision.TargetDfm, TEncoding.UTF8);
       if Assigned(LModule) then
       begin

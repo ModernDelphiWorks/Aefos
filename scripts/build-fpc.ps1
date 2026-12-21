@@ -52,6 +52,7 @@ New-Item -ItemType Directory -Force -Path $out | Out-Null
 # The RTL-only pure core proven to compile standalone under FPC (Phase B).
 $units = @(
   'Aefos.MCP.Types',
+  'Aefos.MCP.SourceLanguage',
   'Aefos.MCP.PasParser',
   'Aefos.MCP.DPRParser',
   'Aefos.MCP.DFMParser',

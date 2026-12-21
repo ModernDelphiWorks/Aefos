@@ -88,7 +88,8 @@ uses
   ToolsAPI,
   FileHistoryAPI,
   Aefos.MCP.GitFacade,
-  Aefos.MCP.OTA.FacadeShared;
+  Aefos.MCP.OTA.FacadeShared,
+  Aefos.MCP.OTA.ReviewGate;
 
 const
   // Same ceiling FacadeShared._ReadBytes uses for a live buffer — a revision
@@ -363,7 +364,8 @@ begin
         Exit;
       end;
       LFile := LSource.FileName;
-      LText := TFacadeShared.ReadBytes(LSource.CreateReader);
+      LText := TReviewGate.AcceptedView(LFile,
+        TFacadeShared.ReadBytes(LSource.CreateReader));
       LOk := True;
     end);
   AFileName := LFile;
@@ -398,7 +400,8 @@ begin
         if LSource <> nil then
         begin
           LFile := LSource.FileName;
-          LText := TFacadeShared.ReadBytes(LSource.CreateReader);
+          LText := TReviewGate.AcceptedView(LFile,
+            TFacadeShared.ReadBytes(LSource.CreateReader));
           LOk := True;
           Exit;
         end;

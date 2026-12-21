@@ -57,6 +57,7 @@ uses
   ToolsAPI,
   Aefos.MCP.DPRParser,
   Aefos.MCP.OTA.FacadeShared,
+  Aefos.MCP.OTA.ReviewGate,
   Aefos.MCP.OTA.UnitCreatePolicy,
   Aefos.MCP.OTA.StructuralWritePolicy;
 
@@ -105,7 +106,8 @@ begin
           Exit;
         LSource := TFacadeShared.FirstSourceEditor(LProject);
         if Assigned(LSource) then
-          LContent := TFacadeShared.ReadBytes(LSource.CreateReader);
+          LContent := TReviewGate.AcceptedView(LSource.FileName,
+            TFacadeShared.ReadBytes(LSource.CreateReader));
       except
         LContent := '';
       end;

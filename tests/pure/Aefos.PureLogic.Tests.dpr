@@ -18,6 +18,7 @@ uses
   Aefos.MCP.Types,
   Aefos.MCP.SourceLanguage,
   Aefos.MCP.CppSource,
+  Aefos.MCP.ReviewText,
   Aefos.MCP.Consent,
   Aefos.MCP.Tools.Common,
   Aefos.MCP.IntentGuard,
@@ -7169,6 +7170,283 @@ begin
     (Copy(LSrc, LInfo.HeaderStart, 15) = 'void __fastcall'));
 end;
 
+procedure Test_ReviewText;
+var
+  LRaw, LExpected, LOldLines, LNewLines: string;
+  LBlk1, LBlk2: TReviewTextBlock;
+  LRedFrom, LRedTo, LGreenFrom, LGreenTo, LFrom, LTo: Integer;
+begin
+  Writeln('--- Test_ReviewText ---');
+
+  // 1. Empty block list -> identical string
+  LRaw := 'line1'#13#10'line2'#13#10;
+  Check('ReviewText: empty list returns identical string',
+    AcceptedText(LRaw, []) = LRaw);
+
+  // 2. One block at stored range (CRLF preserved)
+  LRaw := 'unit U1;'#13#10'  old1;'#13#10'  new1;'#13#10'end.'#13#10;
+  LBlk1.OldFrom := 2;
+  LBlk1.OldTo := 2;
+  LBlk1.OldText := '  old1;';
+  LBlk1.NewText := '  new1;';
+  Check('ReviewText: LocateReview finds at stored range',
+    LocateReview(LRaw, LBlk1, LRedFrom, LRedTo, LGreenFrom, LGreenTo) and
+    (LRedFrom = 2) and (LRedTo = 2) and (LGreenFrom = 3) and (LGreenTo = 3));
+  Check('ReviewText: one block removed, CRLF preserved',
+    AcceptedText(LRaw, [LBlk1]) = 'unit U1;'#13#10'  new1;'#13#10'end.'#13#10);
+
+  // 3. Two blocks (order independent) + adjacent red+green
+  LRaw :=
+    'a'#13#10 +
+    'red1'#13#10 +
+    'green1'#13#10 +
+    'b'#13#10 +
+    'red2a'#13#10 +
+    'red2b'#13#10 +
+    'green2'#13#10 +
+    'c'#13#10;
+  LBlk1.OldFrom := 2; LBlk1.OldTo := 2; LBlk1.OldText := 'red1'; LBlk1.NewText := 'green1';
+  LBlk2.OldFrom := 5; LBlk2.OldTo := 6; LBlk2.OldText := 'red2a'#10'red2b'; LBlk2.NewText := 'green2';
+  LExpected := 'a'#13#10'green1'#13#10'b'#13#10'green2'#13#10'c'#13#10;
+  Check('ReviewText: two blocks order A,B',
+    AcceptedText(LRaw, [LBlk1, LBlk2]) = LExpected);
+  Check('ReviewText: two blocks order B,A',
+    AcceptedText(LRaw, [LBlk2, LBlk1]) = LExpected);
+
+  // 4. Red already deleted -> unchanged and green kept
+  LRaw := 'a'#13#10'green1'#13#10'b'#13#10;
+  LBlk1.OldFrom := 2; LBlk1.OldTo := 2; LBlk1.OldText := 'red1'; LBlk1.NewText := 'green1';
+  Check('ReviewText: red already deleted -> LocateReview False',
+    not LocateReview(LRaw, LBlk1, LRedFrom, LRedTo, LGreenFrom, LGreenTo));
+  Check('ReviewText: red already deleted -> unchanged, green kept',
+    AcceptedText(LRaw, [LBlk1]) = LRaw);
+
+  // 5. Shifted by lines inserted above (Rule b)
+  LRaw := 'top1'#10'top2'#10'a'#10'red1'#10'green1'#10'b'#10;
+  LBlk1.OldFrom := 2; LBlk1.OldTo := 2; LBlk1.OldText := 'red1'; LBlk1.NewText := 'green1';
+  Check('ReviewText: shifted by lines above -> relocated',
+    LocateReview(LRaw, LBlk1, LRedFrom, LRedTo, LGreenFrom, LGreenTo) and
+    (LRedFrom = 4) and (LRedTo = 4) and (LGreenFrom = 5) and (LGreenTo = 5));
+  Check('ReviewText: shifted block removed, LF preserved',
+    AcceptedText(LRaw, [LBlk1]) = 'top1'#10'top2'#10'a'#10'green1'#10'b'#10);
+
+  // 6. Two identical pairs: stored position wrong -> False, right -> that one
+  LRaw := 'hdr'#10'dup'#10'g'#10'mid'#10'dup'#10'g'#10'end'#10;
+  LBlk1.OldFrom := 1; LBlk1.OldTo := 1; LBlk1.OldText := 'dup'; LBlk1.NewText := 'g';
+  Check('ReviewText: two identical pairs, wrong stored pos -> False',
+    not LocateReview(LRaw, LBlk1, LRedFrom, LRedTo, LGreenFrom, LGreenTo));
+  Check('ReviewText: two identical pairs, wrong stored pos -> untouched',
+    AcceptedText(LRaw, [LBlk1]) = LRaw);
+  LBlk1.OldFrom := 5; LBlk1.OldTo := 5; LBlk1.OldText := 'dup'; LBlk1.NewText := 'g';
+  Check('ReviewText: two identical pairs, right stored pos -> that one (Rule a)',
+    LocateReview(LRaw, LBlk1, LRedFrom, LRedTo, LGreenFrom, LGreenTo) and
+    (LRedFrom = 5) and (LRedTo = 5) and (LGreenFrom = 6) and (LGreenTo = 6));
+
+  // 7. Block at file start and block at file end (no trailing EOL)
+  LRaw := 'redStart'#13#10'mid'#13#10'redEnd';
+  LBlk1.OldFrom := 1; LBlk1.OldTo := 1; LBlk1.OldText := 'redStart'; LBlk1.NewText := '';
+  LBlk2.OldFrom := 3; LBlk2.OldTo := 3; LBlk2.OldText := 'redEnd'; LBlk2.NewText := '';
+  Check('ReviewText: block at file start and end',
+    AcceptedText(LRaw, [LBlk1, LBlk2]) = 'mid'#13#10);
+
+  // 8. Indentation differences as the gutter tolerates them
+  LRaw := 'begin'#13#10'    ShowMessage(''hi'');'#13#10'    Close;'#13#10'end;'#13#10;
+  LBlk1.OldFrom := 2; LBlk1.OldTo := 2; LBlk1.OldText := 'ShowMessage(''hi'');'; LBlk1.NewText := 'Close;';
+  Check('ReviewText: indentation difference tolerated',
+    AcceptedText(LRaw, [LBlk1]) = 'begin'#13#10'    Close;'#13#10'end;'#13#10);
+
+  // 9. Exact live case: C++ stub red + green with Close();
+  LRaw :=
+    'void __fastcall TForm1::Button1Click(TObject *Sender)'#13#10 +
+    '{'#13#10 +
+    '}'#13#10 +
+    'void __fastcall TForm1::Button1Click(TObject *Sender)'#13#10 +
+    '{'#13#10 +
+    '  Close();'#13#10 +
+    '}'#13#10;
+  LBlk1.OldFrom := 1;
+  LBlk1.OldTo := 3;
+  LBlk1.OldText :=
+    'void __fastcall TForm1::Button1Click(TObject *Sender)'#13#10 +
+    '{'#13#10 +
+    '}';
+  LBlk1.NewText :=
+    'void __fastcall TForm1::Button1Click(TObject *Sender)'#13#10 +
+    '{'#13#10 +
+    '  Close();'#13#10 +
+    '}';
+  Check('ReviewText: C++ live stub red + green Close();',
+    AcceptedText(LRaw, [LBlk1]) =
+    'void __fastcall TForm1::Button1Click(TObject *Sender)'#13#10 +
+    '{'#13#10 +
+    '  Close();'#13#10 +
+    '}'#13#10);
+
+  // 10. Rule c: red deleted by agent while green contains red line (LF and CRLF)
+  LRaw := 'begin'#10'  x := 1;'#10'  y := 2;'#10'end;'#10;
+  LBlk1.OldFrom := 2; LBlk1.OldTo := 2; LBlk1.OldText := '  x := 1;'; LBlk1.NewText := '  x := 1;'#10'  y := 2;';
+  Check('ReviewText: Rule c (LF) -> LocateReview False',
+    not LocateReview(LRaw, LBlk1, LRedFrom, LRedTo, LGreenFrom, LGreenTo));
+  Check('ReviewText: Rule c (LF) -> AcceptedText unchanged',
+    AcceptedText(LRaw, [LBlk1]) = LRaw);
+
+  LRaw := 'begin'#13#10'  x := 1;'#13#10'  y := 2;'#13#10'end;'#13#10;
+  LBlk1.OldFrom := 2; LBlk1.OldTo := 2; LBlk1.OldText := '  x := 1;'; LBlk1.NewText := '  x := 1;'#13#10'  y := 2;';
+  Check('ReviewText: Rule c (CRLF) -> LocateReview False',
+    not LocateReview(LRaw, LBlk1, LRedFrom, LRedTo, LGreenFrom, LGreenTo));
+  Check('ReviewText: Rule c (CRLF) -> AcceptedText unchanged',
+    AcceptedText(LRaw, [LBlk1]) = LRaw);
+
+  // 11. Rule d: user-edited green -> red found, green 0,0
+  LRaw := 'begin'#10'  oldLine;'#10'  userEdited;'#10'end;'#10;
+  LBlk1.OldFrom := 2; LBlk1.OldTo := 2; LBlk1.OldText := '  oldLine;'; LBlk1.NewText := '  newLine;';
+  Check('ReviewText: Rule d (user-edited green) -> red found, green 0,0',
+    LocateReview(LRaw, LBlk1, LRedFrom, LRedTo, LGreenFrom, LGreenTo) and
+    (LRedFrom = 2) and (LRedTo = 2) and (LGreenFrom = 0) and (LGreenTo = 0));
+
+  // 12. Pure deletion
+  LRaw := 'a'#10'del1'#10'del2'#10'b'#10;
+  LBlk1.OldFrom := 2; LBlk1.OldTo := 3; LBlk1.OldText := 'del1'#10'del2'; LBlk1.NewText := '';
+  Check('ReviewText: pure deletion -> LocateReview finds red, green 0,0',
+    LocateReview(LRaw, LBlk1, LRedFrom, LRedTo, LGreenFrom, LGreenTo) and
+    (LRedFrom = 2) and (LRedTo = 3) and (LGreenFrom = 0) and (LGreenTo = 0));
+  Check('ReviewText: pure deletion -> AcceptedText removes red',
+    AcceptedText(LRaw, [LBlk1]) = 'a'#10'b'#10);
+
+  // 13. Green with a blank first and a blank last line
+  LRaw := 'old;'#10''#10'  mid;'#10''#10'after;'#10;
+  LBlk1.OldFrom := 1; LBlk1.OldTo := 1; LBlk1.OldText := 'old;'; LBlk1.NewText := #10'  mid;'#10#10#10;
+  Check('ReviewText: green with blank first and last line',
+    LocateReview(LRaw, LBlk1, LRedFrom, LRedTo, LGreenFrom, LGreenTo) and
+    (LRedFrom = 1) and (LRedTo = 1) and (LGreenFrom = 2) and (LGreenTo = 4) and
+    (AcceptedText(LRaw, [LBlk1]) = #10'  mid;'#10#10'after;'#10));
+
+  // 14. ExpandToLines: middle of a line
+  Check('ExpandToLines: middle of a line',
+    ExpandToLines('  Width := 100;', '100', '200', LFrom, LTo, LOldLines, LNewLines) and
+    (LFrom = 1) and (LTo = 1) and
+    (LOldLines = '  Width := 100;') and (LNewLines = '  Width := 200;'));
+
+  // 15. ExpandToLines: partial at both ends over 2+ lines
+  Check('ExpandToLines: partial at both ends over 2+ lines',
+    ExpandToLines('  if A then'#10'    Foo(1);', 'A then'#10'    Foo', 'B then'#10'    Bar',
+      LFrom, LTo, LOldLines, LNewLines) and
+    (LFrom = 1) and (LTo = 2) and
+    (LOldLines = '  if A then'#10'    Foo(1);') and
+    (LNewLines = '  if B then'#10'    Bar(1);'));
+
+  // 16. ExpandToLines: whole lines
+  Check('ExpandToLines: whole lines',
+    ExpandToLines('a'#10'b'#10'c'#10'd', 'b'#10'c', 'B'#10'C',
+      LFrom, LTo, LOldLines, LNewLines) and
+    (LFrom = 2) and (LTo = 3) and (LOldLines = 'b'#10'c') and (LNewLines = 'B'#10'C'));
+
+  // 17. ExpandToLines: trailing newline in oldText does not drag next line
+  Check('ExpandToLines: trailing newline does not drag next line',
+    ExpandToLines('a'#10'b'#10'c', 'b'#10, 'B',
+      LFrom, LTo, LOldLines, LNewLines) and
+    (LFrom = 2) and (LTo = 2) and (LOldLines = 'b') and (LNewLines = 'B'));
+
+  // 18. ExpandToLines: duplicate -> False
+  Check('ExpandToLines: duplicate -> False',
+    not ExpandToLines('x'#10'dup'#10'y'#10'dup', 'dup', 'z',
+      LFrom, LTo, LOldLines, LNewLines));
+
+  // 19. ExpandToLines: absent -> False
+  Check('ExpandToLines: absent -> False',
+    not ExpandToLines('x'#10'y', 'missing', 'z',
+      LFrom, LTo, LOldLines, LNewLines));
+
+  // 20. ExpandToLines: LF anchor in a CRLF buffer
+  Check('ExpandToLines: LF anchor in CRLF buffer',
+    ExpandToLines('a'#13#10'b'#13#10'c'#13#10, 'b'#10'c', 'B'#10'C',
+      LFrom, LTo, LOldLines, LNewLines) and
+    (LFrom = 2) and (LTo = 3) and (LOldLines = 'b'#10'c') and (LNewLines = 'B'#10'C'));
+
+  // 21. ExpandToLines: first line
+  Check('ExpandToLines: first line',
+    ExpandToLines('first'#10'second', 'first', 'FIRST',
+      LFrom, LTo, LOldLines, LNewLines) and
+    (LFrom = 1) and (LTo = 1) and (LOldLines = 'first') and (LNewLines = 'FIRST'));
+
+  // 22. ExpandToLines: last line without EOL
+  Check('ExpandToLines: last line without EOL',
+    ExpandToLines('first'#10'last', 'last', 'LAST',
+      LFrom, LTo, LOldLines, LNewLines) and
+    (LFrom = 2) and (LTo = 2) and (LOldLines = 'last') and (LNewLines = 'LAST'));
+
+  // 23. ExpandToLines: empty newText for whole lines -> newLines empty
+  Check('ExpandToLines: empty newText for whole lines -> newLines empty',
+    ExpandToLines('a'#10'del'#10'b', 'del', '',
+      LFrom, LTo, LOldLines, LNewLines) and
+    (LFrom = 2) and (LTo = 2) and (LOldLines = 'del') and (LNewLines = ''));
+
+  // 24. ExpandToLines: trimmed retry preserves buffer indentation without doubling
+  Check('ExpandToLines: trimmed retry does not double indentation',
+    ExpandToLines('  Foo;', #10'    Foo;'#10, #10'    Bar;'#10,
+      LFrom, LTo, LOldLines, LNewLines) and
+    (LFrom = 1) and (LTo = 1) and (LOldLines = '  Foo;') and (LNewLines = '  Bar;'));
+
+  // 25. LocateGreen: stored position, shifted, not found, ambiguous, empty
+  LRaw := 'g1'#10'g2'#10'sep'#10'g1'#10'g2'#10;
+  Check('LocateGreen: stored position matches even when duplicated',
+    LocateGreen(LRaw, 4, 5, 'g1'#10'g2', LFrom, LTo) and
+    (LFrom = 4) and (LTo = 5));
+  Check('LocateGreen: ambiguous when stored position wrong -> False',
+    not LocateGreen(LRaw, 2, 3, 'g1'#10'g2', LFrom, LTo));
+  Check('LocateGreen: shifted unique match',
+    LocateGreen('top'#10'g1'#10'g2'#10, 1, 2, 'g1'#10'g2', LFrom, LTo) and
+    (LFrom = 2) and (LTo = 3));
+  Check('LocateGreen: absent -> False',
+    not LocateGreen(LRaw, 1, 1, 'missing', LFrom, LTo));
+  Check('LocateGreen: empty newText -> False',
+    not LocateGreen(LRaw, 1, 1, '', LFrom, LTo));
+
+  // 26. HasEmptyRoutineBody (C++)
+  Check('HasEmptyRoutineBody C++: a quote inside a char literal opens no string',
+    HasEmptyRoutineBody('{ a = ''"''; } void g() { }', True));
+  Check('HasEmptyRoutineBody(C++): live stub with blank line',
+    HasEmptyRoutineBody(
+      'void __fastcall TForm1::Button1Click(TObject *Sender)'#13#10 +
+      '{'#13#10 +
+      #13#10 +
+      '}', True));
+  Check('HasEmptyRoutineBody(C++): {} on one line',
+    HasEmptyRoutineBody('void f() {}', True));
+  Check('HasEmptyRoutineBody(C++): non-empty body -> False',
+    not HasEmptyRoutineBody('void f() { Close(); }', True));
+  Check('HasEmptyRoutineBody(C++): comment-only body',
+    HasEmptyRoutineBody('void f() { // todo'#10' /* nothing */ }', True));
+  Check('HasEmptyRoutineBody(C++): braces inside string -> False',
+    not HasEmptyRoutineBody('const char* s = "{}";', True));
+  Check('HasEmptyRoutineBody(C++): braces inside char literal -> False',
+    not HasEmptyRoutineBody('char a = ''{''; char b = ''}'';', True));
+  Check('HasEmptyRoutineBody(C++): initialiser {} -> True (harmless)',
+    HasEmptyRoutineBody('int a[] = {};', True));
+
+  // 27. HasEmptyRoutineBody (Pascal)
+  Check('HasEmptyRoutineBody(Pascal): stub',
+    HasEmptyRoutineBody(
+      'procedure TForm1.Button1Click(Sender: TObject);'#13#10 +
+      'begin'#13#10 +
+      #13#10 +
+      'end;', False));
+  Check('HasEmptyRoutineBody(Pascal): BEGIN/END upper case',
+    HasEmptyRoutineBody('BEGIN END;', False));
+  Check('HasEmptyRoutineBody(Pascal): begin Foo; end -> False',
+    not HasEmptyRoutineBody('begin Foo; end;', False));
+  Check('HasEmptyRoutineBody(Pascal): comment-only body',
+    HasEmptyRoutineBody('begin // todo'#10' { brace } (* paren *) end;', False));
+  Check('HasEmptyRoutineBody(Pascal): { } comment with real body -> False',
+    not HasEmptyRoutineBody('procedure P; { } begin Foo; end;', False));
+  Check('HasEmptyRoutineBody(Pascal): BeginUpdate/EndUpdate -> False',
+    not HasEmptyRoutineBody('begin BeginUpdate; EndUpdate; end;', False));
+  Check('HasEmptyRoutineBody(Pascal): text inside string -> False',
+    not HasEmptyRoutineBody('S := ''begin end'';', False));
+  Check('HasEmptyRoutineBody(Pascal): compiler directive counts as code -> False',
+    not HasEmptyRoutineBody('begin {$IFDEF DEBUG} {$ENDIF} end;', False));
+end;
+
 begin
   try
     Writeln('=== Aefos pure-logic headless tests ===');
@@ -7250,6 +7528,7 @@ begin
     Test_DesktopReadShape;
     Test_DesktopAudit;
     Test_EditTracker;
+    Test_ReviewText;
     RunSkillsCatalogueTests(Check);
     Writeln('');
     Writeln(Format('=== %d passed, %d failed ===', [GPass, GFail]));

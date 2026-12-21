@@ -75,6 +75,16 @@ type
     // nil = honour "let it pass" by default (no manual-approval gate registered).
     class procedure SetReviewAutoAccept(const AFunc: TFunc<Boolean>); static;
     class function ReviewAutoAccept: Boolean; static;
+    // Accepted-view seam. The gutter-review BPL registers a transform that strips
+    // pending red ("before") blocks from ARawText for AUnitPath so agent-facing
+    // reads never see doubled red+green text. nil or exception -> ARawText.
+    class procedure SetReviewAcceptedView(const AFunc: TFunc<string, string, string>); static;
+    class function AcceptedView(const AUnitPath, ARawText: string): string; static;
+    // Per-unit accept seam. Strips THAT unit's pending red blocks, drops its
+    // changes with 'approved' feedback, repaints, and defers notifier cleanup.
+    // Other units stay pending. nil = no-op.
+    class procedure SetReviewAcceptUnit(const AProc: TProc<string>); static;
+    class procedure AcceptReviewForUnit(const AUnitPath: string); static;
 
     // --- diff-localization + whole-buffer review wrapper ----------------------
     // These two are the WRITE side of the gate (consumed by the editor-write, code-
@@ -209,6 +219,50 @@ begin
       Result := GReviewAutoAcceptQuery();
     except
       Result := True;
+    end;
+end;
+
+var
+  // Process-global accepted-view transform (see interface). Set by the gutter-review
+  // BPL; nil = no review active. Cleared on unload so it never dangles.
+  GReviewAcceptedView: TFunc<string, string, string> = nil;
+
+class procedure TReviewGate.SetReviewAcceptedView(
+  const AFunc: TFunc<string, string, string>);
+begin
+  GReviewAcceptedView := AFunc;
+end;
+
+class function TReviewGate.AcceptedView(const AUnitPath,
+  ARawText: string): string;
+begin
+  Result := ARawText;
+  if (ARawText = '') or not Assigned(GReviewAcceptedView) then
+    Exit;
+  try
+    Result := GReviewAcceptedView(AUnitPath, ARawText);
+  except
+    Result := ARawText;
+  end;
+end;
+
+var
+  // Process-global per-unit accept proc (see interface). Set by the gutter-review
+  // BPL; nil = no review active. Cleared on unload so it never dangles.
+  GReviewAcceptUnit: TProc<string> = nil;
+
+class procedure TReviewGate.SetReviewAcceptUnit(const AProc: TProc<string>);
+begin
+  GReviewAcceptUnit := AProc;
+end;
+
+class procedure TReviewGate.AcceptReviewForUnit(const AUnitPath: string);
+begin
+  if (Trim(AUnitPath) <> '') and Assigned(GReviewAcceptUnit) then
+    try
+      GReviewAcceptUnit(AUnitPath);
+    except
+      // never let a review-accept failure break the write path
     end;
 end;
 

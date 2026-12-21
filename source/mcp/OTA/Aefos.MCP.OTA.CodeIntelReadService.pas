@@ -52,7 +52,8 @@ uses
   System.Generics.Collections,
   ToolsAPI,
   Aefos.MCP.PasParser,
-  Aefos.MCP.OTA.FacadeShared;
+  Aefos.MCP.OTA.FacadeShared,
+  Aefos.MCP.OTA.ReviewGate;
 
 type
   TMCPCodeIntelReadService = class(TInterfacedObject, IMCPCodeIntelReadService)
@@ -137,7 +138,7 @@ begin
       // to disk below when the unit is not open in the editor.
       if (LFilePath <> '') and TFacadeShared.FindSourceForPath(LFilePath, LSrcEd, LLive)
          and (LLive <> '') then
-        LSource := LLive;
+        LSource := TReviewGate.AcceptedView(LSrcEd.FileName, LLive);
     end);
   except
     LFilePath := '';
@@ -244,7 +245,7 @@ begin
       // to disk below when the unit is not open in the editor.
       if (LFilePath <> '') and TFacadeShared.FindSourceForPath(LFilePath, LSrcEd, LLive)
          and (LLive <> '') then
-        LSource := LLive;
+        LSource := TReviewGate.AcceptedView(LSrcEd.FileName, LLive);
     end);
   except
     LFilePath := '';

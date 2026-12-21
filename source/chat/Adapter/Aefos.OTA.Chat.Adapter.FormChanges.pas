@@ -64,6 +64,7 @@ uses
   Aefos.Compat.IO,
   Aefos.Harness.View,
   Aefos.MCP.OTA.FacadeShared,
+  Aefos.MCP.OTA.ReviewGate,
   Aefos.MCP.SourceLanguage;
 
 function _SameBytes(const A, B: TBytes): Boolean;
@@ -156,7 +157,8 @@ begin
       LReader := LSource.CreateReader;
       if Assigned(LReader) then
       begin
-        Result := TFacadeShared.ReadBytes(LReader);
+        Result := TReviewGate.AcceptedView(LSource.FileName,
+          TFacadeShared.ReadBytes(LReader));
         Exit;
       end;
     end;
@@ -569,6 +571,9 @@ begin
     end;
 
     LDfmPath := DesignFileFor(LSnapshot.ModuleFileName);
+    for LIdx := 0 to High(LDecision.TargetSourceFiles) do
+      if LDecision.TargetSourceFiles[LIdx].FileName <> '' then
+        TReviewGate.AcceptReviewForUnit(LDecision.TargetSourceFiles[LIdx].FileName);
     FSuspended := True;
     try
       // Write all companion source files + design file to disk first and refresh

@@ -596,7 +596,8 @@ begin
     LSrc := TFacadeShared.FirstSourceEditor(LModule);
     if not Assigned(LSrc) then
       Continue;
-    LPas := TFacadeShared.ReadBytes(LSrc.CreateReader);
+    LPas := TReviewGate.AcceptedView(LSrc.FileName,
+      TFacadeShared.ReadBytes(LSrc.CreateReader));
     LUnitName := ChangeFileExt(ExtractFileName(LModule.FileName), '');
     if (not GetDFMContent(LUnitName, LDfm, LIsBinary)) or LIsBinary then
       Continue;
@@ -1370,7 +1371,7 @@ begin
           LSource := TFacadeShared.FirstSourceEditor(LModule);
       end;
       if Assigned(LSource) and TReviewGate.ReviewPendingForUnit(LSource.FileName) then
-        TReviewGate.RunReviewSaveFlush;
+        TReviewGate.AcceptReviewForUnit(LSource.FileName);
       LRtti := TRttiContext.Create;
       try
         LProp := LRtti.GetType(LTarget.ClassType).GetProperty(AEventName);

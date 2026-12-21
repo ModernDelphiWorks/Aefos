@@ -314,6 +314,12 @@ begin
     if not Assigned(LBlock) or not LBlock.IsValid then Exit;
     THarnessView.EnsureCodeView(LEditor); // intent->view: show Code before the diff paints
     LPath := LEditor.FileName;
+    if TReviewGate.ReviewPendingForUnit(LPath) then
+    begin
+      TReviewGate.AcceptReviewForUnit(LPath);
+      LBlock := LView.Block;
+      if not Assigned(LBlock) or not LBlock.IsValid then Exit;
+    end;
     LCurrent := TFacadeShared.ReadBytes(LEditor.CreateReader);
     if not TContentWritePolicy.ReplaceTextRange(LCurrent, ANewText,
       LBlock.StartingRow, LBlock.StartingColumn,

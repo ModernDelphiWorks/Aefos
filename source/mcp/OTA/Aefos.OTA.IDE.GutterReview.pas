@@ -105,9 +105,12 @@ uses
   Vcl.Forms,
   ToolsAPI,
   Aefos.MCP.Types,
+  Aefos.MCP.SourceLanguage,
+  Aefos.MCP.ReviewText,
   Aefos.OTA.Options.AIFlow,
   Aefos.OTA.UI.ThemeHelper,
   Aefos.Compat.MainThread,  // deferred main-thread run (see the ForceQueue calls)
+  Aefos.MCP.OTA.FacadeShared,
   Aefos.MCP.OTA.ReviewGate; // review seams hoisted out of the facade (SOLID split)
 
 type
@@ -122,6 +125,7 @@ type
     Id: Integer;
     UnitPath: string;
     OldText: string;
+    NewText: string;
     OldFrom, OldTo: Integer; // struck-out RED block (original text), kept in the buffer
     NewFrom, NewTo: Integer; // GREEN block (new text), sitting right below the old block
     HadRemoval: Boolean;
@@ -266,6 +270,22 @@ begin
     Result := LEditorServices.TopView;
 end;
 
+// Picks the source editor whose file name matches AUnitPath (critical for C++
+// modules where .h and .cpp share one IOTAModule). Falls back to the first
+// source editor only for Pascal units.
+function _SourceEditorForUnit(const AModule: IOTAModule;
+  const AUnitPath: string): IOTASourceEditor;
+begin
+  Result := nil;
+  if not Assigned(AModule) then
+    Exit;
+  Result := TFacadeShared.SourceEditorForFile(AModule, AUnitPath);
+  if not Assigned(Result) then
+    if (LanguageOfFile(AUnitPath) <> slCpp) and
+       (LanguageOfFile(AModule.FileName) <> slCpp) then
+      Result := TFacadeShared.FirstSourceEditor(AModule);
+end;
+
 // Brings AUnitPath's source editor to the front as the active Code view so the edit
 // (and its markers) land on the unit the agent is editing. INTENT->VIEW. False when
 // the unit has no open source editor.
@@ -274,7 +294,6 @@ var
   LMS: IOTAModuleServices;
   LModule: IOTAModule;
   LSource: IOTASourceEditor;
-  LIdx: Integer;
 begin
   Result := False;
   if not Supports(BorlandIDEServices, IOTAModuleServices, LMS) then
@@ -282,10 +301,7 @@ begin
   LModule := LMS.FindModule(AUnitPath);
   if not Assigned(LModule) then
     Exit;
-  LSource := nil;
-  for LIdx := 0 to LModule.GetModuleFileCount - 1 do
-    if Supports(LModule.GetModuleFileEditor(LIdx), IOTASourceEditor, LSource) then
-      Break;
+  LSource := _SourceEditorForUnit(LModule, AUnitPath);
   if not Assigned(LSource) then
     Exit;
   LSource.Show;
@@ -385,6 +401,63 @@ begin
   end;
 end;
 
+function _InsertBlockBeforeFirst(const AView: IOTAEditView;
+  const AText: string): Integer;
+var
+  LPos: IOTAEditPosition;
+  LLines: TStringList;
+  LIndex, LCol: Integer;
+begin
+  Result := 0;
+  if AView = nil then
+    Exit;
+  LPos := AView.Buffer.EditPosition;
+  LLines := TStringList.Create;
+  try
+    LLines.Text := AText;
+    if (LLines.Count > 0) and (LLines[LLines.Count - 1] = '') then
+      LLines.Delete(LLines.Count - 1);
+    Result := LLines.Count;
+    if Result = 0 then
+      Exit;
+    AView.Block.Reset;
+    LPos.GotoLine(1);
+    LPos.MoveBOL;
+    LPos.InsertText(sLineBreak);
+    LPos.GotoLine(1);
+    LPos.MoveBOL;
+    LPos.InsertText(LLines[0]);
+    for LIndex := 1 to LLines.Count - 1 do
+    begin
+      LPos.MoveEOL;
+      LPos.InsertText(sLineBreak);
+      LPos.MoveEOL;
+      LCol := LPos.Column;
+      LPos.MoveBOL;
+      if LCol > 1 then
+        LPos.Delete(LCol - 1);
+      LPos.InsertText(LLines[LIndex]);
+    end;
+  finally
+    LLines.Free;
+  end;
+end;
+
+function _BufferLineCount(const AText: string): Integer;
+var
+  LI, LLen: Integer;
+begin
+  LLen := Length(AText);
+  if LLen = 0 then
+    Exit(0);
+  Result := 0;
+  for LI := 1 to LLen do
+    if AText[LI] = #10 then
+      Inc(Result);
+  if AText[LLen] <> #10 then
+    Inc(Result);
+end;
+
 // True if the first ALen bytes of ABytes are well-formed UTF-8.
 function _IsValidUtf8(const ABytes: TBytes; ALen: Integer): Boolean;
 var
@@ -448,38 +521,6 @@ begin
     Result := TEncoding.UTF8.GetString(LAll, 0, LTotal)
   else
     Result := TEncoding.ANSI.GetString(LAll, 0, LTotal);
-end;
-
-// 1-based line range [AFrom..ATo] of the first occurrence of AOldText in ABufferText
-// (LF-normalised so CRLF/LF differences are ignored).
-function _FindLineRange(const ABufferText, AOldText: string;
-  out AFrom, ATo: Integer): Boolean;
-var
-  LBuf, LOld: string;
-  LOffset, LIndex, LLine: Integer;
-begin
-  AFrom := 0; ATo := 0;
-  Result := False;
-  LBuf := StringReplace(StringReplace(ABufferText, #13#10, #10, [rfReplaceAll]),
-    #13, #10, [rfReplaceAll]);
-  LOld := StringReplace(StringReplace(AOldText, #13#10, #10, [rfReplaceAll]),
-    #13, #10, [rfReplaceAll]);
-  LOld := LOld.Trim([#10, ' ', #9]);
-  if LOld = '' then
-    Exit;
-  LOffset := Pos(LOld, LBuf);
-  if LOffset = 0 then
-    Exit;
-  LLine := 1;
-  for LIndex := 1 to LOffset - 1 do
-    if LBuf[LIndex] = #10 then
-      Inc(LLine);
-  AFrom := LLine;
-  for LIndex := 1 to Length(LOld) do
-    if LOld[LIndex] = #10 then
-      Inc(LLine);
-  ATo := LLine;
-  Result := True;
 end;
 
 { ── Application.OnMessage hook (clicks on the painted controls) ───────────── }
@@ -1322,24 +1363,22 @@ begin
       Exit(True);
 end;
 
-// Leading whitespace (spaces/tabs) of the 1-based line ALineNo of AText.
-function _LineIndent(const AText: string; ALineNo: Integer): string;
+function _ApproveOne(const AView: IOTAEditView; AChange: TReviewChange): Boolean; forward;
+procedure _PushFeedback(const ADisposition: string; AChange: TReviewChange); forward;
+procedure _StripOneOldBlock(const AView: IOTAEditView; AChange: TReviewChange); forward;
+
+function _FindOverlappingGreen(const AUnit: string;
+  AFrom, ATo: Integer): TReviewChange;
 var
-  LLines: TArray<string>;
-  LLine: string;
-  LIndex: Integer;
+  LChange: TReviewChange;
 begin
-  Result := '';
-  if ALineNo < 1 then
+  Result := nil;
+  if GChanges = nil then
     Exit;
-  LLines := AText.Replace(#13#10, #10).Replace(#13, #10).Split([#10]);
-  if ALineNo > Length(LLines) then
-    Exit;
-  LLine := LLines[ALineNo - 1];
-  LIndex := 1;
-  while (LIndex <= Length(LLine)) and CharInSet(LLine[LIndex], [' ', #9]) do
-    Inc(LIndex);
-  Result := Copy(LLine, 1, LIndex - 1);
+  for LChange in GChanges do
+    if SameText(LChange.UnitPath, AUnit) and (LChange.NewLineCount > 0) and
+       (AFrom <= LChange.NewTo) and (ATo >= LChange.NewFrom) then
+      Exit(LChange);
 end;
 
 // Non-blocking entry: apply the agent's edit and track it as pending. True when the
@@ -1348,8 +1387,8 @@ function _AccumulateEdit(const AUnitPath, AOldText, ANewText: string): Boolean;
 var
   LView: IOTAEditView;
   LFrom, LTo, LNewFrom, LNewTo, LDelta: Integer;
-  LChange: TReviewChange;
-  LBuf, LGreen, LIndent: string;
+  LChange, LHit: TReviewChange;
+  LBuf, LOldLines, LGreen, LUnitPath: string;
 begin
   Result := False;
   if GChanges = nil then
@@ -1359,35 +1398,52 @@ begin
   LView := _TopView;
   if LView = nil then
     Exit;
+  LUnitPath := LView.Buffer.FileName;
+  if LUnitPath = '' then
+    LUnitPath := AUnitPath;
   LBuf := _BufferText(LView.Buffer);
-  if not _FindLineRange(LBuf, AOldText, LFrom, LTo) then
+  if not ExpandToLines(LBuf, AOldText, ANewText, LFrom, LTo, LOldLines, LGreen) then
     Exit;
   // Guard: don't anchor a new edit inside a pending "before" (red) block.
-  if _OverlapsPendingOld(AUnitPath, LFrom, LTo) then
+  if _OverlapsPendingOld(LUnitPath, LFrom, LTo) then
     Exit;
-  // Preserve the located line's leading indentation on the GREEN block. An anchored
-  // EditUnit passes the raw replacement SUBSTRING (no indent), so the inserted green line
-  // would lose the located line's indent and misalign under the +/- markers. Guarded:
-  // only restore it when the green's first line has NO leading whitespace (a substring)
-  // while the located line does — whole-buffer callers already carry their own indent, so
-  // their green (which starts with whitespace) is left untouched.
-  LGreen := ANewText;
-  if (LGreen <> '') and not CharInSet(LGreen[1], [' ', #9]) then
+
+  // Editing over a pending GREEN block accepts that change first so the new edit
+  // anchors cleanly without nesting inside a pending green.
+  LHit := _FindOverlappingGreen(LUnitPath, LFrom, LTo);
+  while LHit <> nil do
   begin
-    LIndent := _LineIndent(LBuf, LFrom);
-    if LIndent <> '' then
-      LGreen := LIndent + LGreen;
+    if not _ApproveOne(LView, LHit) then
+      Exit;
+    _PushFeedback('approved', LHit);
+    GChanges.Remove(LHit);
+    LBuf := _BufferText(LView.Buffer);
+    if not ExpandToLines(LBuf, AOldText, ANewText, LFrom, LTo, LOldLines, LGreen) then
+    begin
+      _CleanupIfEmpty;
+      _ForceFullRepaint(LView);
+      Exit;
+    end;
+    if _OverlapsPendingOld(LUnitPath, LFrom, LTo) then
+    begin
+      _CleanupIfEmpty;
+      _ForceFullRepaint(LView);
+      Exit;
+    end;
+    LHit := _FindOverlappingGreen(LUnitPath, LFrom, LTo);
   end;
+
   if not _ApplyReviewEdit(LView, LFrom, LTo, LGreen, LNewFrom, LNewTo, LDelta) then
     Exit;
   // We inserted LDelta lines AFTER the old block (which we kept); shift changes below.
-  _AdjustBelow(AUnitPath, LTo, LDelta, nil);
+  _AdjustBelow(LUnitPath, LTo, LDelta, nil);
 
   LChange := TReviewChange.Create;
   LChange.Id := GNextId;
   Inc(GNextId);
-  LChange.UnitPath := AUnitPath;
-  LChange.OldText := AOldText;
+  LChange.UnitPath := LUnitPath;
+  LChange.OldText := LOldLines;
+  LChange.NewText := LGreen;
   LChange.OldFrom := LFrom;
   LChange.OldTo := LTo;
   LChange.NewFrom := LNewFrom;
@@ -1395,39 +1451,107 @@ begin
   LChange.HadRemoval := (LTo - LFrom + 1) > 0;
   GChanges.Add(LChange);
 
-  _EnsureViewNotifier(AUnitPath, LView); // per-unit paint notifier (never disturbs another unit)
-  _EnsureModuleNotifier(AUnitPath); // guard manual-save/compile writes
+  // Never keep an empty routine stub as a red block in the buffer (IDE save sweeps
+  // empty event handlers and drops the declaration/DFM link). Keep it green-only.
+  if HasEmptyRoutineBody(LOldLines, LanguageOfFile(LUnitPath) = slCpp) then
+    _StripOneOldBlock(LView, LChange);
+
+  _EnsureViewNotifier(LUnitPath, LView); // per-unit paint notifier (never disturbs another unit)
+  _EnsureModuleNotifier(LUnitPath); // guard manual-save/compile writes
   _Repaint(LView);
   Result := True;
 end;
 
-// Reject ONE change: drop the NEW (green) block; the OLD (red) block stays and, once the
-// change leaves GChanges, renders as plain code again (= original restored). Fixes the
-// line accounting for changes below.
-procedure _RejectOne(const AView: IOTAEditView; AChange: TReviewChange);
+// Reject ONE change: drop the NEW (green) block (or restore OldText when a save already
+// stripped the red). Returns True only when the change is resolved and safe to remove
+// from GChanges.
+function _RejectOne(const AView: IOTAEditView; AChange: TReviewChange): Boolean;
 var
-  LCount: Integer;
+  LBuf: string;
+  LBlock: TReviewTextBlock;
+  LRedFrom, LRedTo, LGreenFrom, LGreenTo, LCount, LInserted, LGreenCount: Integer;
 begin
+  Result := False;
   if (AView = nil) or (AChange = nil) then
     Exit;
-  LCount := AChange.NewLineCount;
-  if LCount > 0 then
-    _DeleteLineBlock(AView, AChange.NewFrom, AChange.NewTo);
-  _AdjustBelow(AChange.UnitPath, AChange.NewTo, -LCount, AChange);
+  LBuf := _BufferText(AView.Buffer);
+
+  // Green-only state (a save already stripped the red: OldLineCount <= 0, OldText kept).
+  if AChange.OldLineCount <= 0 then
+  begin
+    if AChange.OldText = '' then
+      Exit(False);
+    if AChange.NewText = '' then
+    begin
+      if (AChange.OldFrom < 1) or (_BufferLineCount(LBuf) < AChange.OldFrom - 1) then
+        Exit(False);
+      if AChange.OldFrom = 1 then
+        LInserted := _InsertBlockBeforeFirst(AView, AChange.OldText)
+      else
+        LInserted := _InsertBlockAfter(AView, AChange.OldFrom - 1, AChange.OldText);
+      if LInserted <= 0 then
+        Exit(False);
+      _AdjustBelow(AChange.UnitPath, AChange.OldFrom - 1, LInserted, AChange);
+      Exit(True);
+    end;
+    if not LocateGreen(LBuf, AChange.NewFrom, AChange.NewTo, AChange.NewText,
+         LGreenFrom, LGreenTo) then
+      Exit(False);
+    LInserted := _InsertBlockAfter(AView, LGreenTo, AChange.OldText);
+    if LInserted <= 0 then
+      Exit(False);
+    _DeleteLineBlock(AView, LGreenFrom, LGreenTo);
+    LGreenCount := LGreenTo - LGreenFrom + 1;
+    _AdjustBelow(AChange.UnitPath, LGreenTo, LInserted - LGreenCount, AChange);
+    Exit(True);
+  end;
+
+  LBlock.OldFrom := AChange.OldFrom;
+  LBlock.OldTo := AChange.OldTo;
+  LBlock.OldText := AChange.OldText;
+  LBlock.NewText := AChange.NewText;
+  if not LocateReview(LBuf, LBlock, LRedFrom, LRedTo, LGreenFrom, LGreenTo) then
+    Exit(False);
+  if AChange.NewLineCount <= 0 then
+    Exit(True); // pure deletion with the red still there -> nothing to delete
+  if (LGreenFrom < 1) or (LGreenTo < LGreenFrom) then
+    Exit(False); // red found but green edited by the user -> change nothing
+  LCount := LGreenTo - LGreenFrom + 1;
+  _DeleteLineBlock(AView, LGreenFrom, LGreenTo);
+  _AdjustBelow(AChange.UnitPath, LGreenTo, -LCount, AChange);
+  Result := True;
 end;
 
 // Approve ONE change: drop the OLD (red) block; the NEW (green) block stays and renders
-// as plain code (= the agent's edit kept). Fixes the line accounting for changes below.
-procedure _ApproveOne(const AView: IOTAEditView; AChange: TReviewChange);
+// as plain code (= the agent's edit kept). Returns True when red is found and removed
+// or already gone.
+function _ApproveOne(const AView: IOTAEditView; AChange: TReviewChange): Boolean;
 var
-  LCount: Integer;
+  LBuf: string;
+  LBlock: TReviewTextBlock;
+  LRedFrom, LRedTo, LGreenFrom, LGreenTo, LCount: Integer;
 begin
+  Result := False;
   if (AView = nil) or (AChange = nil) then
     Exit;
-  LCount := AChange.OldLineCount;
-  if LCount > 0 then
-    _DeleteLineBlock(AView, AChange.OldFrom, AChange.OldTo);
-  _AdjustBelow(AChange.UnitPath, AChange.OldTo, -LCount, AChange);
+  if AChange.OldLineCount <= 0 then
+    Exit(True); // red already stripped (e.g. on save)
+  LBuf := _BufferText(AView.Buffer);
+  LBlock.OldFrom := AChange.OldFrom;
+  LBlock.OldTo := AChange.OldTo;
+  LBlock.OldText := AChange.OldText;
+  LBlock.NewText := AChange.NewText;
+  if LocateReview(LBuf, LBlock, LRedFrom, LRedTo, LGreenFrom, LGreenTo) then
+  begin
+    LCount := LRedTo - LRedFrom + 1;
+    _DeleteLineBlock(AView, LRedFrom, LRedTo);
+    _AdjustBelow(AChange.UnitPath, LRedTo, -LCount, AChange);
+    Exit(True);
+  end;
+  // Red already gone while green is still present -> resolved.
+  if LocateGreen(LBuf, AChange.NewFrom, AChange.NewTo, AChange.NewText,
+       LGreenFrom, LGreenTo) then
+    Result := True;
 end;
 
 // Save guard: remove every pending OLD (red) block of the active unit from the buffer so a
@@ -1448,7 +1572,6 @@ var
   LMS: IOTAModuleServices;
   LModule: IOTAModule;
   LSource: IOTASourceEditor;
-  LIdx: Integer;
 begin
   Result := nil;
   if not Supports(BorlandIDEServices, IOTAModuleServices, LMS) then
@@ -1456,10 +1579,7 @@ begin
   LModule := LMS.FindModule(AUnitPath);
   if not Assigned(LModule) then
     Exit;
-  LSource := nil;
-  for LIdx := 0 to LModule.GetModuleFileCount - 1 do
-    if Supports(LModule.GetModuleFileEditor(LIdx), IOTASourceEditor, LSource) then
-      Break;
+  LSource := _SourceEditorForUnit(LModule, AUnitPath);
   if not Assigned(LSource) then
     Exit;
   if LSource.GetEditViewCount = 0 then
@@ -1468,17 +1588,45 @@ begin
     Result := LSource.GetEditView(0);
 end;
 
+// Strips ONE change's pending OLD (red) block from AView's buffer, leaving the
+// NEW (green) block in place and collapsing OldTo = OldFrom - 1 (green-only).
+procedure _StripOneOldBlock(const AView: IOTAEditView; AChange: TReviewChange);
+var
+  LBuf: string;
+  LBlock: TReviewTextBlock;
+  LRedFrom, LRedTo, LGreenFrom, LGreenTo, LOldLineCount: Integer;
+begin
+  if (AView = nil) or (AChange = nil) or (AChange.OldLineCount <= 0) then
+    Exit;
+  LBuf := _BufferText(AView.Buffer);
+  LBlock.OldFrom := AChange.OldFrom;
+  LBlock.OldTo := AChange.OldTo;
+  LBlock.OldText := AChange.OldText;
+  LBlock.NewText := AChange.NewText;
+  if LocateReview(LBuf, LBlock, LRedFrom, LRedTo, LGreenFrom, LGreenTo) then
+  begin
+    LOldLineCount := LRedTo - LRedFrom + 1;
+    _DeleteLineBlock(AView, LRedFrom, LRedTo);
+    if AChange.NewFrom > LRedTo then
+    begin
+      Dec(AChange.NewFrom, LOldLineCount);
+      Dec(AChange.NewTo, LOldLineCount);
+    end;
+    _AdjustBelow(AChange.UnitPath, LRedTo, -LOldLineCount, AChange);
+  end;
+  AChange.OldTo := AChange.OldFrom - 1; // collapse the old range to empty (no more red)
+end;
+
 // Strips the pending OLD (red) blocks of AUnitPath from AView's buffer so a save/compile never
 // persists doubled text. The NEW (green) blocks remain (= the final text) and each change's old
 // range collapses to empty (so its gutter controls fall back to the new block). Deletes bottom-up
-// (largest OldFrom first) so a deletion never shifts an as-yet-unprocessed block above it;
-// _AdjustBelow re-accounts the changes below. Does NOT drop or repaint — the caller decides
-// whether to keep the change pending (green-only) or resolve it.
+// (largest OldFrom first) and verifies each red block via LocateReview before deleting — if
+// the red block is already gone or ambiguous, deletes nothing (green stays untouched).
 procedure _StripOldBlocksForUnit(const AUnitPath: string; const AView: IOTAEditView);
 var
   LWithOld: array of TReviewChange;
   LChange: TReviewChange;
-  LIndex, LInner, LOldLineCount: Integer;
+  LIndex, LInner: Integer;
 begin
   if (GChanges = nil) or (GChanges.Count = 0) or (AView = nil) or (AUnitPath = '') then
     Exit;
@@ -1501,16 +1649,7 @@ begin
       end;
 
   for LIndex := 0 to High(LWithOld) do
-  begin
-    LChange := LWithOld[LIndex];
-    LOldLineCount := LChange.OldLineCount;
-    _DeleteLineBlock(AView, LChange.OldFrom, LChange.OldTo);
-    // this change's own green block moves up by LOldLineCount; everyone below it shifts up too
-    Dec(LChange.NewFrom, LOldLineCount);
-    Dec(LChange.NewTo, LOldLineCount);
-    _AdjustBelow(LChange.UnitPath, LChange.OldTo, -LOldLineCount, LChange);
-    LChange.OldTo := LChange.OldFrom - 1; // collapse the old range to empty (no more red)
-  end;
+    _StripOneOldBlock(AView, LWithOld[LIndex]);
 end;
 
 // The VIEW notifier's save path: strips ONE unit's red blocks on that unit's OWN live view,
@@ -1563,9 +1702,10 @@ procedure _ApproveChange(const AView: IOTAEditView; AChange: TReviewChange);
 begin
   if (GChanges = nil) or (AChange = nil) then
     Exit;
-  _PushFeedback('approved', AChange); // deliver the note to the agent (if any)
   _ReanchorChange(AView, AChange); // R4: fix stale coords if the user edited above this span
-  _ApproveOne(AView, AChange); // drop the red "before" block, keep the green new text
+  if not _ApproveOne(AView, AChange) then
+    Exit;
+  _PushFeedback('approved', AChange); // deliver the note to the agent (if any)
   GChanges.Remove(AChange);
   // Safe here (not inside a notifier callback — this runs from the OnMessage hook): drop the
   // module + view notifiers of any unit whose review is now fully resolved.
@@ -1578,9 +1718,10 @@ procedure _RejectChange(const AView: IOTAEditView; AChange: TReviewChange);
 begin
   if (GChanges = nil) or (AChange = nil) then
     Exit;
-  _PushFeedback('rejected', AChange); // deliver the note to the agent (if any)
   _ReanchorChange(AView, AChange); // R4: fix stale coords if the user edited above this span
-  _RejectOne(AView, AChange);
+  if not _RejectOne(AView, AChange) then
+    Exit;
+  _PushFeedback('rejected', AChange); // deliver the note to the agent (if any)
   GChanges.Remove(AChange);
   // Safe here (not inside a notifier callback — this runs from the OnMessage hook): drop the
   // module + view notifiers of any unit whose review is now fully resolved.
@@ -1622,11 +1763,16 @@ begin
     for LIndex := GChanges.Count - 1 downto 0 do
     begin
       LChange := GChanges[LIndex];
-      _PushFeedback('approved', LChange); // deliver any notes to the agent
       LView := _ViewForUnit(LChange.UnitPath);
       if Assigned(LView) then
-        _ApproveOne(LView, LChange);
-      GChanges.Delete(LIndex);
+      begin
+        _ReanchorChange(LView, LChange);
+        if _ApproveOne(LView, LChange) then
+        begin
+          _PushFeedback('approved', LChange); // deliver any notes to the agent
+          GChanges.Delete(LIndex);
+        end;
+      end;
     end;
     _CleanupIfEmpty;
     for LUnit in LUnits do
@@ -1755,11 +1901,16 @@ begin
     for LIndex := GChanges.Count - 1 downto 0 do
     begin
       LChange := GChanges[LIndex];
-      _PushFeedback('rejected', LChange); // deliver any note to the agent
       LView := _ViewForUnit(LChange.UnitPath);
       if Assigned(LView) then
-        _RejectOne(LView, LChange);
-      GChanges.Delete(LIndex);
+      begin
+        _ReanchorChange(LView, LChange);
+        if _RejectOne(LView, LChange) then
+        begin
+          _PushFeedback('rejected', LChange); // deliver any note to the agent
+          GChanges.Delete(LIndex);
+        end;
+      end;
     end;
     _CleanupIfEmpty;
     for LUnit in LUnits do
@@ -1998,6 +2149,69 @@ begin
       Exit(True);
 end;
 
+// Returns ARawText with AUnitPath's pending red blocks removed, leaving the
+// live buffer untouched on screen.
+function _AcceptedViewForUnit(const AUnitPath, ARawText: string): string;
+var
+  LBlocks: array of TReviewTextBlock;
+  LChange: TReviewChange;
+  LCount: Integer;
+begin
+  Result := ARawText;
+  if (GChanges = nil) or (GChanges.Count = 0) or (Trim(AUnitPath) = '') then
+    Exit;
+  SetLength(LBlocks, GChanges.Count);
+  LCount := 0;
+  for LChange in GChanges do
+    if SameText(LChange.UnitPath, AUnitPath) and (LChange.OldLineCount > 0) and
+       (LChange.OldText <> '') then
+    begin
+      LBlocks[LCount].OldFrom := LChange.OldFrom;
+      LBlocks[LCount].OldTo := LChange.OldTo;
+      LBlocks[LCount].OldText := LChange.OldText;
+      LBlocks[LCount].NewText := LChange.NewText;
+      Inc(LCount);
+    end;
+  if LCount = 0 then
+    Exit;
+  SetLength(LBlocks, LCount);
+  Result := AcceptedText(ARawText, LBlocks);
+end;
+
+// Accepts and resolves ONE unit's pending review (safe-strips its red blocks,
+// drops its changes with 'approved' feedback, repaints, and defers notifier
+// cleanup). Other units stay pending.
+procedure _AcceptUnitForAgent(const AUnitPath: string);
+var
+  LIndex: Integer;
+  LChange: TReviewChange;
+  LView: IOTAEditView;
+begin
+  if (not TGutterReview.ReviewPending) or (Trim(AUnitPath) = '') then
+    Exit;
+  LView := _ViewForUnit(AUnitPath);
+  if Assigned(LView) then
+    _StripOldBlocksForUnit(AUnitPath, LView);
+  for LIndex := GChanges.Count - 1 downto 0 do
+  begin
+    LChange := GChanges[LIndex];
+    if SameText(LChange.UnitPath, AUnitPath) then
+    begin
+      _PushFeedback('approved', LChange);
+      GChanges.Delete(LIndex);
+    end;
+  end;
+  if Assigned(LView) then
+    _ForceFullRepaint(LView);
+  TAefosMainThread.ForceQueue(
+    procedure
+    begin
+      _CleanupResolvedModuleNotifiers;
+      _CleanupResolvedViewNotifiers;
+      _CleanupIfEmpty;
+    end);
+end;
+
 class procedure TGutterReview.RegisterGutterReview;
 var
   LKbServices: IOTAKeyboardServices;
@@ -2040,6 +2254,23 @@ begin
     begin
       Result := TAIFlowOptions.AgentAutoSave;
     end);
+  TReviewGate.SetReviewAcceptedView(
+    function(AUnitPath, ARawText: string): string
+    begin
+      Result := _AcceptedViewForUnit(AUnitPath, ARawText);
+    end);
+  TReviewGate.SetReviewAcceptUnit(
+    procedure(AUnitPath: string)
+    begin
+      if TThread.CurrentThread.ThreadID = MainThreadID then
+        _AcceptUnitForAgent(AUnitPath)
+      else
+        TThread.Synchronize(nil,
+          procedure
+          begin
+            _AcceptUnitForAgent(AUnitPath);
+          end);
+    end);
 end;
 
 class procedure TGutterReview.UnregisterGutterReview;
@@ -2051,6 +2282,8 @@ begin
   TReviewGate.SetReviewPendingGlobalQuery(nil); // drop the global predicate seam so it never dangles
   TReviewGate.SetReviewSaveFlush(nil); // drop the seam ref so it never dangles into an unmapped BPL
   TReviewGate.SetReviewAutoAccept(nil); // drop the auto-accept seam so it never dangles into an unmapped BPL
+  TReviewGate.SetReviewAcceptedView(nil); // drop the accepted-view seam so it never dangles into an unmapped BPL
+  TReviewGate.SetReviewAcceptUnit(nil); // drop the per-unit accept seam so it never dangles into an unmapped BPL
   if TGutterReview.ReviewPending then
     GChanges.Clear; // leave the applied text in place; drop the markers
   _RemoveAllViewNotifiers;   // remove EVERY per-view notifier by index while still mapped

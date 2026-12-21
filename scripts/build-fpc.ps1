@@ -54,6 +54,7 @@ $units = @(
   'Aefos.MCP.Types',
   'Aefos.MCP.SourceLanguage',
   'Aefos.MCP.CppSource',
+  'Aefos.MCP.ReviewText',
   'Aefos.MCP.PasParser',
   'Aefos.MCP.DPRParser',
   'Aefos.MCP.DFMParser',

@@ -78,6 +78,8 @@ begin
         if not TFacadeShared.ActiveSourceEditor(LEditorRef) then
           Exit;
       LUnitPath := LEditorRef.FileName;
+      if TReviewGate.ReviewPendingForUnit(LUnitPath) then
+        TReviewGate.AcceptReviewForUnit(LUnitPath);
       LCurrent := TFacadeShared.ReadBytes(LEditorRef.CreateReader);
       LPlanOk := TContentWritePolicy.PlanMethodInsertion(LCurrent, AClassName, ASignature, ABody,
         LNew, LMethodName, LPlanReason);

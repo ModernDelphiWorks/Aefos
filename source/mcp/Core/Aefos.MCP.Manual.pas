@@ -236,6 +236,8 @@ begin
     '- `UndoEditor` refuses while a review is pending on the active unit ' +
     '(`changed: false`, `reason: "review-pending: approve or reject the change first"`).' + #10 + #10 +
     '## C++Builder Projects' + #10 + #10 +
+    'Everything else in this guide applies to Delphi and C++Builder alike. This ' +
+    'section lists only what differs in C++; in a Delphi project, skip it.' + #10 + #10 +
     '- A C++ module has `.cpp` + `.h`/`.hpp` + `.dfm`/`.fmx`. Pass the file with its ' +
     'explicit extension (`.cpp` or `.h`) to `ReadUnit`/`EditUnit` (bare names prefer ' +
     '`.pas`, then `.cpp`).' + #10 +

@@ -595,6 +595,9 @@ begin
     finally
       FSuspended := False;
     end;
+    TReviewGate.PushReviewFeedback(
+      TReviewGate.FormatCardFeedbackLine(LSnapshot.ModuleFileName,
+        LAction <> fcaRedo));
     _EmitResult(BuildFormChangeResultJson(LCardId, LActionStr, 'done', ''));
   except
     on E: Exception do

@@ -2130,6 +2130,15 @@ begin
   Result := AcceptedText(ARawText, LBlocks);
 end;
 
+procedure _PushFeedbackLine(const ALine: string);
+begin
+  if Trim(ALine) = '' then
+    Exit;
+  if GReviewFeedback = nil then
+    GReviewFeedback := TStringList.Create;
+  GReviewFeedback.Add(ALine);
+end;
+
 // Accepts and resolves ONE unit's pending review (safe-strips its red blocks,
 // drops its changes with 'approved' feedback, repaints, and defers notifier
 // cleanup). Other units stay pending.
@@ -2223,6 +2232,18 @@ begin
             _AcceptUnitForAgent(AUnitPath);
           end);
     end);
+  TReviewGate.SetReviewFeedbackPush(
+    procedure(ALine: string)
+    begin
+      if TThread.CurrentThread.ThreadID = MainThreadID then
+        _PushFeedbackLine(ALine)
+      else
+        TThread.Synchronize(nil,
+          procedure
+          begin
+            _PushFeedbackLine(ALine);
+          end);
+    end);
 end;
 
 class procedure TGutterReview.UnregisterGutterReview;
@@ -2236,6 +2257,7 @@ begin
   TReviewGate.SetReviewAutoAccept(nil); // drop the auto-accept seam so it never dangles into an unmapped BPL
   TReviewGate.SetReviewAcceptedView(nil); // drop the accepted-view seam so it never dangles into an unmapped BPL
   TReviewGate.SetReviewAcceptUnit(nil); // drop the per-unit accept seam so it never dangles into an unmapped BPL
+  TReviewGate.SetReviewFeedbackPush(nil); // drop the feedback-push seam so it never dangles into an unmapped BPL
   if TGutterReview.ReviewPending then
     GChanges.Clear; // leave the applied text in place; drop the markers
   _RemoveAllViewNotifiers;   // remove EVERY per-view notifier by index while still mapped

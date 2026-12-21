@@ -85,6 +85,17 @@ type
     // Other units stay pending. nil = no-op.
     class procedure SetReviewAcceptUnit(const AProc: TProc<string>); static;
     class procedure AcceptReviewForUnit(const AUnitPath: string); static;
+    // Review-feedback push seam. The gutter-review BPL registers a proc that
+    // appends a pre-formatted line to GReviewFeedback so GetReviewFeedback
+    // surfaces user actions from outside the gutter (e.g. form-card Undo/Redo).
+    // nil = no review active (no-op). Cleared on unload; never raises.
+    class procedure SetReviewFeedbackPush(const AProc: TProc<string>); static;
+    class procedure PushReviewFeedback(const ALine: string); static;
+
+    // Pure formatter for form-card undo/redo feedback lines queued to
+    // GetReviewFeedback.
+    class function FormatCardFeedbackLine(const AUnitPath: string;
+      const AUndone: Boolean): string; static;
 
     // --- diff-localization + whole-buffer review wrapper ----------------------
     // These two are the WRITE side of the gate (consumed by the editor-write, code-
@@ -347,6 +358,38 @@ begin
     Result := LApprover.ReviewEdit(AUnitPath, LOldBlock, LNewBlock, AReason)
   else
     Result := LApprover.ReviewEdit(AUnitPath, AOld, ANew, AReason);
+end;
+
+var
+  // Process-global review-feedback push proc (see interface). Set by the
+  // gutter-review BPL; nil = no review active. Cleared on unload so it never
+  // dangles.
+  GReviewFeedbackPush: TProc<string> = nil;
+
+class procedure TReviewGate.SetReviewFeedbackPush(const AProc: TProc<string>);
+begin
+  GReviewFeedbackPush := AProc;
+end;
+
+class procedure TReviewGate.PushReviewFeedback(const ALine: string);
+begin
+  if (Trim(ALine) <> '') and Assigned(GReviewFeedbackPush) then
+    try
+      GReviewFeedbackPush(ALine);
+    except
+      // never let a feedback-push failure break the caller
+    end;
+end;
+
+class function TReviewGate.FormatCardFeedbackLine(const AUnitPath: string;
+  const AUndone: Boolean): string;
+begin
+  if AUndone then
+    Result := '[undone] ' + AUnitPath +
+      ' - the user undid the form changes of this turn from the chat card'
+  else
+    Result := '[redone] ' + AUnitPath +
+      ' - the user redid the form changes of this turn from the chat card';
 end;
 
 end.

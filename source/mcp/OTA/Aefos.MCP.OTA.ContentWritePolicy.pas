@@ -204,17 +204,14 @@ end;
 // ReplaceInBuffer — counted find/replace, all or first.
 // ---------------------------------------------------------------------------
 
-class function TContentWritePolicy.ReplaceInBuffer(const ASource, AFind, AReplace: string;
-  const AAll: Boolean; out ANew: string; out ACount: Integer): Boolean;
+procedure _ReplaceExact(const ASource, AFind, AReplace: string;
+  const AAll: Boolean; out ANew: string; out ACount: Integer);
 var
   LBuilder: TStringBuilder;
   LAt, LFrom: Integer;
 begin
   ANew := ASource;
   ACount := 0;
-  if AFind = '' then
-    Exit(False);
-
   LBuilder := TStringBuilder.Create;
   try
     LFrom := 1;
@@ -229,11 +226,40 @@ begin
       if not AAll then
         Break;
     until False;
-    LBuilder.Append(Copy(ASource, LFrom, MaxInt));
-    ANew := LBuilder.ToString;
+    if ACount > 0 then
+    begin
+      LBuilder.Append(Copy(ASource, LFrom, MaxInt));
+      ANew := LBuilder.ToString;
+    end;
   finally
     LBuilder.Free;
   end;
+end;
+
+class function TContentWritePolicy.ReplaceInBuffer(const ASource, AFind, AReplace: string;
+  const AAll: Boolean; out ANew: string; out ACount: Integer): Boolean;
+var
+  LEol, LNormFind, LNormReplace: string;
+begin
+  ANew := ASource;
+  ACount := 0;
+  if AFind = '' then
+    Exit(False);
+
+  // Try raw text first so mixed-EOL buffers keep an exact verbatim match.
+  // The new text always takes the buffer's own line break.
+  LEol := _DetectEol(ASource);
+  LNormReplace := _NormalizeEol(AReplace, LEol);
+  _ReplaceExact(ASource, AFind, LNormReplace, AAll, ANew, ACount);
+  if ACount > 0 then
+    Exit(True);
+
+  // Fallback: normalize old_text and new_text to the buffer's dominant EOL so
+  // LF anchors match CRLF buffers (and vice versa) while preserving the rest
+  // of the buffer byte-for-byte.
+  LNormFind := _NormalizeEol(AFind, LEol);
+  if LNormFind <> AFind then
+    _ReplaceExact(ASource, LNormFind, LNormReplace, AAll, ANew, ACount);
   Result := True;
 end;
 

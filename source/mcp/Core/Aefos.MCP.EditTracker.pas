@@ -26,6 +26,7 @@ type
     procedure &Record(const AUnitPath, AContent: string);
     function TryGetHash(const AUnitPath: string; out AHash: string): Boolean;
     function WasRead(const AUnitPath: string): Boolean;
+    function WasPriorHash(const AUnitPath, AHash: string): Boolean;
     procedure Forget(const AUnitPath: string);
   end;
 
@@ -33,6 +34,7 @@ type
   private
     FLock: TObject;
     FHashes: TObject; // TDictionary<string, string>; opaque to keep uses lean
+    FPriorHashes: TObject; // TObjectDictionary<string, TStringList>
     function _NormalizePath(const AUnitPath: string): string;
   public
     constructor Create;
@@ -41,6 +43,7 @@ type
     procedure &Record(const AUnitPath, AContent: string);
     function TryGetHash(const AUnitPath: string; out AHash: string): Boolean;
     function WasRead(const AUnitPath: string): Boolean;
+    function WasPriorHash(const AUnitPath, AHash: string): Boolean;
     procedure Forget(const AUnitPath: string);
     // SHA-256 of the UTF-8 bytes of AContent, rendered lowercase hex.
     class function HashContent(const AContent: string): string;
@@ -50,12 +53,14 @@ implementation
 
 uses
   SysUtils,
+  Classes,
   Aefos.Compat.Sha256,
   SyncObjs,
   Generics.Collections;
 
 type
   THashMap = TDictionary<string, string>;
+  TPriorHashMap = TObjectDictionary<string, TStringList>;
 
 { TMCPEditTracker }
 
@@ -64,10 +69,12 @@ begin
   inherited Create;
   FLock := TCriticalSection.Create;
   FHashes := THashMap.Create;
+  FPriorHashes := TPriorHashMap.Create([doOwnsValues]);
 end;
 
 destructor TMCPEditTracker.Destroy;
 begin
+  FPriorHashes.Free;
   FHashes.Free;
   FLock.Free;
   inherited;
@@ -116,12 +123,24 @@ end;
 
 procedure TMCPEditTracker.&Record(const AUnitPath, AContent: string);
 var
-  LHash: string;
+  LHash, LKey, LOldHash: string;
+  LPriors: TStringList;
 begin
   LHash := HashContent(AContent);  // hash outside the lock
+  LKey := _NormalizePath(AUnitPath);
   TCriticalSection(FLock).Enter;
   try
-    THashMap(FHashes).AddOrSetValue(_NormalizePath(AUnitPath), LHash);
+    if THashMap(FHashes).TryGetValue(LKey, LOldHash) and (LOldHash <> LHash) then
+    begin
+      if not TPriorHashMap(FPriorHashes).TryGetValue(LKey, LPriors) then
+      begin
+        LPriors := TStringList.Create;
+        TPriorHashMap(FPriorHashes).Add(LKey, LPriors);
+      end;
+      if LPriors.IndexOf(LOldHash) < 0 then
+        LPriors.Add(LOldHash);
+    end;
+    THashMap(FHashes).AddOrSetValue(LKey, LHash);
   finally
     TCriticalSection(FLock).Leave;
   end;
@@ -148,11 +167,32 @@ begin
   end;
 end;
 
-procedure TMCPEditTracker.Forget(const AUnitPath: string);
+function TMCPEditTracker.WasPriorHash(const AUnitPath,
+  AHash: string): Boolean;
+var
+  LPriors: TStringList;
 begin
+  Result := False;
+  if AHash = '' then
+    Exit;
   TCriticalSection(FLock).Enter;
   try
-    THashMap(FHashes).Remove(_NormalizePath(AUnitPath));
+    if TPriorHashMap(FPriorHashes).TryGetValue(_NormalizePath(AUnitPath), LPriors) then
+      Result := LPriors.IndexOf(AHash) >= 0;
+  finally
+    TCriticalSection(FLock).Leave;
+  end;
+end;
+
+procedure TMCPEditTracker.Forget(const AUnitPath: string);
+var
+  LKey: string;
+begin
+  LKey := _NormalizePath(AUnitPath);
+  TCriticalSection(FLock).Enter;
+  try
+    THashMap(FHashes).Remove(LKey);
+    TPriorHashMap(FPriorHashes).Remove(LKey);
   finally
     TCriticalSection(FLock).Leave;
   end;

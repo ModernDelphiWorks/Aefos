@@ -1168,10 +1168,12 @@ end;
 
 // One line per still-pending change. Read-only (does NOT clear). Call on the main
 // thread — GChanges is mutated there by paint/approve/reject.
+// Lines are the ones ReadUnit returns: the red lines above are on screen only.
 class function TGutterReview.DescribePendingReviews: string;
 var
-  LChange: TReviewChange;
+  LChange, LOther: TReviewChange;
   LList: TStringList;
+  LRed: Integer;
 begin
   Result := '';
   if (GChanges = nil) or (GChanges.Count = 0) then
@@ -1179,12 +1181,19 @@ begin
   LList := TStringList.Create;
   try
     for LChange in GChanges do
+    begin
+      LRed := 0;
+      for LOther in GChanges do
+        if SameText(LOther.UnitPath, LChange.UnitPath) and
+           (LOther.OldLineCount > 0) and (LOther.OldTo < LChange.NewFrom) then
+          Inc(LRed, LOther.OldLineCount);
       if LChange.NewTo >= LChange.NewFrom then
         LList.Add(Format('%s:%d-%d  pending (applied to buffer, awaiting approve/reject)',
-          [LChange.UnitPath, LChange.NewFrom, LChange.NewTo]))
+          [LChange.UnitPath, LChange.NewFrom - LRed, LChange.NewTo - LRed]))
       else
         LList.Add(Format('%s:%d  pending deletion (awaiting approve/reject)',
-          [LChange.UnitPath, LChange.MarkerLine]));
+          [LChange.UnitPath, LChange.NewFrom - LRed]));
+    end;
     Result := LList.Text;
   finally
     LList.Free;

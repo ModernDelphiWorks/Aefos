@@ -110,6 +110,7 @@ contains
   Aefos.MCP.Manual in '..\..\source\mcp\Core\Aefos.MCP.Manual.pas',
   Aefos.MCP.Skills in '..\..\source\mcp\Core\Aefos.MCP.Skills.pas',
   Aefos.MCP.Tools.Skills in '..\..\source\mcp\Core\Aefos.MCP.Tools.Skills.pas',
-  Aefos.MCP.ReviewText in '..\..\source\mcp\Core\Aefos.MCP.ReviewText.pas';
+  Aefos.MCP.ReviewText in '..\..\source\mcp\Core\Aefos.MCP.ReviewText.pas',
+  Aefos.MCP.BuildDiagnostics in '..\..\source\mcp\Core\Aefos.MCP.BuildDiagnostics.pas';
 
 end.

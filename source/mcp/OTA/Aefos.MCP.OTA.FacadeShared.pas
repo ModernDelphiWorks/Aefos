@@ -93,6 +93,12 @@ type
     class function SourceEditorForFile(const AModule: IOTAModule;
       const AFileName: string): IOTASourceEditor; static;
 
+    // Resolves the IOTASourceEditor of AModule for ATargetName using the pure
+    // SelectSourceEditorIndex rule: explicit-extension targets never fall back
+    // to a sibling file; bare names keep .pas then .cpp preference.
+    class function SourceEditorForTarget(const AModule: IOTAModule;
+      const ATargetName: string): IOTASourceEditor; static;
+
     // The IOTASourceEditor of the IDE's current editor module — the active scratch
     // unit for buffer edits. False when no source editor is active.
     class function ActiveSourceEditor(out ASource: IOTASourceEditor): Boolean; static;
@@ -397,6 +403,33 @@ begin
         Exit(LEditor);
 end;
 
+class function TFacadeShared.SourceEditorForTarget(const AModule: IOTAModule;
+  const ATargetName: string): IOTASourceEditor;
+var
+  LEdIdx, LSelected: Integer;
+  LEditor: IOTASourceEditor;
+  LEditors: TList<IOTASourceEditor>;
+  LFiles: TArray<string>;
+begin
+  Result := nil;
+  if not Assigned(AModule) then Exit;
+  LEditors := TList<IOTASourceEditor>.Create;
+  try
+    for LEdIdx := 0 to AModule.GetModuleFileCount - 1 do
+      if Supports(AModule.GetModuleFileEditor(LEdIdx), IOTASourceEditor, LEditor) then
+        LEditors.Add(LEditor);
+    if LEditors.Count = 0 then Exit;
+    SetLength(LFiles, LEditors.Count);
+    for LEdIdx := 0 to LEditors.Count - 1 do
+      LFiles[LEdIdx] := LEditors[LEdIdx].FileName;
+    LSelected := SelectSourceEditorIndex(ATargetName, LFiles);
+    if (LSelected >= 0) and (LSelected < LEditors.Count) then
+      Result := LEditors[LSelected];
+  finally
+    LEditors.Free;
+  end;
+end;
+
 class function TFacadeShared.ActiveSourceEditor(out ASource: IOTASourceEditor): Boolean;
 var
   LMS: IOTAModuleServices;
@@ -469,27 +502,37 @@ end;
 class function TFacadeShared.FindSourceForPath(const APath: string;
   out ASource: IOTASourceEditor; out ABody: string): Boolean;
 var
-  LMS: IOTAModuleServices;
   LModule: IOTAModule;
-  LIdx: Integer;
-  LEditor: IOTAEditor;
+  LCandidate: string;
 begin
   Result := False;
   ASource := nil;
   ABody := '';
-  if not Assigned(BorlandIDEServices) then Exit;
-  if not Supports(BorlandIDEServices, IOTAModuleServices, LMS) then Exit;
-  LModule := LMS.FindModule(APath);
-  if not Assigned(LModule) then Exit;
-  for LIdx := 0 to LModule.GetModuleFileCount - 1 do
+  if not ResolveUnitModule(APath, LModule) then Exit;
+  ASource := SourceEditorForTarget(LModule, APath);
+  // An explicit file (e.g. Unit5.h) that lives only in the module, not on disk,
+  // is opened through the module so its editor exists. A file that IS on disk is
+  // left alone: this routine also serves reads, and a read never moves the view.
+  if (not Assigned(ASource)) and IsExplicitSourceFile(APath) then
   begin
-    LEditor := LModule.GetModuleFileEditor(LIdx);
-    if Supports(LEditor, IOTASourceEditor, ASource) then
+    if (Pos('\', APath) > 0) or (Pos('/', APath) > 0) then
+      LCandidate := APath
+    else
+      LCandidate := TPath.Combine(TPath.GetDirectoryName(LModule.FileName),
+        ExtractFileName(APath));
+    if not TFile.Exists(LCandidate) then
     begin
-      ABody := ReadBytes(ASource.CreateReader);
-      Result := True;
-      Exit;
+      try
+        LModule.ShowFileName(LCandidate);
+      except
+      end;
+      ASource := SourceEditorForTarget(LModule, APath);
     end;
+  end;
+  if Assigned(ASource) then
+  begin
+    ABody := ReadBytes(ASource.CreateReader);
+    Result := True;
   end;
 end;
 
@@ -697,13 +740,15 @@ begin
   Result := False;
   if ResolveUnitModule(APath, LModule) then
   begin
-    LSource := FirstSourceEditor(LModule);
+    LSource := SourceEditorForTarget(LModule, APath);
     if Assigned(LSource) then
     begin
       if ReplaceWholeBuffer(LSource, ANewSource) then
         Result := LModule.Save(False, True);
       Exit;
     end;
+    if IsExplicitSourceFile(APath) and (not TFile.Exists(APath)) then
+      Exit(False);
   end;
   try
     TFile.WriteAllText(APath, ANewSource, TEncoding.UTF8);

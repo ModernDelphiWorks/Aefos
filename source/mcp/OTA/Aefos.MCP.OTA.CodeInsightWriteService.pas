@@ -73,7 +73,7 @@ begin
       LModule: IOTAModule;
     begin
       if (Trim(AUnitName) <> '') and TFacadeShared.ResolveUnitModule(AUnitName, LModule) then
-        LEditorRef := TFacadeShared.FirstSourceEditor(LModule);
+        LEditorRef := TFacadeShared.SourceEditorForTarget(LModule, AUnitName);
       if not Assigned(LEditorRef) then
         if not TFacadeShared.ActiveSourceEditor(LEditorRef) then
           Exit;

@@ -47,6 +47,7 @@ type
     function SaveActiveFile(out AChanged: Boolean): Boolean;
     function SaveAllFiles(out AChanged: Boolean): Boolean;
     function UndoEditor: Boolean;
+    function UndoEditorEx(out AChanged: Boolean; out AReason: string): Boolean;
     function CloseFile(const AFilePath: string; const ASaveFirst: Boolean): Boolean;
     function RenameProject(const AOldName, ANewName: string;
       out AOutcome: TRenameOutcome): Boolean;
@@ -100,6 +101,7 @@ type
     function SaveActiveFile(out AChanged: Boolean): Boolean;
     function SaveAllFiles(out AChanged: Boolean): Boolean;
     function UndoEditor: Boolean;
+    function UndoEditorEx(out AChanged: Boolean; out AReason: string): Boolean;
     function CloseFile(const AFilePath: string; const ASaveFirst: Boolean): Boolean;
     function RenameProject(const AOldName, ANewName: string;
       out AOutcome: TRenameOutcome): Boolean;
@@ -188,11 +190,18 @@ begin
       // designer is in front. Mirrors OpenFormDesigner (IOTAFormEditor.Show).
       if TFacadeShared.ResolveUnitModule(AUnitName, LModule) then
       begin
-        LSource := TFacadeShared.FirstSourceEditor(LModule);
+        LSource := TFacadeShared.SourceEditorForTarget(LModule, AUnitName);
         if Assigned(LSource) then
         begin
           LSource.Show;
           LResult := True;
+          Exit;
+        end;
+        if IsExplicitSourceFile(AUnitName) then
+        begin
+          if TFile.Exists(AUnitName) and Assigned(BorlandIDEServices) and
+             Supports(BorlandIDEServices, IOTAActionServices, LActions) then
+            LResult := LActions.OpenFile(AUnitName);
           Exit;
         end;
       end;
@@ -542,24 +551,63 @@ begin
   Result   := LResult;
 end;
 
-function TMCPWorkspaceOpsService.UndoEditor: Boolean;
+function TMCPWorkspaceOpsService.UndoEditorEx(out AChanged: Boolean;
+  out AReason: string): Boolean;
 var
-  LResult: Boolean;
+  LResult, LChanged: Boolean;
+  LReason: string;
 begin
   LResult := False;
+  LChanged := False;
+  LReason := 'no-active-editor';
   try
     TThread.Synchronize(nil, procedure
     var
       LBuffer: IOTAEditBuffer;
+      LBefore, LAfter: string;
     begin
-      if not TFacadeShared.TryBuffer(LBuffer) then Exit;
+      if not TFacadeShared.TryBuffer(LBuffer) then
+      begin
+        LReason := 'no-active-editor';
+        Exit;
+      end;
+      if TReviewGate.ReviewPendingForUnit(LBuffer.FileName) then
+      begin
+        LReason := 'review-pending: approve or reject the change first';
+        Exit;
+      end;
+      LBefore := TFacadeShared.ReadBytes(LBuffer.CreateReader);
       LBuffer.Undo;
-      LResult := True;
+      LAfter := TFacadeShared.ReadBytes(LBuffer.CreateReader);
+      if LAfter = LBefore then
+      begin
+        LChanged := False;
+        LReason := 'nothing-to-undo';
+        LResult := False;
+      end
+      else
+      begin
+        LChanged := True;
+        LReason := '';
+        LResult := True;
+      end;
     end);
   except
     LResult := False;
+    LChanged := False;
+    LReason := 'access-error';
   end;
+  AChanged := LChanged;
+  AReason := LReason;
   Result := LResult;
+end;
+
+function TMCPWorkspaceOpsService.UndoEditor: Boolean;
+var
+  LChanged: Boolean;
+  LReason: string;
+begin
+  Result := UndoEditorEx(LChanged, LReason);
 end;
 
 function TMCPWorkspaceOpsService.CloseFile(const AFilePath: string;

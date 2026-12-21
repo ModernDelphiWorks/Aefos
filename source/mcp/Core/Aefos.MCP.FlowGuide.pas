@@ -197,8 +197,9 @@ begin
       'CaptureForm to SEE the layout and fix mistakes. Wire events with ' +
       'AddEventHandler; to write code, switch with OpenUnitInEditor (Code).'
   else if SameText(AToolName, 'AddEventHandler') then
-    Result := 'next: fill the handler body with EditUnit — call OpenUnitInEditor first ' +
-      'to switch to Code.'
+    Result := 'next: if you passed a body it is already written — do not write it again. ' +
+      'If you did not, fill it with EditUnit (call OpenUnitInEditor first to ' +
+      'switch to Code).'
   else if SameText(AToolName, 'CreateProjectVCL')
        or SameText(AToolName, 'CreateProjectFMX') then
     Result := 'next: AddComponent to start building the form (stays in Design). Every ' +

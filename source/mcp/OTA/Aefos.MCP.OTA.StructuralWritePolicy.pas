@@ -100,6 +100,7 @@ implementation
 uses
   System.SysUtils,
   System.IOUtils,
+  Aefos.MCP.SourceLanguage,
   Aefos.MCP.OTA.UnitCreatePolicy,
   Aefos.MCP.OTA.ContentWritePolicy;
 
@@ -141,26 +142,46 @@ begin
   Result.Reason   := AReason;
 end;
 
-// Confine ASource to AProjectRoot and enumerate its companion .dfm when it
-// exists. Returns False (AReason set) on an unresolved or out-of-root source.
-function _ConfinedSourceSet(const ASourcePas, AProjectRoot: string;
-  const AExists: TPathExistsFunc;
-  out AConfinedPas, AConfinedDfm: string; out AHasDfm: Boolean;
+// Confine ASource to AProjectRoot and enumerate its companion source (.h/.hpp)
+// and design (.dfm/.fmx) files when they exist. Returns False (AReason set) on
+// an unresolved or out-of-root source.
+function _ConfinedSourceSet(const ASourceFile, AProjectRoot: string;
+  const AExists: TPathExistsFunc; out AFiles: TArray<string>;
   out AReason: string): Boolean;
 var
-  LDfm: string;
+  LConfinedPrimary, LDesign, LConfinedItem: string;
+  LComp: TArray<string>;
+  LProbe: TFileExistsFn;
 begin
-  AConfinedPas := '';
-  AConfinedDfm := '';
-  AHasDfm      := False;
-  if not TStructuralWritePolicy.ConfineStructuralTarget(ASourcePas, AProjectRoot, AConfinedPas, AReason) then
+  AFiles := [];
+  if not TStructuralWritePolicy.ConfineStructuralTarget(
+    ASourceFile, AProjectRoot, LConfinedPrimary, AReason) then
     Exit(False);
-  LDfm := ChangeFileExt(AConfinedPas, '.dfm');
-  if Assigned(AExists) and AExists(LDfm) then
+  LProbe := function(const APath: string): Boolean
+    begin
+      Result := Assigned(AExists) and AExists(APath);
+    end;
+  LComp := CompanionSourceFiles(LConfinedPrimary, LProbe);
+  if Length(LComp) = 0 then
+    AFiles := [LConfinedPrimary]
+  else
   begin
-    if not TStructuralWritePolicy.ConfineStructuralTarget(LDfm, AProjectRoot, AConfinedDfm, AReason) then
+    AFiles := [LComp[0]];
+    if (Length(LComp) >= 2) and LProbe(LComp[1]) then
+    begin
+      if not TStructuralWritePolicy.ConfineStructuralTarget(
+        LComp[1], AProjectRoot, LConfinedItem, AReason) then
+        Exit(False);
+      AFiles := AFiles + [LConfinedItem];
+    end;
+  end;
+  LDesign := DesignFileFor(LConfinedPrimary, LProbe);
+  if (LDesign <> '') and LProbe(LDesign) then
+  begin
+    if not TStructuralWritePolicy.ConfineStructuralTarget(
+      LDesign, AProjectRoot, LConfinedItem, AReason) then
       Exit(False);
-    AHasDfm := True;
+    AFiles := AFiles + [LConfinedItem];
   end;
   Result := True;
 end;
@@ -168,8 +189,8 @@ end;
 class function TStructuralWritePolicy.PlanUnitRename(const ASourcePas, ANewUnitName, AProjectRoot: string;
   const AExists: TPathExistsFunc): TStructuralPlan;
 var
-  LSrcPas, LSrcDfm, LDstPas, LDstDfm, LDir, LConf, LReason: string;
-  LHasDfm: Boolean;
+  LSrcFiles: TArray<string>;
+  LSrc, LDst, LDir, LConf, LReason: string;
 begin
   if not TUnitCreatePolicy.IsValidUnitName(ANewUnitName) then
     Exit(_Refuse('invalid-unit-name'));
@@ -178,41 +199,31 @@ begin
     Exit(_Refuse('unit-not-found'));
 
   if not _ConfinedSourceSet(ASourcePas, AProjectRoot, AExists,
-    LSrcPas, LSrcDfm, LHasDfm, LReason) then
+    LSrcFiles, LReason) then
     Exit(_Refuse(LReason));
 
-  LDir    := TPath.GetDirectoryName(LSrcPas);
-  LDstPas := TPath.Combine(LDir, ANewUnitName + '.pas');
-  if not TStructuralWritePolicy.ConfineStructuralTarget(LDstPas, AProjectRoot, LConf, LReason) then
-    Exit(_Refuse(LReason));
-  LDstPas := LConf;
-  if Assigned(AExists) and AExists(LDstPas) then
-    Exit(_Refuse('already-exists'));
-
+  LDir := TPath.GetDirectoryName(LSrcFiles[0]);
   Result := Default(TStructuralPlan);
-  Result.Accepted     := True;
-  Result.NewUnitName  := ANewUnitName;
-  Result.Moves        := [_Move(LSrcPas, LDstPas)];
-  Result.TouchedFiles := [LDstPas];
-
-  if LHasDfm then
+  Result.Accepted    := True;
+  Result.NewUnitName := ANewUnitName;
+  for LSrc in LSrcFiles do
   begin
-    LDstDfm := ChangeFileExt(LDstPas, '.dfm');
-    if not TStructuralWritePolicy.ConfineStructuralTarget(LDstDfm, AProjectRoot, LConf, LReason) then
+    LDst := TPath.Combine(LDir, ANewUnitName + TPath.GetExtension(LSrc));
+    if not TStructuralWritePolicy.ConfineStructuralTarget(LDst, AProjectRoot, LConf, LReason) then
       Exit(_Refuse(LReason));
-    LDstDfm := LConf;
-    if Assigned(AExists) and AExists(LDstDfm) then
+    LDst := LConf;
+    if Assigned(AExists) and AExists(LDst) then
       Exit(_Refuse('already-exists'));
-    Result.Moves        := Result.Moves + [_Move(LSrcDfm, LDstDfm)];
-    Result.TouchedFiles := Result.TouchedFiles + [LDstDfm];
+    Result.Moves        := Result.Moves + [_Move(LSrc, LDst)];
+    Result.TouchedFiles := Result.TouchedFiles + [LDst];
   end;
 end;
 
 class function TStructuralWritePolicy.PlanUnitMove(const ASourcePas, ATargetFolder, AProjectRoot: string;
   const AExists: TPathExistsFunc): TStructuralPlan;
 var
-  LSrcPas, LSrcDfm, LDstPas, LDstDfm, LFolderFull, LConf, LReason: string;
-  LHasDfm: Boolean;
+  LSrcFiles: TArray<string>;
+  LSrc, LDst, LFolderFull, LConf, LReason: string;
 begin
   if not (Assigned(AExists) and AExists(ASourcePas)) then
     Exit(_Refuse('unit-not-found'));
@@ -222,52 +233,40 @@ begin
     Exit(_Refuse(LReason));
 
   if not _ConfinedSourceSet(ASourcePas, AProjectRoot, AExists,
-    LSrcPas, LSrcDfm, LHasDfm, LReason) then
+    LSrcFiles, LReason) then
     Exit(_Refuse(LReason));
-
-  LDstPas := TPath.Combine(LFolderFull, TPath.GetFileName(LSrcPas));
-  if not TStructuralWritePolicy.ConfineStructuralTarget(LDstPas, AProjectRoot, LConf, LReason) then
-    Exit(_Refuse(LReason));
-  LDstPas := LConf;
-  if Assigned(AExists) and AExists(LDstPas) then
-    Exit(_Refuse('already-exists'));
 
   Result := Default(TStructuralPlan);
-  Result.Accepted     := True;
-  Result.Moves        := [_Move(LSrcPas, LDstPas)];
-  Result.TouchedFiles := [LDstPas];
-
-  if LHasDfm then
+  Result.Accepted := True;
+  for LSrc in LSrcFiles do
   begin
-    LDstDfm := TPath.Combine(LFolderFull, TPath.GetFileName(LSrcDfm));
-    if not TStructuralWritePolicy.ConfineStructuralTarget(LDstDfm, AProjectRoot, LConf, LReason) then
+    LDst := TPath.Combine(LFolderFull, TPath.GetFileName(LSrc));
+    if not TStructuralWritePolicy.ConfineStructuralTarget(LDst, AProjectRoot, LConf, LReason) then
       Exit(_Refuse(LReason));
-    LDstDfm := LConf;
-    if Assigned(AExists) and AExists(LDstDfm) then
+    LDst := LConf;
+    if Assigned(AExists) and AExists(LDst) then
       Exit(_Refuse('already-exists'));
-    Result.Moves        := Result.Moves + [_Move(LSrcDfm, LDstDfm)];
-    Result.TouchedFiles := Result.TouchedFiles + [LDstDfm];
+    Result.Moves        := Result.Moves + [_Move(LSrc, LDst)];
+    Result.TouchedFiles := Result.TouchedFiles + [LDst];
   end;
 end;
 
 class function TStructuralWritePolicy.PlanUnitDelete(const ASourcePas, AProjectRoot: string;
   const AExists: TPathExistsFunc): TStructuralPlan;
 var
-  LSrcPas, LSrcDfm, LReason: string;
-  LHasDfm: Boolean;
+  LSrcFiles: TArray<string>;
+  LReason: string;
 begin
   if not (Assigned(AExists) and AExists(ASourcePas)) then
     Exit(_Refuse('not-found'));
 
   if not _ConfinedSourceSet(ASourcePas, AProjectRoot, AExists,
-    LSrcPas, LSrcDfm, LHasDfm, LReason) then
+    LSrcFiles, LReason) then
     Exit(_Refuse(LReason));
 
   Result := Default(TStructuralPlan);
   Result.Accepted     := True;
-  Result.TouchedFiles := [LSrcPas];
-  if LHasDfm then
-    Result.TouchedFiles := Result.TouchedFiles + [LSrcDfm];
+  Result.TouchedFiles := LSrcFiles;
 end;
 
 end.

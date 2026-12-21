@@ -726,6 +726,12 @@ begin
   LReason := TJSONObject.Create;
   LReason.AddPair('type', 'string');
   LProps.AddPair('reason', LReason);
+  LTouched := TJSONObject.Create;
+  LTouched.AddPair('type', 'array');
+  LItems := TJSONObject.Create;
+  LItems.AddPair('type', 'string');
+  LTouched.AddPair('items', LItems);
+  LProps.AddPair('external_references', LTouched);
   Result.AddPair('properties', LProps);
 end;
 
@@ -744,6 +750,13 @@ begin
       LArr.Add(AOutcome.TouchedFiles[LFor]);
     LObj.AddPair('touchedFiles', LArr);
     LObj.AddPair('reason', AOutcome.Reason);
+    if Length(AOutcome.ExternalReferences) > 0 then
+    begin
+      LArr := TJSONArray.Create;
+      for LFor := 0 to High(AOutcome.ExternalReferences) do
+        LArr.Add(AOutcome.ExternalReferences[LFor]);
+      LObj.AddPair('external_references', LArr);
+    end;
     Result := TMCPToolResult.Text(LObj.ToJSON);
   finally
     LObj.Free;
@@ -906,11 +919,13 @@ var
 begin
   LDispatch := Self;
   Result := _BuildDescriptor('RenameUnit', 'Rename unit',
-    'Renames the unit (.pas + .dfm), rewrites the `unit X;` clause and '
-    + 'fixes the reference in the .dproj. Does NOT rewrite `uses` clauses of '
-    + 'other units (BR-6).',
+    'Renames the unit (Delphi .pas + .dfm/.fmx, or C++ .cpp + .h/.hpp + '
+    + '.dfm/.fmx), rewrites `unit X;` (Delphi) or `#include`, include guard, '
+    + 'and `#pragma resource` (C++), and fixes the project reference. Does NOT '
+    + 'rewrite `uses`/`#include` in other units (C++ callers still referencing '
+    + 'the old header are listed in external_references).',
     _SchemaTwoStrings('unitName', 'Current unit name.',
-      'newUnitName', 'New unit name (Pascal identifier).'),
+      'newUnitName', 'New unit name (identifier).'),
     _SchemaOutcomeResult,
     function(const AParams: TJSONObject;
       const AContext: IMCPToolContext): TMCPToolResult
@@ -925,8 +940,9 @@ var
 begin
   LDispatch := Self;
   Result := _BuildDescriptor('MoveUnitToFolder', 'Move unit to folder',
-    'Moves a unit (.pas + .dfm) into a folder (project-relative, created '
-    + 'if absent, rejected outside the root) and fixes the path in the .dproj.',
+    'Moves a unit (Delphi .pas + .dfm/.fmx, or C++ .cpp + .h/.hpp + '
+    + '.dfm/.fmx) into a folder (project-relative, created if absent, '
+    + 'rejected outside the root) and fixes the path in the project.',
     _SchemaTwoStrings('unitName', 'Unit to move.',
       'targetFolder', 'Project-relative target folder.'),
     _SchemaOutcomeResult,

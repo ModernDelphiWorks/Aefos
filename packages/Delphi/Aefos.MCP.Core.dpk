@@ -97,6 +97,7 @@ contains
   Aefos.MCP.Transport.Http in '..\..\source\mcp\Core\Aefos.MCP.Transport.Http.pas',
   Aefos.MCP.Types in '..\..\source\mcp\Core\Aefos.MCP.Types.pas',
   Aefos.MCP.SourceLanguage in '..\..\source\mcp\Core\Aefos.MCP.SourceLanguage.pas',
+  Aefos.MCP.UnitGenerators in '..\..\source\mcp\Core\Aefos.MCP.UnitGenerators.pas',
   Aefos.MCP.Cpp.Lexer in '..\..\source\mcp\Core\Aefos.MCP.Cpp.Lexer.pas',
   Aefos.MCP.Cpp.Classes in '..\..\source\mcp\Core\Aefos.MCP.Cpp.Classes.pas',
   Aefos.MCP.Cpp.Includes in '..\..\source\mcp\Core\Aefos.MCP.Cpp.Includes.pas',

@@ -250,12 +250,12 @@ begin
     '- `InsertMethod` declares in `.h` (`private:`/`protected:`/`public:`, default `public:`, ' +
     'never `__published:`) and defines `Class::Method` in `.cpp` via review.' + #10 +
     '- `GetUnitUses`, `AddToUses`, `RemoveFromUses` manage `#include`s (`interface` -> `.h`, ' +
-    '`implementation` -> `.cpp`; refuses unit `.h`/`<vcl.h>`/`<fmx.h>` with `required-include`).' + #10 +
+    '`implementation` -> `.cpp`, default when no section is given; refuses unit `.h`/`<vcl.h>`/`<fmx.h>` with `required-include`).' + #10 +
     '- `GetSymbolsInUnit`, `GetClassMembers`, `GetMethodBody`, `GetInheritanceChain` parse ' +
     '`.h`/`.cpp` declarations, members (including overloads), method bodies, and base classes.' + #10 +
+    '- The active project (`.dproj` or `.cbproj`) decides the language of a new unit (`CreateNewUnit` creates `.cpp` + `.h` + `.dfm`/`.fmx` in `.cbproj`; `AddUnit` accepts `.cpp`/`.h`/`.pas`; `RenameUnit`/`MoveUnitToFolder`/`DeleteUnit` act on the full `.cpp` + `.h`/`.hpp` + `.dfm`/`.fmx` set).' + #10 +
     '- **Delphi-only today** (use `EditUnit` on `.cpp`/`.h` instead):' + #10 +
-    '  - `CreateNewProject`, `CreateProjectVCL`, `CreateProjectFMX`, `CreateNewUnit`, ' +
-    '`AddUnit` -> Delphi `.dproj`/`.dpr`/`.pas` only -> create/add C++ files in IDE, then `EditUnit`.' + #10 + #10 +
+    '  - `CreateProjectVCL`, `CreateProjectFMX` -> Delphi `.dproj`/`.dpr` only -> create C++ projects in IDE, then use unit tools.' + #10 + #10 +
     '## Unsaved Projects' + #10 + #10 +
     '- Brand-new unsaved units/forms exist only in memory, not on disk. ' +
     '`GetOpenEditorFiles` reports `modified: true` for any dirty buffer or file not yet on disk.' + #10 +
@@ -287,6 +287,8 @@ begin
     '| `component-not-found` / `parent-not-found` | Missing component or `Parent` | `ListFormComponents` |' + #10 +
     '| `event-property-needs-AddEventHandler` | Event prop passed to `SetComponentProperty` | `AddEventHandler` |' + #10 +
     '| `unit-not-resolved` / `form-not-found` | Unit is not an open form | Open form or omit `UnitName` |' + #10 +
+    '| `cpp-needs-cbproj` | `.cpp`/`.h` unit added to a `.dproj` | Open a `.cbproj` or pass `.pas` |' + #10 +
+    '| `unsupported-extension` | `AddUnit` given an extension other than `.pas`/`.cpp`/`.h` | Pass a supported unit extension |' + #10 +
     '| `-32004` | `RunBuild` while build is running | Poll `GetBuildStatus` |' + #10 + #10 +
     '## Supporting Tool Catalogue' + #10 + #10 +
     'Full tool descriptions and JSON schemas live in `references/tools.md` ' +

@@ -8,9 +8,33 @@ unit Aefos.MCP.OTA.Lang.Contracts;
 interface
 
 uses
-  Aefos.MCP.Types;
+  System.Rtti,
+  ToolsAPI,
+  Aefos.MCP.Types,
+  Aefos.MCP.SourceLanguage;
 
 type
+  TEventHandlerWriteState = record
+    FormClass: string;
+    HandlerName: string;
+    OldBlock: string;
+    NewBlock: string;
+    RevealLine: Integer;
+    WantBodyReview: Boolean;
+    ExistedNonEmpty: Boolean;
+  end;
+
+  IEventHandlerWriter = interface
+    ['{8A3E4C10-1F6B-4D2B-9E55-2C4B7A8D1004}']
+    function ResolveSourceEditor(const AModule: IOTAModule): IOTASourceEditor;
+    procedure PrepareBeforeCreateMethod(const ASource: IOTASourceEditor;
+      const AFormClass, AHandlerName, ABody: string;
+      const AEventType: TRttiType; out AState: TEventHandlerWriteState);
+    function CompleteAfterCreateMethod(const ASource: IOTASourceEditor;
+      const ABody: string; const AState: TEventHandlerWriteState;
+      out AErrorReason: string): Boolean;
+  end;
+
   IMethodInserter = interface
     ['{8A3E4C10-1F6B-4D2B-9E55-2C4B7A8D1001}']
     function InsertMethod(const AUnitName, AClassName, ASignature, ABody: string;
@@ -36,6 +60,27 @@ type
     function GetMethodBody(const AUnitName, AMethodName: string;
       out ABody: string): Boolean;
     function LookupParentClass(const AFilePath, AClassName: string): string;
+  end;
+
+  TGeneratedUnitFile = record
+    FilePath: string;
+    Content: string;
+    AddToProject: Boolean;
+  end;
+
+  IUnitFactory = interface
+    ['{8A3E4C10-1F6B-4D2B-9E55-2C4B7A8D1005}']
+    function PrimaryExtension: string;
+    function BuildUnitFiles(const AUnitName, APrimaryPath: string;
+      const AWithForm: Boolean; const AFramework: string): TArray<TGeneratedUnitFile>;
+  end;
+
+  IUnitFileSet = interface
+    ['{8A3E4C10-1F6B-4D2B-9E55-2C4B7A8D1006}']
+    procedure RewriteMovedFiles(const AFiles: TArray<string>;
+      const AOldBase, ANewName: string);
+    function FindExternalReferences(const AProjectFiles, AMovedFiles: TArray<string>;
+      const AOldBase: string): TArray<string>;
   end;
 
 implementation

@@ -26,7 +26,8 @@ unit Aefos.MCP.OTA.UnitCreatePolicy;
 interface
 
 uses
-  Aefos.MCP.Types;
+  Aefos.MCP.Types,
+  Aefos.MCP.SourceLanguage;
 
 type
   // Why a create was refused. Maps 1:1 onto a TMCPFileActionOutcome inside
@@ -63,7 +64,12 @@ type
     // AExists. AAllowOverwrite is the explicit replace flag (BR21).
     class function ResolveUnitCreate(const AUnitPath, AProjectRoot: string;
       const AAllowOverwrite: Boolean;
-      const AExists: TUnitExistsFunc): TUnitCreatePlan; static;
+      const AExists: TUnitExistsFunc): TUnitCreatePlan; overload; static;
+
+    class function ResolveUnitCreate(const AUnitPath, AProjectRoot: string;
+      const AAllowOverwrite: Boolean;
+      const AExists: TUnitExistsFunc;
+      const AProjectLang: TSourceLanguage): TUnitCreatePlan; overload; static;
 
     // True when AName is an acceptable Pascal unit name (dotted segments allowed,
     // each a valid identifier; no empty segment, so no leading/trailing/double dot).
@@ -122,8 +128,18 @@ end;
 class function TUnitCreatePolicy.ResolveUnitCreate(const AUnitPath, AProjectRoot: string;
   const AAllowOverwrite: Boolean;
   const AExists: TUnitExistsFunc): TUnitCreatePlan;
+begin
+  Result := ResolveUnitCreate(AUnitPath, AProjectRoot, AAllowOverwrite,
+    AExists, slPascal);
+end;
+
+class function TUnitCreatePolicy.ResolveUnitCreate(const AUnitPath, AProjectRoot: string;
+  const AAllowOverwrite: Boolean;
+  const AExists: TUnitExistsFunc;
+  const AProjectLang: TSourceLanguage): TUnitCreatePlan;
 var
   LRootFull, LCombined, LFull, LExt, LUnitName: string;
+  LIsCppFile, LIsPasFile: Boolean;
 begin
   Result := Default(TUnitCreatePlan);
   Result.Overwrite := AAllowOverwrite;
@@ -137,10 +153,28 @@ begin
     Exit;
   end;
 
-  // Name + module type: a `.pas` unit with a valid (dotted) Pascal name.
-  LExt      := TPath.GetExtension(AUnitPath);
+  LExt      := LowerCase(TPath.GetExtension(AUnitPath));
   LUnitName := TPath.GetFileNameWithoutExtension(AUnitPath);
-  if (not SameText(LExt, '.pas')) or (not TUnitCreatePolicy.IsValidUnitName(LUnitName)) then
+  LIsPasFile := (LExt = '.pas');
+  LIsCppFile := (LExt = '.cpp') or (LExt = '.h');
+
+  if not (LIsPasFile or LIsCppFile) then
+  begin
+    Result.Rejection := ucrInvalidName;
+    Result.Outcome   := faAccessError;
+    Result.Reason    := 'unsupported-extension';
+    Exit;
+  end;
+
+  if LIsCppFile and (AProjectLang <> slCpp) then
+  begin
+    Result.Rejection := ucrInvalidName;
+    Result.Outcome   := faAccessError;
+    Result.Reason    := 'cpp-needs-cbproj';
+    Exit;
+  end;
+
+  if not TUnitCreatePolicy.IsValidUnitName(LUnitName) then
   begin
     Result.Rejection := ucrInvalidName;
     Result.Outcome   := faAccessError;

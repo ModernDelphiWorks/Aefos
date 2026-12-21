@@ -241,6 +241,21 @@ begin
   Result.AddPair('type', LTypes);
 end;
 
+function _MakeGetActiveProjectOutputSchema: TJSONObject;
+var
+  LProps: TJSONObject;
+begin
+  Result := TJSONObject.Create;
+  Result.AddPair('type', 'object');
+  LProps := TJSONObject.Create;
+  _AddStringProp(LProps, 'project_name');
+  _AddStringProp(LProps, 'project_path');
+  _AddStringProp(LProps, 'target_platform');
+  _AddStringProp(LProps, 'language');
+  _AddStringProp(LProps, 'framework');
+  Result.AddPair('properties', LProps);
+end;
+
 function _MakeReadUnitOutputSchema: TJSONObject;
 var
   LProps: TJSONObject;
@@ -455,10 +470,11 @@ begin
   Result := TMCPToolDescriptor.Create(
     'GetActiveProject',
     'Get active project',
-    'Returns project_name, project_path, target_platform of the IDE''s ' +
+    'Returns project_name, project_path, target_platform, language ("cpp" | ' +
+    '"delphi"), and framework ("vcl" | "fmx" | "none") of the IDE''s ' +
     'currently active project. Errors with -32000 when no project is open.',
     _MakeEmptySchema,
-    _MakeEmptySchema,
+    _MakeGetActiveProjectOutputSchema,
     function(const AParams: TJSONObject;
       const AContext: IMCPToolContext): TMCPToolResult
     begin
@@ -891,6 +907,10 @@ begin
     LObj.AddPair('project_name', LInfo.Name);
     LObj.AddPair('project_path', LInfo.Path);
     LObj.AddPair('target_platform', LInfo.TargetPlatform);
+    if LInfo.Language <> '' then
+      LObj.AddPair('language', LInfo.Language);
+    if LInfo.Framework <> '' then
+      LObj.AddPair('framework', LInfo.Framework);
     Result := TMCPToolResult.Text(LObj.ToJSON);
   finally
     LObj.Free;

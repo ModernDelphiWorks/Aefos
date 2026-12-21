@@ -98,11 +98,12 @@ uses
   ToolsAPI,
   Aefos.MCP.DFMParser,
   Aefos.MCP.SourceLanguage,
-  Aefos.MCP.Cpp.Methods,
   Aefos.Harness.View,
   Aefos.MCP.FlowGuide, // TFlowGuide.DanglingHandlerReason (SaveAllFiles guard V2)
   Aefos.MCP.OTA.FacadeShared,
   Aefos.MCP.OTA.ReviewGate,
+  Aefos.MCP.OTA.Lang.Contracts,
+  Aefos.MCP.OTA.Lang.Registry,
   Aefos.MCP.OTA.ContentWritePolicy,
   Aefos.MCP.OTA.FormUsesWritePolicy;
 
@@ -484,80 +485,6 @@ begin
       AReason := 'value-conversion-failed';
     end;
   end;
-end;
-
-// Builds a Pascal handler signature ('procedure Name(Sender: TObject);') from an
-// event property's method-type RTTI, so AddEventHandler can create the handler
-// with the CORRECT parameter list for ANY event (OnKeyPress's var Key, etc.),
-// not just OnClick. Falls back to a TNotifyEvent shape when the type is unusual.
-function _BuildEventSignature(const AHandlerName: string;
-  const AEventType: TRttiType): string;
-var
-  LMethType: TRttiMethodType;
-  LParams: TArray<TRttiParameter>;
-  LParts: TArray<string>;
-  LFor: Integer;
-  LMod, LTypeName, LParamList: string;
-begin
-  if not (AEventType is TRttiMethodType) then
-    Exit('procedure ' + AHandlerName + '(Sender: TObject);');
-  LMethType := TRttiMethodType(AEventType);
-  LParams := LMethType.GetParameters;
-  SetLength(LParts, Length(LParams));
-  for LFor := 0 to High(LParams) do
-  begin
-    LMod := '';
-    if pfVar in LParams[LFor].Flags then
-      LMod := 'var '
-    else if pfConst in LParams[LFor].Flags then
-      LMod := 'const '
-    else if pfOut in LParams[LFor].Flags then
-      LMod := 'out ';
-    if Assigned(LParams[LFor].ParamType) then
-      LTypeName := LParams[LFor].ParamType.Name
-    else
-      LTypeName := 'TObject';
-    LParts[LFor] := LMod + LParams[LFor].Name + ': ' + LTypeName;
-  end;
-  LParamList := '';
-  if Length(LParts) > 0 then
-    LParamList := '(' + string.Join('; ', LParts) + ')';
-  if (LMethType.MethodKind = mkFunction) and Assigned(LMethType.ReturnType) then
-    Result := 'function ' + AHandlerName + LParamList + ': ' +
-      LMethType.ReturnType.Name + ';'
-  else
-    Result := 'procedure ' + AHandlerName + LParamList + ';';
-end;
-
-// The full source line of ABuf that contains AQualName (the qualified impl header
-// `procedure TForm.Handler(...)`, unique because the bare published decl is NOT
-// class-qualified) — verbatim, with its own indentation, so a review block built
-// from it matches the buffer byte-for-byte. '' when not found.
-function _MethodHeaderLine(const ABuf, AQualName: string): string;
-var
-  LPos, LStart, LEnd: Integer;
-begin
-  Result := '';
-  LPos := Pos(AQualName, ABuf);
-  if LPos = 0 then
-    Exit;
-  LStart := LPos;
-  while (LStart > 1) and not CharInSet(ABuf[LStart - 1], [#10, #13]) do
-    Dec(LStart);
-  LEnd := LPos;
-  while (LEnd <= Length(ABuf)) and not CharInSet(ABuf[LEnd], [#10, #13]) do
-    Inc(LEnd);
-  Result := Copy(ABuf, LStart, LEnd - LStart);
-end;
-
-// EOL of ABuf: CRLF when present (the editor buffer convention), else LF — so a
-// review block joined with it anchors against the live buffer.
-function _BufferEol(const ABuf: string): string;
-begin
-  if Pos(#13#10, ABuf) > 0 then
-    Result := #13#10
-  else
-    Result := #10;
 end;
 
 { ── TMCPFormDesignerService ────────────────────────────────────────────── }
@@ -1297,22 +1224,15 @@ begin
       LProp: TRttiProperty;
       LPropInfo: PPropInfo;
       LMethod: TMethod;
-      LHandler, LFormClass, LSig, LBuf, LNewBuf, LMName, LPlanReason: string;
-      LOldBlock, LNewBlock, LHdr, LEol, LDiffReason, LCppFile, LBufBefore: string;
+      LHandler, LWriteError: string;
       LModule: IOTAModule;
       LSource: IOTASourceEditor;
       LLang: TSourceLanguage;
-      LCppInfo: TCppMethodInfo;
-      LIsForm, LWantBodyReview, LCppExistedNonEmpty: Boolean;
-      LApprover: IMCPDiffApprover;
-      LDecision: TMCPDiffDecision;
-      LRevealLine: Integer;
+      LWriter: IEventHandlerWriter;
+      LWriteState: TEventHandlerWriteState;
+      LIsForm: Boolean;
     begin
       LIsForm := False;
-      LRevealLine := 0;
-      LWantBodyReview := False;
-      LCppExistedNonEmpty := False;
-      LFormClass := '';
       LTarget := Ctx.FindComponent(AComponentName);
       if not Assigned(LTarget) then
       begin
@@ -1354,22 +1274,10 @@ begin
       LModule := nil;
       LSource := nil;
       LLang := slUnknown;
-      LCppFile := '';
       if TFacadeShared.ResolveUnitModule(AUnitName, LModule) then
-      begin
         LLang := LanguageOfFile(LModule.FileName);
-        if LLang = slCpp then
-        begin
-          if SameText(ExtractFileExt(LModule.FileName), '.h') or
-             SameText(ExtractFileExt(LModule.FileName), '.hpp') then
-            LCppFile := ChangeFileExt(LModule.FileName, '.cpp')
-          else
-            LCppFile := LModule.FileName;
-          LSource := TFacadeShared.SourceEditorForFile(LModule, LCppFile);
-        end
-        else
-          LSource := TFacadeShared.FirstSourceEditor(LModule);
-      end;
+      LWriter := TLangRegistry.EventHandlerWriterFor(LLang);
+      LSource := LWriter.ResolveSourceEditor(LModule);
       if Assigned(LSource) and TReviewGate.ReviewPendingForUnit(LSource.FileName) then
         TReviewGate.AcceptReviewForUnit(LSource.FileName);
       LRtti := TRttiContext.Create;
@@ -1396,71 +1304,8 @@ begin
           else
             LHandler := AComponentName + LHandler;
         end;
-        if LLang = slCpp then
-        begin
-          // C++ path: do NOT plan any stub — LDesigner.CreateMethod declares
-          // the method in .h (__published) and creates the empty definition in
-          // .cpp with the IDE's C++ signature. Read the .cpp buffer beforehand
-          // to preserve idempotency when a non-empty body already exists.
-          if Trim(ABody) <> '' then
-          begin
-            LFormClass := Ctx.Form.ClassName;
-            if Assigned(LSource) then
-            begin
-              LBufBefore := TFacadeShared.ReadBytes(LSource.CreateReader);
-              LCppExistedNonEmpty :=
-                FindCppMethodDefinition(LBufBefore, LFormClass, LHandler, LCppInfo) and
-                not IsCppBodyEmpty(LBufBefore, LCppInfo);
-            end;
-          end;
-        end
-        else
-        begin
-          // ATOMIC BODY + REVIEWABLE: when a body is requested and the handler is
-          // not implemented yet, first drop the EMPTY wired stub (decl in the
-          // published section + an empty `begin end;` impl) — designer boilerplate,
-          // no review value, exactly the IDE double-click stub. The agent's BODY is
-          // then filled in through the change-review gutter (after the .dfm wire,
-          // below) so generated code lands as a red/green diff the user can
-          // approve/reject — the DIFF a designer-written handler used to skip. The
-          // empty stub gives the body diff a CONTIGUOUS anchor (header + begin + end;),
-          // unlike the whole-method change, which straddles the disjoint decl+impl
-          // insertion points. Live-buffer only: no disk write, no clobber. Idempotent
-          // — an existing implementation is never overwritten.
-          if Trim(ABody) <> '' then
-          begin
-            LFormClass := Ctx.Form.ClassName;
-            LSig := _BuildEventSignature(LHandler, LProp.PropertyType);
-            LSource := nil;
-            if TFacadeShared.ResolveUnitModule(AUnitName, LModule) then
-              LSource := TFacadeShared.FirstSourceEditor(LModule);
-            if Assigned(LSource) then
-            begin
-              LBuf := TFacadeShared.ReadBytes(LSource.CreateReader);
-              if (Pos(LFormClass + '.' + LHandler, LBuf) = 0) and
-                 TContentWritePolicy.PlanMethodInsertion(LBuf, LFormClass, LSig, '', LNewBuf, LMName,
-                   LPlanReason) then
-              begin
-                // Build the body diff against the just-planned empty stub: OLD is
-                // its `header / begin / end;`, NEW splices the indented body between
-                // begin and end; (IndentMethodBody renders it exactly as
-                // PlanMethodInsertion would, so the applied code is identical).
-                LHdr := _MethodHeaderLine(LNewBuf, LFormClass + '.' + LHandler);
-                LEol := _BufferEol(LNewBuf);
-                LOldBlock := LHdr + LEol + 'begin' + LEol + 'end;';
-                LNewBlock := LHdr + LEol + 'begin' + LEol +
-                  string.Join(LEol, TContentWritePolicy.IndentMethodBody(ABody)) + LEol + 'end;';
-                TFacadeShared.ReplaceWholeBuffer(LSource, LNewBuf);
-                // Line of the just-inserted implementation header (TForm.Handler) so
-                // the view scrolls to the new body instead of leaving it buried below
-                // the published component declarations.
-                LRevealLine := TFacadeShared.LineOfOffset(LNewBuf,
-                  Pos(LFormClass + '.' + LHandler, LNewBuf));
-                LWantBodyReview := (LHdr <> '') and (LOldBlock <> LNewBlock);
-              end;
-            end;
-          end;
-        end;
+        LWriter.PrepareBeforeCreateMethod(LSource, Ctx.Form.ClassName,
+          LHandler, ABody, LProp.PropertyType, LWriteState);
         // Creates the handler in the published section (or links the existing
         // one) and yields a TMethod carrying the name association even for a
         // not-yet-compiled method.
@@ -1472,78 +1317,11 @@ begin
       // Wire the event -> the .dfm serialises `AEventName = LHandler` on save.
       SetMethodProp(LTarget, LPropInfo, LMethod);
       LDesigner.Modified;
-      if LLang = slCpp then
+      if not LWriter.CompleteAfterCreateMethod(LSource, ABody, LWriteState,
+        LWriteError) then
       begin
-        if (Trim(ABody) <> '') and (not LCppExistedNonEmpty) then
-        begin
-          if not Assigned(LSource) then
-          begin
-            Ctx.Fail(Format(
-              'cpp-handler-body-not-written: event wired, definition of %s::%s not found in %s',
-              [LFormClass, LHandler, ExtractFileName(LCppFile)]));
-            Exit;
-          end;
-          LBuf := TFacadeShared.ReadBytes(LSource.CreateReader);
-          if not FindCppMethodDefinition(LBuf, LFormClass, LHandler, LCppInfo) then
-          begin
-            Ctx.Fail(Format(
-              'cpp-handler-body-not-written: event wired, definition of %s::%s not found in %s',
-              [LFormClass, LHandler, ExtractFileName(LSource.FileName)]));
-            Exit;
-          end;
-          if IsCppBodyEmpty(LBuf, LCppInfo) then
-          begin
-            PlanCppBody(LBuf, LCppInfo, ABody, LOldBlock, LNewBlock);
-            LRevealLine := LCppInfo.Line;
-            if LOldBlock <> LNewBlock then
-            begin
-              LDiffReason := '';
-              LApprover := TReviewGate.GlobalDiffApprover;
-              if Assigned(LApprover) then
-                LDecision := LApprover.ReviewEdit(LSource.FileName, LOldBlock,
-                  LNewBlock, LDiffReason)
-              else
-                LDecision := ddUnavailable;
-              if LDecision = ddUnavailable then
-              begin
-                LBuf := TFacadeShared.ReadBytes(LSource.CreateReader);
-                LBuf := StringReplace(LBuf, LOldBlock, LNewBlock, []);
-                TFacadeShared.ReplaceWholeBuffer(LSource, LBuf);
-              end;
-              THarnessView.EnsureCodeView(LSource, LRevealLine);
-            end;
-          end;
-        end;
-      end
-      else
-      begin
-        // intent->view (CLAUDE.md): a pure wire (empty body) leaves the view in
-        // Design. When a body was requested, fill it through the change-review gutter
-        // NOW — AFTER the .dfm wire, so there is no buffer-vs-designer fight: the
-        // approver shows the agent's code as a red/green diff and applies it on
-        // approve (Model B, non-blocking). ddUnavailable (review off / source not
-        // shown) splices the body in silently so it is never lost. Either way the
-        // view ends in Code on the new handler — mirroring the designer double-click
-        // (Design to wire, Code to show the body).
-        if LWantBodyReview and Assigned(LSource) then
-        begin
-          LDiffReason := '';
-          LApprover := TReviewGate.GlobalDiffApprover;
-          if Assigned(LApprover) then
-            LDecision := LApprover.ReviewEdit(LSource.FileName, LOldBlock,
-              LNewBlock, LDiffReason)
-          else
-            LDecision := ddUnavailable;
-          if LDecision = ddUnavailable then
-          begin
-            // No reviewer: splice the body into the empty stub directly so the
-            // generated handler is complete (the pre-review behaviour).
-            LBuf := TFacadeShared.ReadBytes(LSource.CreateReader);
-            LBuf := StringReplace(LBuf, LOldBlock, LNewBlock, []);
-            TFacadeShared.ReplaceWholeBuffer(LSource, LBuf);
-          end;
-          THarnessView.EnsureCodeView(LSource, LRevealLine);
-        end;
+        Ctx.Fail(LWriteError);
+        Exit;
       end;
     end,
     AChanged, AReason);

@@ -53,6 +53,9 @@ uses
   System.RegularExpressions,
   System.Generics.Collections,
   ToolsAPI,
+  Aefos.MCP.SourceLanguage,
+  Aefos.MCP.OTA.Lang.Contracts,
+  Aefos.MCP.OTA.Lang.Registry,
   Aefos.MCP.OTA.FacadeShared,
   Aefos.MCP.OTA.StructuralWritePolicy;
 
@@ -115,24 +118,7 @@ begin
   end;
 end;
 
-// Rewrite the `unit <id>;` header of AFilePath from AOldBase to ANewName,
-// anchored to the clause line (case-insensitive) so a same-named symbol
-// elsewhere is untouched — other units' `uses` are not rewritten (RenameUnit
-// BR-6).
-procedure _RewriteUnitClauseInFile(const AFilePath, AOldBase, ANewName: string);
-var
-  LSrc, LNew: string;
-begin
-  if not TFile.Exists(AFilePath) then Exit;
-  LSrc := TAefosText.ReadAllUtf8(AFilePath);
-  LNew := TRegEx.Replace(LSrc,
-    '(?im)^(\s*unit\s+)' + TRegEx.Escape(AOldBase) + '\b',
-    '${1}' + ANewName);
-  if LNew <> LSrc then
-    TFile.WriteAllText(AFilePath, LNew, TEncoding.UTF8);
-end;
-
-// Flush + close a module before a disk-level file op so the .pas / .dfm are
+// Flush + close a module before a disk-level file op so the .pas/.cpp/.dfm are
 // current and unlocked. No-op when the unit is not open.
 procedure _CloseModuleForFileOp(const APath: string);
 var
@@ -228,6 +214,8 @@ begin
       if not TFacadeShared.TryProject(LProject) then Exit;
       LRoot := TPath.GetDirectoryName(LProject.FileName);
       if not TStructuralWritePolicy.ConfineStructuralTarget(AFilePath, LRoot, LFull, LReason) then Exit;
+      if (LanguageOfFile(LFull) = slCpp) and
+         (TFacadeShared.ProjectLanguage(LProject) <> slCpp) then Exit;
       if not TFile.Exists(LFull) then Exit;
       LProject.AddFile(LFull, True);
       LProject.Save(False, True);
@@ -270,18 +258,20 @@ var
   LResult: Boolean;
   LReason: string;
   LChanged: Boolean;
-  LTouched: TArray<string>;
+  LTouched, LExtRefs: TArray<string>;
 begin
   LResult  := False;
   LReason  := '';
   LChanged := False;
   LTouched := [];
+  LExtRefs := [];
   try
     TThread.Synchronize(nil, procedure
     var
       LProject: IOTAProject;
       LRoot, LOldPath, LOldBase: string;
       LPlan: TStructuralPlan;
+      LFileSet: IUnitFileSet;
     begin
       if not TFacadeShared.TryProject(LProject) then
       begin
@@ -305,6 +295,7 @@ begin
         LReason := LPlan.Reason;
         Exit;
       end;
+      LFileSet := TLangRegistry.UnitFileSetFor(LanguageOfFile(LOldPath));
       LOldBase := TPath.GetFileNameWithoutExtension(LOldPath);
       _CloseModuleForFileOp(LOldPath);
       try
@@ -320,7 +311,7 @@ begin
         LReason := 'apply-failed';
         Exit;
       end;
-      _RewriteUnitClauseInFile(LPlan.Moves[0].Dst, LOldBase, ANewUnitName);
+      LFileSet.RewriteMovedFiles(LPlan.TouchedFiles, LOldBase, ANewUnitName);
       try
         LProject.AddFile(LPlan.Moves[0].Dst, True);
         LProject.Save(False, True);
@@ -331,6 +322,8 @@ begin
           Exit;
         end;
       end;
+      LExtRefs := LFileSet.FindExternalReferences(
+        TFacadeShared.EnumProjectUnitPaths, LPlan.TouchedFiles, LOldBase);
       LChanged := True;
       LTouched := LPlan.TouchedFiles;
       LResult  := True;
@@ -342,10 +335,11 @@ begin
       LResult := False;
     end;
   end;
-  AOutcome.Changed      := LChanged;
-  AOutcome.TouchedFiles := LTouched;
-  AOutcome.Reason       := LReason;
-  Result                := LResult;
+  AOutcome.Changed            := LChanged;
+  AOutcome.TouchedFiles       := LTouched;
+  AOutcome.Reason             := LReason;
+  AOutcome.ExternalReferences := LExtRefs;
+  Result                      := LResult;
 end;
 
 function TMCPStructuralWriteService.MoveUnitToFolder(const AUnitName,

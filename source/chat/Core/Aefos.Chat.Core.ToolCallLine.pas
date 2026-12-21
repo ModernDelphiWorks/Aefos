@@ -88,14 +88,33 @@ end;
 
 function _ShortUnitName(const AValue: string): string;
 var
-  LBase: string;
+  LBase, LExt: string;
 begin
   LBase := ExtractFileName(Trim(AValue));
   if LBase = '' then
     LBase := Trim(AValue);
-  Result := ChangeFileExt(LBase, '');
+  LExt := ExtractFileExt(LBase);
+  if SameText(LExt, '.pas') or SameText(LExt, '.dfm') or
+     SameText(LExt, '.fmx') or SameText(LExt, '.dpr') or
+     SameText(LExt, '.dpk') or SameText(LExt, '.dproj') or
+     SameText(LExt, '.inc') then
+    Result := ChangeFileExt(LBase, '')
+  else
+    Result := LBase;
   if Result = '' then
     Result := LBase;
+end;
+
+function _FileNameOnly(const AValue: string): string;
+var
+  LTrimmed: string;
+begin
+  LTrimmed := Trim(AValue);
+  if LTrimmed = '' then
+    Exit('');
+  Result := ExtractFileName(LTrimmed);
+  if Result = '' then
+    Result := LTrimmed;
 end;
 
 function _JsonStr(const AObj: TJSONObject; const AKey: string): string;
@@ -177,6 +196,440 @@ begin
   end;
 end;
 
+function _JoinArrow(const ALeft, ARight: string): string;
+begin
+  if (ALeft <> '') and (ARight <> '') then
+    Result := ALeft + ' ' + #$2192 + ' ' + ARight
+  else if ALeft <> '' then
+    Result := ALeft
+  else
+    Result := ARight;
+end;
+
+function _JoinDot(const ALeft, ARight: string): string;
+begin
+  if (ALeft <> '') and (ARight <> '') then
+    Result := ALeft + ' ' + #$00B7 + ' ' + ARight
+  else if ALeft <> '' then
+    Result := ALeft
+  else
+    Result := ARight;
+end;
+
+function _SummarizeKnownTool(const AToolName: string;
+  const AObj: TJSONObject): string;
+var
+  LUnit, LComp, LProp, LValue, LClass, LEvent, LExtra, LFile: string;
+begin
+  Result := '';
+
+  // Forms & DFM tools (Aefos.MCP.Tools.FormsDFM.pas)
+  if SameText(AToolName, 'SetComponentProperty') then
+  begin
+    LComp := _FirstNonEmpty(AObj, ['CompName', 'ComponentName']);
+    LProp := _FirstNonEmpty(AObj, ['Prop', 'Property']);
+    LValue := _FirstNonEmpty(AObj, ['Value']);
+    if (LComp <> '') and (LProp <> '') then
+    begin
+      Result := LComp + '.' + LProp;
+      if LValue <> '' then
+        Result := Result + ' = ' + LValue;
+    end;
+    Exit;
+  end;
+
+  if SameText(AToolName, 'SetFormProperty') then
+  begin
+    LProp := _FirstNonEmpty(AObj, ['Prop', 'Property']);
+    LValue := _FirstNonEmpty(AObj, ['Value']);
+    if LProp <> '' then
+    begin
+      Result := 'Form.' + LProp;
+      if LValue <> '' then
+        Result := Result + ' = ' + LValue;
+    end;
+    Exit;
+  end;
+
+  if SameText(AToolName, 'AddComponent') then
+  begin
+    LClass := _FirstNonEmpty(AObj, ['ComponentClass']);
+    LComp := _FirstNonEmpty(AObj, ['ComponentName', 'CompName']);
+    Result := _JoinArrow(LClass, LComp);
+    Exit;
+  end;
+
+  if SameText(AToolName, 'RemoveComponent') then
+  begin
+    Result := _FirstNonEmpty(AObj, ['ComponentName', 'CompName']);
+    Exit;
+  end;
+
+  if SameText(AToolName, 'GetComponentProperties') then
+  begin
+    LUnit := _FirstNonEmpty(AObj, ['UnitName']);
+    LComp := _FirstNonEmpty(AObj, ['ComponentName', 'CompName']);
+    if (LUnit <> '') and (LComp <> '') then
+      Result := _JoinDot(_ShortUnitName(LUnit), LComp)
+    else
+      Result := LComp;
+    Exit;
+  end;
+
+  if SameText(AToolName, 'AddEventHandler') then
+  begin
+    LComp := _FirstNonEmpty(AObj, ['ComponentName', 'CompName']);
+    LEvent := _FirstNonEmpty(AObj, ['EventName']);
+    if LEvent <> '' then
+    begin
+      if LComp <> '' then
+        Result := LComp + '.' + LEvent
+      else
+        Result := 'Form.' + LEvent;
+    end;
+    Exit;
+  end;
+
+  if SameText(AToolName, 'GetDFMContent') or
+     SameText(AToolName, 'SetDFMContent') or
+     SameText(AToolName, 'GetFormProperties') or
+     SameText(AToolName, 'ListFormComponents') or
+     SameText(AToolName, 'OpenFormDesigner') or
+     SameText(AToolName, 'OpenDFMTextEditor') or
+     SameText(AToolName, 'CaptureForm') then
+  begin
+    LUnit := _FirstNonEmpty(AObj, ['UnitName']);
+    if LUnit <> '' then
+      Result := _ShortUnitName(LUnit);
+    Exit;
+  end;
+
+  // Units tools (Aefos.MCP.Tools.Units.pas)
+  if SameText(AToolName, 'IsUnitOpen') or
+     SameText(AToolName, 'GetUnitUses') or
+     SameText(AToolName, 'GetUnitFilePath') or
+     SameText(AToolName, 'OpenUnitInEditor') or
+     SameText(AToolName, 'RemoveUnitFromProject') or
+     SameText(AToolName, 'CreateNewUnit') or
+     SameText(AToolName, 'GetSymbolsInUnit') then
+  begin
+    LUnit := _FirstNonEmpty(AObj, ['UnitName']);
+    if LUnit <> '' then
+      Result := _ShortUnitName(LUnit);
+    Exit;
+  end;
+
+  if SameText(AToolName, 'AddToUses') then
+  begin
+    LUnit := _FirstNonEmpty(AObj, ['TargetUnit']);
+    LExtra := _FirstNonEmpty(AObj, ['UnitToAdd']);
+    Result := _JoinDot(_ShortUnitName(LUnit), _ShortUnitName(LExtra));
+    Exit;
+  end;
+
+  if SameText(AToolName, 'RemoveFromUses') then
+  begin
+    LUnit := _FirstNonEmpty(AObj, ['TargetUnit']);
+    LExtra := _FirstNonEmpty(AObj, ['UnitToRemove']);
+    Result := _JoinDot(_ShortUnitName(LUnit), _ShortUnitName(LExtra));
+    Exit;
+  end;
+
+  if SameText(AToolName, 'CreateProjectVCL') or
+     SameText(AToolName, 'CreateProjectFMX') or
+     SameText(AToolName, 'CreateProjectConsole') or
+     SameText(AToolName, 'CreateProjectPackage') or
+     SameText(AToolName, 'CreateProjectLibrary') or
+     SameText(AToolName, 'CreateProjectDUnitX') then
+  begin
+    Result := _FirstNonEmpty(AObj, ['Name']);
+    Exit;
+  end;
+
+  // CodeInsight & Code tools (Aefos.MCP.Tools.CodeInsight.pas, Aefos.MCP.Tools.pas)
+  if SameText(AToolName, 'InsertMethod') then
+  begin
+    LUnit := _FirstNonEmpty(AObj, ['UnitName']);
+    LExtra := _FirstNonEmpty(AObj, ['Signature', 'MethodName', 'ClassName']);
+    Result := _JoinDot(_ShortUnitName(LUnit), LExtra);
+    Exit;
+  end;
+
+  if SameText(AToolName, 'GetMethodBody') then
+  begin
+    LUnit := _FirstNonEmpty(AObj, ['UnitName']);
+    LExtra := _FirstNonEmpty(AObj, ['MethodName']);
+    Result := _JoinDot(_ShortUnitName(LUnit), LExtra);
+    Exit;
+  end;
+
+  if SameText(AToolName, 'GetClassMembers') then
+  begin
+    LUnit := _FirstNonEmpty(AObj, ['UnitName']);
+    LExtra := _FirstNonEmpty(AObj, ['ClassName']);
+    Result := _JoinDot(_ShortUnitName(LUnit), LExtra);
+    Exit;
+  end;
+
+  if SameText(AToolName, 'FindSymbolUsages') then
+  begin
+    Result := _FirstNonEmpty(AObj, ['Symbol']);
+    Exit;
+  end;
+
+  if SameText(AToolName, 'GetInheritanceChain') then
+  begin
+    Result := _FirstNonEmpty(AObj, ['ClassName']);
+    Exit;
+  end;
+
+  if SameText(AToolName, 'EditUnit') then
+  begin
+    LUnit := _FirstNonEmpty(AObj, ['unit_path']);
+    LExtra := _FirstNonEmpty(AObj, ['method_name', 'method', 'symbol']);
+    if LUnit <> '' then
+      Result := _JoinDot(_ShortUnitName(LUnit), LExtra);
+    Exit;
+  end;
+
+  // File / path tools (filename only, no folder)
+  if SameText(AToolName, 'ReadUnit') or
+     SameText(AToolName, 'ApplyTextEdits') or
+     SameText(AToolName, 'DeleteUnit') or
+     SameText(AToolName, 'AddUnit') or
+     SameText(AToolName, 'OverwriteFile') or
+     SameText(AToolName, 'AddUnitToProject') or
+     SameText(AToolName, 'CloseFile') or
+     SameText(AToolName, 'SetActiveProject') or
+     SameText(AToolName, 'AddProjectToGroup') or
+     SameText(AToolName, 'RemoveProjectFromGroup') or
+     SameText(AToolName, 'AddPackageToProject') or
+     SameText(AToolName, 'AddResourceFile') or
+     SameText(AToolName, 'GetFileDiff') then
+  begin
+    LFile := _FirstNonEmpty(AObj, [
+      'unit_path', 'file_path', 'FilePath', 'filePath',
+      'ProjectPath', 'PackagePath']);
+    Result := _FileNameOnly(LFile);
+    Exit;
+  end;
+
+  // Rename tools (Aefos.MCP.Tools.Rename.pas)
+  if SameText(AToolName, 'RenameProject') then
+  begin
+    Result := _JoinArrow(
+      _FirstNonEmpty(AObj, ['oldName']),
+      _FirstNonEmpty(AObj, ['newName']));
+    Exit;
+  end;
+
+  if SameText(AToolName, 'RenameUnit') then
+  begin
+    Result := _JoinArrow(
+      _ShortUnitName(_FirstNonEmpty(AObj, ['unitName'])),
+      _ShortUnitName(_FirstNonEmpty(AObj, ['newUnitName'])));
+    Exit;
+  end;
+
+  if SameText(AToolName, 'MoveUnitToFolder') then
+  begin
+    Result := _JoinArrow(
+      _ShortUnitName(_FirstNonEmpty(AObj, ['unitName'])),
+      _FirstNonEmpty(AObj, ['targetFolder']));
+    Exit;
+  end;
+
+  // Editor tools (Aefos.MCP.Tools.Editor.pas)
+  if SameText(AToolName, 'FindInEditor') or
+     SameText(AToolName, 'FindInProject') then
+  begin
+    Result := _FirstNonEmpty(AObj, ['Text']);
+    Exit;
+  end;
+
+  if SameText(AToolName, 'ReplaceInEditor') then
+  begin
+    Result := _JoinArrow(
+      _FirstNonEmpty(AObj, ['Find']),
+      _FirstNonEmpty(AObj, ['Replace']));
+    Exit;
+  end;
+
+  if SameText(AToolName, 'SetEditorCursorPosition') then
+  begin
+    LUnit := _FirstNonEmpty(AObj, ['Line']);
+    LExtra := _FirstNonEmpty(AObj, ['Col']);
+    if (LUnit <> '') and (LExtra <> '') then
+      Result := LUnit + ':' + LExtra
+    else
+      Result := LUnit;
+    Exit;
+  end;
+
+  if SameText(AToolName, 'InsertCodeAtCursor') then
+  begin
+    Result := _FirstNonEmpty(AObj, ['Code']);
+    Exit;
+  end;
+
+  if SameText(AToolName, 'ReplaceEditorSelection') then
+  begin
+    Result := _FirstNonEmpty(AObj, ['NewText']);
+    Exit;
+  end;
+
+  if SameText(AToolName, 'SetEditorFullContent') or
+     SameText(AToolName, 'SetDPRContent') then
+  begin
+    Result := _FirstNonEmpty(AObj, ['Source']);
+    Exit;
+  end;
+
+  if SameText(AToolName, 'SendKeystroke') then
+  begin
+    Result := _FirstNonEmpty(AObj, ['Keys']);
+    Exit;
+  end;
+
+  // Project / Build / Packages / DPR / IDE / ProjectText / Scaffold / Skills / Audit / ChatInspector
+  if SameText(AToolName, 'SetActiveProjectPlatform') then
+  begin
+    Result := _FirstNonEmpty(AObj, ['Platform']);
+    Exit;
+  end;
+
+  if SameText(AToolName, 'SetActiveConfiguration') then
+  begin
+    Result := _FirstNonEmpty(AObj, ['ConfigName']);
+    Exit;
+  end;
+
+  if SameText(AToolName, 'SetProjectDescription') then
+  begin
+    Result := _FirstNonEmpty(AObj, ['Description']);
+    Exit;
+  end;
+
+  if SameText(AToolName, 'SetProjectOutputDir') or
+     SameText(AToolName, 'SetDCUOutputDir') then
+  begin
+    Result := _FirstNonEmpty(AObj, ['Dir']);
+    Exit;
+  end;
+
+  if SameText(AToolName, 'AddToSearchPath') or
+     SameText(AToolName, 'AddToLibraryPath') then
+  begin
+    Result := _FirstNonEmpty(AObj, ['Path']);
+    Exit;
+  end;
+
+  if SameText(AToolName, 'AddConditionalDefine') or
+     SameText(AToolName, 'RemoveConditionalDefine') then
+  begin
+    Result := _FirstNonEmpty(AObj, ['Define']);
+    Exit;
+  end;
+
+  if SameText(AToolName, 'RunBuild') then
+  begin
+    Result := _FirstNonEmpty(AObj, ['mode']);
+    Exit;
+  end;
+
+  if SameText(AToolName, 'GetBuildStatus') then
+  begin
+    Result := _FirstNonEmpty(AObj, ['build_id']);
+    Exit;
+  end;
+
+  if SameText(AToolName, 'RenameDPR') then
+  begin
+    Result := _FirstNonEmpty(AObj, ['NewName']);
+    Exit;
+  end;
+
+  if SameText(AToolName, 'SetMainForm') then
+  begin
+    Result := _FirstNonEmpty(AObj, ['FormClass']);
+    Exit;
+  end;
+
+  if SameText(AToolName, 'RemovePackageFromProject') then
+  begin
+    Result := _FirstNonEmpty(AObj, ['PackageName']);
+    Exit;
+  end;
+
+  if SameText(AToolName, 'ShowMessage') then
+  begin
+    Result := _FirstNonEmpty(AObj, ['Text']);
+    Exit;
+  end;
+
+  if SameText(AToolName, 'ExecuteIDEAction') then
+  begin
+    Result := _FirstNonEmpty(AObj, ['ActionName']);
+    Exit;
+  end;
+
+  if SameText(AToolName, 'ListIDEActions') then
+  begin
+    Result := _FirstNonEmpty(AObj, ['filter']);
+    Exit;
+  end;
+
+  if SameText(AToolName, 'RunExternalTool') then
+  begin
+    Result := _FirstNonEmpty(AObj, ['ToolName', 'Argv']);
+    Exit;
+  end;
+
+  if SameText(AToolName, 'ReplaceInProject') then
+  begin
+    Result := _JoinArrow(
+      _FirstNonEmpty(AObj, ['find']),
+      _FirstNonEmpty(AObj, ['replace']));
+    Exit;
+  end;
+
+  if SameText(AToolName, 'FixEncoding') then
+  begin
+    Result := _FirstNonEmpty(AObj, ['mask', 'encoding']);
+    if Result = '' then
+      Result := _FileNameOnly(_FirstNonEmpty(AObj, ['root']));
+    Exit;
+  end;
+
+  if SameText(AToolName, 'CreateProjectFromTemplate') then
+  begin
+    Result := _JoinArrow(
+      _FirstNonEmpty(AObj, ['template_id']),
+      _FileNameOnly(_FirstNonEmpty(AObj, ['target_dir'])));
+    Exit;
+  end;
+
+  if SameText(AToolName, 'ReadSkill') then
+  begin
+    Result := _FirstNonEmpty(AObj, ['name']);
+    if Result = '' then
+      Result := _FileNameOnly(_FirstNonEmpty(AObj, ['file', 'path']));
+    Exit;
+  end;
+
+  if SameText(AToolName, 'QueryAuditLog') then
+  begin
+    Result := _FirstNonEmpty(AObj, ['tool', 'status', 'session_id']);
+    Exit;
+  end;
+
+  if SameText(AToolName, 'EvalChatPanelScript') then
+  begin
+    Result := _FirstNonEmpty(AObj, ['script']);
+    Exit;
+  end;
+end;
+
 function SummarizeToolTarget(const AToolName, AArgumentsJson: string): string;
 var
   LVal: TJSONValue;
@@ -198,25 +651,32 @@ begin
       Exit;
     LObj := TJSONObject(LVal);
 
+    // Known MCP tools mapped from their exact InputSchema parameter names.
+    Result := _SummarizeKnownTool(AToolName, LObj);
+
+    // Generic fallback for unknown / addon tools:
     // 1. SetComponentProperty-like shape: unit · component.property
-    LProp := _FirstNonEmpty(LObj, ['property_name', 'property', 'prop']);
-    LComp := _FirstNonEmpty(LObj, ['component_name', 'component', 'control_name']);
-    LUnit := _FirstNonEmpty(LObj, ['unit_name', 'form_name', 'unit_path', 'unit']);
-    if (LComp <> '') and (LProp <> '') then
+    if Result = '' then
     begin
-      if LUnit <> '' then
-        Result := _ShortUnitName(LUnit) + ' ' + #$00B7 + ' ' + LComp + '.' + LProp
+      LProp := _FirstNonEmpty(LObj, ['property_name', 'property', 'prop']);
+      LComp := _FirstNonEmpty(LObj, ['component_name', 'component', 'control_name']);
+      LUnit := _FirstNonEmpty(LObj, ['unit_name', 'form_name', 'unit_path', 'unit']);
+      if (LComp <> '') and (LProp <> '') then
+      begin
+        if LUnit <> '' then
+          Result := _ShortUnitName(LUnit) + ' ' + #$00B7 + ' ' + LComp + '.' + LProp
+        else
+          Result := LComp + '.' + LProp;
+      end
       else
-        Result := LComp + '.' + LProp;
-    end
-    else
-    begin
-      // 2. AddComponent-like shape: TClass -> name
-      LClass := _FirstNonEmpty(LObj, ['component_class', 'class_name', 'component_type', 'type']);
-      if LComp = '' then
-        LComp := _FirstNonEmpty(LObj, ['name']);
-      if (LClass <> '') and (LComp <> '') then
-        Result := LClass + ' ' + #$2192 + ' ' + LComp;
+      begin
+        // 2. AddComponent-like shape: TClass -> name
+        LClass := _FirstNonEmpty(LObj, ['component_class', 'class_name', 'component_type', 'type']);
+        if LComp = '' then
+          LComp := _FirstNonEmpty(LObj, ['name']);
+        if (LClass <> '') and (LComp <> '') then
+          Result := LClass + ' ' + #$2192 + ' ' + LComp;
+      end;
     end;
 
     // 3. File / path / unit tools

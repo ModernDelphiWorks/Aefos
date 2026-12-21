@@ -95,7 +95,7 @@
         <VerInfo_IncludeVerInfo>true</VerInfo_IncludeVerInfo>
         <VerInfo_Keys>CompanyName=ModernDelphiWorks;FileDescription=$(MSBuildProjectName);FileVersion=1.6.0.0;InternalName=;LegalCopyright=Copyright (c) 2026 ModernDelphiWorks;LegalTrademarks=;OriginalFilename=;ProgramID=com.moderndelphiworks.aefos;ProductName=Aefos;ProductVersion=1.6.0</VerInfo_Keys>
         <VerInfo_Locale>1033</VerInfo_Locale>
-        <DCC_UsePackage>vcl;rtl;vclimg;vclwinx;designide;Aefos.MCP.Core;Aefos.Tools;Aefos.Harness;$(DCC_UsePackage)</DCC_UsePackage>
+        <DCC_UsePackage>vcl;rtl;vclimg;vclwinx;fmx;designide;Aefos.MCP.Core;Aefos.Tools;Aefos.Harness;$(DCC_UsePackage)</DCC_UsePackage>
     </PropertyGroup>
     <PropertyGroup Condition="'$(Cfg_1_iOSDevice64)'!=''">
         <BT_BuildType>Debug</BT_BuildType>
@@ -126,6 +126,7 @@
         <DCCReference Include="vcl.dcp"/>
         <DCCReference Include="vclwinx.dcp"/>
         <DCCReference Include="vclimg.dcp"/>
+        <DCCReference Include="fmx.dcp"/>
         <DCCReference Include="designide.dcp"/>
         <DCCReference Include="Aefos.MCP.Core.dcp"/>
         <DCCReference Include="Aefos.Tools.dcp"/>
@@ -151,6 +152,7 @@
             <DesignClass>TFrame</DesignClass>
         </DCCReference>
         <DCCReference Include="..\..\source\mcp\OTA\Aefos.MCP.OTA.FacadeShared.pas"/>
+        <DCCReference Include="..\..\source\mcp\OTA\Aefos.MCP.OTA.FmxFormCapture.pas"/>
         <DCCReference Include="..\..\source\mcp\OTA\Aefos.MCP.OTA.ReviewGate.pas"/>
         <DCCReference Include="..\..\source\mcp\OTA\Aefos.MCP.OTA.IDEService.pas"/>
         <DCCReference Include="..\..\source\mcp\OTA\Aefos.MCP.OTA.ProjectGroupService.pas"/>

@@ -93,6 +93,11 @@ type
       once per capture and looked up from then on. }
     class function ScannerImageScript(const AImageId,
       ADataUri: string): string; static;
+    { Form Changes card (stage 1: capture, list, slider). Same separate-image
+      channel pattern as Scanner so pictures are pushed once. }
+    class function FormChangesScript(const APayloadJson: string): string; static;
+    class function FormChangesImageScript(const AImageId,
+      ADataUri: string): string; static;
   end;
 
 type
@@ -136,6 +141,19 @@ begin
   // take the rest of the batch with it. Every other bridge call here is written
   // the same way.
   Result := 'window.dsScanner && window.dsScanner(' + JSEncode(APayloadJson) + ');';
+end;
+
+class function TRenderProtocol.FormChangesImageScript(const AImageId,
+  ADataUri: string): string;
+begin
+  Result := 'window.dsFormChangesImage && window.dsFormChangesImage('
+    + JSEncode(AImageId) + ', ' + JSEncode(ADataUri) + ');';
+end;
+
+class function TRenderProtocol.FormChangesScript(
+  const APayloadJson: string): string;
+begin
+  Result := 'window.dsFormChanges && window.dsFormChanges(' + JSEncode(APayloadJson) + ');';
 end;
 
 class function TPanelTheme.Dark: TPanelTheme;

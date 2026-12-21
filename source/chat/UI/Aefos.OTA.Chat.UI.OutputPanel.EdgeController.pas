@@ -123,6 +123,8 @@ type
     { One screenshot for the card's store. Not recorded, for the same reason the
       card is not: it is state the broadcaster owns, not a transcript line. }
     procedure EnqueueScannerImage(const AImageId, ADataUri: string);
+    procedure EnqueueFormChanges(const APayloadJson: string);
+    procedure EnqueueFormChangesImage(const AImageId, ADataUri: string);
     procedure EnqueueClear;
     procedure EnqueueFooter(const AText: string; const AIsError: Boolean);
     procedure EnqueueUser(const AText: string);
@@ -609,6 +611,18 @@ procedure TOutputPanelEdgeController.EnqueueScannerImage(const AImageId,
   ADataUri: string);
 begin
   FQueue.Enqueue(TRenderProtocol.ScannerImageScript(AImageId, ADataUri));
+end;
+
+procedure TOutputPanelEdgeController.EnqueueFormChanges(
+  const APayloadJson: string);
+begin
+  FQueue.Enqueue(TRenderProtocol.FormChangesScript(APayloadJson));
+end;
+
+procedure TOutputPanelEdgeController.EnqueueFormChangesImage(const AImageId,
+  ADataUri: string);
+begin
+  FQueue.Enqueue(TRenderProtocol.FormChangesImageScript(AImageId, ADataUri));
 end;
 
 procedure TOutputPanelEdgeController.EnqueueClear;

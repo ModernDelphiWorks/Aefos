@@ -115,6 +115,7 @@ uses
   Aefos.OTA.Chat.Adapter.DebuggerNotifier,
   Aefos.OTA.Chat.Adapter.MainMenu,
   Aefos.OTA.Chat.Adapter.AgentSuggest,
+  Aefos.OTA.Chat.Adapter.FormChanges,
 {$IF CompilerVersion >= 36}
   Aefos.OTA.InlineGhost,
 {$IFEND}
@@ -2611,6 +2612,7 @@ var
     closure the server calls, and an IDE-held pointer into an unmapped BPL is the
     crash class the IDE-UNLOAD rules exist to prevent. }
   GVisualReporter: TAefosVisualReporter = nil;
+  GFormChangesAdapter: TAefosFormChangesAdapter = nil;
   GGitFacade: IMCPGitFacade;
   GReAnchorObserver: IMCPReAnchorObserver;
 
@@ -2879,6 +2881,40 @@ begin
         // Same tolerance as the payload push: never on the tool path.
       end;
     end;
+end;
+
+procedure _EnsureFormChangesAdapter;
+begin
+  if Assigned(GFormChangesAdapter) then
+    Exit;
+  GFormChangesAdapter := TAefosFormChangesAdapter.Create(
+    procedure(const AImageId, ADataUri: string)
+    begin
+      try
+        TAefosFormChangesAdapter.Trace(Format(
+          'Panel push image: id="%s" panelAssigned=%s shuttingDown=%s',
+          [AImageId, BoolToStr(Assigned(GChatPanel), True),
+           BoolToStr(GChatPanelShuttingDown, True)]));
+        if Assigned(GChatPanel) and not GChatPanelShuttingDown then
+          GChatPanel.EnqueueFormChangesImage(AImageId, ADataUri);
+      except
+        // Never surface a drawing concern on the tool path.
+      end;
+    end,
+    procedure(const APayloadJson: string)
+    begin
+      try
+        TAefosFormChangesAdapter.Trace(Format(
+          'Panel push payload: len=%d panelAssigned=%s shuttingDown=%s',
+          [Length(APayloadJson), BoolToStr(Assigned(GChatPanel), True),
+           BoolToStr(GChatPanelShuttingDown, True)]));
+        if Assigned(GChatPanel) and not GChatPanelShuttingDown then
+          GChatPanel.EnqueueFormChangesPayload(APayloadJson);
+      except
+        // Never surface a drawing concern on the tool path.
+      end;
+    end);
+  GFormChangesAdapter.InstallHook;
 end;
 
 function _BuildInspectorMcpServer(const AUseHttp: Boolean = False): IMCPServer;
@@ -3347,11 +3383,16 @@ begin
       LSelection := TAefosAgentSuggestAdapter.ReadSelectionText(
         LEditorServices.TopView);
   try
+    _EnsureFormChangesAdapter;
+    if Assigned(GFormChangesAdapter) then
+      GFormChangesAdapter.BeginTurn;
     GCommandExecutor.Execute(ACommandName, LSelection);
     Result := True;
   except
     on E: Exception do
     begin
+      if Assigned(GFormChangesAdapter) then
+        GFormChangesAdapter.FinishTurn;
       ShowMessage('Aefos command error: ' + E.Message);
       Result := False;
     end;
@@ -3799,6 +3840,8 @@ begin
     begin
       if Assigned(GCommandExecutor) then
         GCommandExecutor.Cancel;
+      if Assigned(GFormChangesAdapter) then
+        GFormChangesAdapter.FinishTurn;
     end;
   GChatPanel.OnIsRunning :=
     function: Boolean
@@ -3841,6 +3884,8 @@ begin
       // pending steps, scan line sweeping, under a finished conversation.
       if Assigned(GVisualReporter) and Assigned(GVisualReporter.Broadcast) then
         GVisualReporter.Broadcast.CloseLive;
+      if Assigned(GFormChangesAdapter) then
+        GFormChangesAdapter.FinishTurn;
     end;
   GChatPanel.OnMemoryLoad :=
     function: string
@@ -4454,6 +4499,7 @@ finalization
   _GuardedShutdown('MainMenu',        procedure begin _ShutdownMainMenu; end);
   _GuardedShutdown('ChatMenuBar',     procedure begin _ShutdownChatMenuBar; end);
   _GuardedShutdown('PyToolsMenu',     procedure begin Aefos.OTA.MCP.PyToolsManager.UnregisterPyToolsMenu; end);
+  _GuardedShutdown('FormChanges',     procedure begin FreeAndNil(GFormChangesAdapter); end);
   _GuardedShutdown('VisualReporter',  procedure begin FreeAndNil(GVisualReporter); end);
   _GuardedShutdown('CommandPalette',  procedure begin _ShutdownCommandPalette; end);
   _GuardedShutdown('CommandExecutor',   procedure begin _ShutdownCommandExecutor; end);

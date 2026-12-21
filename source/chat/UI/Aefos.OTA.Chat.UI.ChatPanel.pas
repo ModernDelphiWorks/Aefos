@@ -413,6 +413,8 @@ type
       stop. }
     procedure EnqueueScannerPayload(const APayloadJson: string);
     procedure EnqueueScannerImage(const AImageId, ADataUri: string);
+    procedure EnqueueFormChangesPayload(const APayloadJson: string);
+    procedure EnqueueFormChangesImage(const AImageId, ADataUri: string);
     procedure RefreshOnboarding;
     // Reset the panel to a fresh IDLE session (empty welcome, footer "ready.",
     // no typing indicator, Send button restored, turn state reconciled). Unlike
@@ -2259,6 +2261,11 @@ begin
   if AMessage.StartsWith('shell-error:') then
   begin
     OutputDebugString(PChar('[Aefos] chat ' + AMessage));
+    if AMessage.StartsWith('shell-error:form-changes:') then
+    begin
+      _DbgLog('[Aefos] chat ' + AMessage);
+      Exit;
+    end;
     if Assigned(FController) then
       FController.ReloadShellOnce(_BuildPanelTheme);
     Exit;
@@ -3265,6 +3272,32 @@ begin
     end;
   end;
   Result := TPanelTheme.Dark;
+end;
+
+procedure TAefosChatPanel.EnqueueFormChangesPayload(
+  const APayloadJson: string);
+begin
+  _RunOnMainThread(procedure
+  begin
+    if _UseBrowser then
+    begin
+      _EnsureOutputVisible;
+      FController.EnqueueFormChanges(APayloadJson);
+    end;
+  end);
+end;
+
+procedure TAefosChatPanel.EnqueueFormChangesImage(const AImageId,
+  ADataUri: string);
+begin
+  _RunOnMainThread(procedure
+  begin
+    if _UseBrowser then
+    begin
+      _EnsureOutputVisible;
+      FController.EnqueueFormChangesImage(AImageId, ADataUri);
+    end;
+  end);
 end;
 
 procedure TAefosChatPanel.AppendChunk(const AText: string;

@@ -7407,6 +7407,8 @@ begin
     not LocateGreen(LRaw, 1, 1, '', LFrom, LTo));
 
   // 26. HasEmptyRoutineBody (C++)
+  Check('HasEmptyRoutineBody C++: a quote inside a char literal opens no string',
+    HasEmptyRoutineBody('{ a = ''"''; } void g() { }', True));
   Check('HasEmptyRoutineBody(C++): live stub with blank line',
     HasEmptyRoutineBody(
       'void __fastcall TForm1::Button1Click(TObject *Sender)'#13#10 +

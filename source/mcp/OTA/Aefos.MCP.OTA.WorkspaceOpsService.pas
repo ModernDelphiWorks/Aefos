@@ -147,6 +147,10 @@ begin
         LError   := LPlan.Reason;
         Exit;
       end;
+      if SameText(ExtractFileExt(LPlan.FullPath), '.dfm')
+        or SameText(ExtractFileExt(LPlan.FullPath), '.fmx') then
+        THarnessView.NotifyBeforeDesignMutation(
+          ChangeFileExt(LPlan.FullPath, '.pas'), nil);
       TFile.WriteAllText(LPlan.FullPath, AContent, TEncoding.UTF8);
       // Silent in-place reload: if the file is open, the tab live-updates and
       // the IDE never asks "file has been changed, reload?".

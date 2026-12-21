@@ -764,7 +764,64 @@ const
     '   vs-off does not mean finished: it means no step is spinning RIGHT NOW.' + sLineBreak +
     '   A live session between two steps landed there and lost its scan line,' + sLineBreak +
     '   which read as the whole frame having vanished. Two places deciding the' + sLineBreak +
-    '   same thing is how they end up disagreeing. */' + sLineBreak;
+    '   same thing is how they end up disagreeing. */' + sLineBreak +
+    '/* ---- Form Changes card (stage 1: capture, list, slider) ---------------- */' + sLineBreak +
+    '.fc { border: 1px solid var(--ds-border); border-radius: 12px;' + sLineBreak +
+    '  background: var(--ds-code-bg, rgba(127,127,127,0.08)); margin: 10px 0 14px;' + sLineBreak +
+    '  overflow: hidden; }' + sLineBreak +
+    '.fc-head { display: flex; flex-wrap: wrap; gap: 4px 10px;' + sLineBreak +
+    '  align-items: baseline; padding: 12px 14px; }' + sLineBreak +
+    '.fc-head b { font-size: 14.5px; color: var(--ds-fg); }' + sLineBreak +
+    '.fc-head span { color: var(--ds-secondary); font-size: 12.5px; margin-left: auto; }' + sLineBreak +
+    '.fc-stage { position: relative; margin: 0 14px; border: 1px solid var(--ds-border);' + sLineBreak +
+    '  border-radius: 8px; overflow: hidden;' + sLineBreak +
+    '  background: repeating-linear-gradient(45deg, rgba(139,145,155,0.14) 0 6px,' + sLineBreak +
+    '    rgba(139,145,155,0.26) 6px 12px);' + sLineBreak +
+    '  touch-action: pan-y; cursor: ew-resize; user-select: none; }' + sLineBreak +
+    '.fc-layer { position: absolute; inset: 0; overflow: hidden; }' + sLineBreak +
+    '.fc-after { clip-path: inset(0 0 0 var(--x, 50%)); }' + sLineBreak +
+    '.fc-before { clip-path: inset(0 calc(100% - var(--x, 50%)) 0 0); }' + sLineBreak +
+    '.fc-layer img { position: absolute; left: 0; top: 0; display: block;' + sLineBreak +
+    '  max-width: none; pointer-events: none; }' + sLineBreak +
+    '.fc-seam { position: absolute; top: 0; bottom: 0; left: var(--x, 50%);' + sLineBreak +
+    '  width: 3px; margin-left: -1.5px; background: var(--ds-blue); pointer-events: none; }' + sLineBreak +
+    '.fc-seam::after { content: "\2039\00a0\203a"; position: absolute; top: 50%; left: 50%;' + sLineBreak +
+    '  width: 34px; height: 34px; margin: -17px; border-radius: 9px;' + sLineBreak +
+    '  background: var(--ds-blue); color: #fff;' + sLineBreak +
+    '  font: 700 17px/32px "Segoe UI", sans-serif; text-align: center;' + sLineBreak +
+    '  box-shadow: 0 2px 8px rgba(0,0,0,0.4); }' + sLineBreak +
+    '.fc-stage input[type=range] { position: absolute; inset: 0; width: 100%; height: 100%;' + sLineBreak +
+    '  margin: 0; opacity: 0; pointer-events: none; }' + sLineBreak +
+    '.fc-stage:focus-within { outline: 2px solid var(--ds-blue); outline-offset: 2px; }' + sLineBreak +
+    '.fc-ends { display: flex; justify-content: space-between; gap: 8px; padding: 8px 14px 2px; }' + sLineBreak +
+    '.fc-ends button { font: inherit; color: var(--ds-fg); background: none;' + sLineBreak +
+    '  border: 1px solid var(--ds-border); border-radius: 8px; min-height: 36px;' + sLineBreak +
+    '  padding: 5px 12px; font-size: 13px; cursor: pointer; }' + sLineBreak +
+    '.fc-ends button:hover { border-color: var(--ds-blue); }' + sLineBreak +
+    '.fc-ends button:focus-visible, .fc-list button:focus-visible {' + sLineBreak +
+    '  outline: 2px solid var(--ds-blue); outline-offset: 2px; }' + sLineBreak +
+    '.fc-note { color: var(--ds-secondary); font-size: 12.5px; padding: 0 14px; margin: 0; }' + sLineBreak +
+    '.fc-list { list-style: none; margin: 8px 0 0; padding: 0 14px; }' + sLineBreak +
+    '.fc-list li button { width: 100%; border: 0; border-top: 1px solid var(--ds-border);' + sLineBreak +
+    '  border-radius: 0; background: none; color: var(--ds-fg); font: inherit;' + sLineBreak +
+    '  text-align: left; display: grid; grid-template-columns: minmax(0, 120px) minmax(0, 1fr);' + sLineBreak +
+    '  gap: 10px; font-size: 13px; padding: 8px 4px; cursor: pointer; }' + sLineBreak +
+    '.fc-list li button:hover, .fc-list li button.sel {' + sLineBreak +
+    '  background: rgba(var(--ds-blue-rgb), 0.13); }' + sLineBreak +
+    '.fc-list li b { overflow-wrap: anywhere; }' + sLineBreak +
+    '.fc-list del { color: var(--ds-danger); }' + sLineBreak +
+    '.fc-list ins { color: var(--ds-success); text-decoration: none; font-weight: 600; }' + sLineBreak +
+    '.fc-more { color: var(--ds-secondary); font-size: 12px; padding: 6px 14px 2px; }' + sLineBreak +
+    '.fc details { padding: 0 14px 12px; font-size: 13px; }' + sLineBreak +
+    '.fc summary { cursor: pointer; min-height: 38px; display: flex; align-items: center;' + sLineBreak +
+    '  color: var(--ds-accent); }' + sLineBreak +
+    '.fc pre { margin: 4px 0 0; font: 12.5px/1.5 "Cascadia Code", Consolas, monospace;' + sLineBreak +
+    '  overflow-x: auto; padding: 8px 0; }' + sLineBreak +
+    '.fc pre span { display: block; padding: 0 8px; }' + sLineBreak +
+    '.fc pre .m { background: rgba(var(--ds-danger-rgb), 0.18); }' + sLineBreak +
+    '.fc pre .a { background: rgba(var(--ds-success-rgb), 0.18); }' + sLineBreak +
+    '@media (max-width: 460px) { .fc-list li button { grid-template-columns: minmax(0, 1fr); gap: 2px; } }' + sLineBreak +
+    '@media (prefers-reduced-motion: reduce) { .fc * { transition: none !important; animation: none !important; } }' + sLineBreak;
 
   // BEGIN GENERATED HIGHLIGHT_CSS
   {
@@ -4498,6 +4555,133 @@ const
     '      ''<span class="vs-title">Visual scanner</span>'' +' + sLineBreak +
     '      ''<span class="vs-status">'' + _vsEsc(p.status) + ''</span></div>'' +' + sLineBreak +
     '      ''<ul class="vs-steps">'' + steps + ''</ul>'' + detail + cmp;' + sLineBreak +
+    '    try { window.scrollTo(0, document.body.scrollHeight); } catch(e){}' + sLineBreak +
+    '  };' + sLineBreak +
+    '  /* Form Changes card (stage 1: capture, list, slider). */' + sLineBreak +
+    '  var _fcImages = {}, _fcImageOrder = [], _FC_IMAGE_MAX = 24;' + sLineBreak +
+    '  function _fcEsc(s){ return String(s == null ? "" : s)' + sLineBreak +
+    '    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")' + sLineBreak +
+    '    .replace(/"/g, "&quot;").replace(/''/g, "&#39;"); }' + sLineBreak +
+    '  window.dsFormChangesImage = function(id, dataUri){' + sLineBreak +
+    '    if (!id || !dataUri || _fcImages[id]) return;' + sLineBreak +
+    '    _fcImages[id] = dataUri;' + sLineBreak +
+    '    _fcImageOrder.push(id);' + sLineBreak +
+    '    while (_fcImageOrder.length > _FC_IMAGE_MAX)' + sLineBreak +
+    '      delete _fcImages[_fcImageOrder.shift()];' + sLineBreak +
+    '  };' + sLineBreak +
+    '  function _fcDescribeChange(c){' + sLineBreak +
+    '    var k = c.kind || "";' + sLineBreak +
+    '    if (k === "added") return ''<ins>added</ins>'' + (c.after ? '' ('' + _fcEsc(c.after) + '')'' : '''');' + sLineBreak +
+    '    if (k === "removed") return ''<del>removed</del>'' + (c.before ? '' ('' + _fcEsc(c.before) + '')'' : '''');' + sLineBreak +
+    '    if (c.opaque)' + sLineBreak +
+    '      return _fcEsc(c.label) + '': changed'';' + sLineBreak +
+    '    if (k === "prop-added") return _fcEsc(c.label) + '': <ins>'' + _fcEsc(c.after) + ''</ins>'';' + sLineBreak +
+    '    if (k === "prop-removed") return _fcEsc(c.label) + '': <del>'' + _fcEsc(c.before) + ''</del>'';' + sLineBreak +
+    '    return _fcEsc(c.label) + '': <del>'' + _fcEsc(c.before) + ''</del> \u2192 <ins>'' + _fcEsc(c.after) + ''</ins>'';' + sLineBreak +
+    '  }' + sLineBreak +
+    '  window.dsFormChanges = function(payload){' + sLineBreak +
+    '    var p; try { p = (typeof payload === "string") ? JSON.parse(payload) : payload; }' + sLineBreak +
+    '    catch(e){ return; }' + sLineBreak +
+    '    if (!p || !p.id) return;' + sLineBreak +
+    '    var cid = "fc-" + p.id, el = document.getElementById(cid);' + sLineBreak +
+    '    if (!el){' + sLineBreak +
+    '      el = document.createElement("div");' + sLineBreak +
+    '      el.id = cid;' + sLineBreak +
+    '      var feed = document.getElementById("ds-feed") || document.body;' + sLineBreak +
+    '      feed.appendChild(el);' + sLineBreak +
+    '    }' + sLineBreak +
+    '    var cnt = p.count || 0;' + sLineBreak +
+    '    var cntText = (p.comparable === false) ? "not comparable"' + sLineBreak +
+    '      : (cnt + (cnt === 1 ? " change" : " changes"));' + sLineBreak +
+    '    var beforeSrc = (p.pictureState === "pair" && p.before) ? _fcImages[p.before] : "";' + sLineBreak +
+    '    var afterSrc = (p.pictureState === "pair" && p.after) ? _fcImages[p.after] : "";' + sLineBreak +
+    '    var hasPair = !!(beforeSrc && afterSrc);' + sLineBreak +
+    '    var stageHtml = "";' + sLineBreak +
+    '    if (hasPair){' + sLineBreak +
+    '      stageHtml = ''<div class="fc-stage"><div class="fc-layer fc-after"><img alt="After"></div>'' +' + sLineBreak +
+    '        ''<div class="fc-layer fc-before"><img alt="Before"></div><div class="fc-seam"></div>'' +' + sLineBreak +
+    '        ''<input type="range" min="0" max="100" value="50" aria-label="Divider position"></div>'' +' + sLineBreak +
+    '        ''<div class="fc-ends"><button type="button" class="fc-btn-b">Before</button>'' +' + sLineBreak +
+    '        ''<button type="button" class="fc-btn-a">After</button></div>'';' + sLineBreak +
+    '    } else if (p.pictureState === "unchanged"){' + sLineBreak +
+    '      stageHtml = ''<p class="fc-note">Nothing changes visually, so there is no picture.</p>'';' + sLineBreak +
+    '    } else {' + sLineBreak +
+    '      stageHtml = ''<p class="fc-note">No picture for this form.</p>'';' + sLineBreak +
+    '    }' + sLineBreak +
+    '    var listHtml = "";' + sLineBreak +
+    '    if (p.changes && p.changes.length){' + sLineBreak +
+    '      listHtml = ''<ul class="fc-list">'' + p.changes.map(function(c, idx){' + sLineBreak +
+    '        return ''<li><button type="button" data-idx="'' + idx + ''"><b>'' + _fcEsc(c.comp) + ''</b>'' +' + sLineBreak +
+    '          ''<span>'' + _fcDescribeChange(c) + ''</span></button></li>'';' + sLineBreak +
+    '      }).join("") + ''</ul>'';' + sLineBreak +
+    '    }' + sLineBreak +
+    '    var moreHtml = (p.more > 0) ? ''<div class="fc-more">...and '' + p.more + '' more changes</div>'' : "";' + sLineBreak +
+    '    var diffHtml = "";' + sLineBreak +
+    '    if (p.diff && p.diff.length){' + sLineBreak +
+    '      var lines = p.diff.map(function(l){' + sLineBreak +
+    '        var cls = (l.charAt(0) === "-") ? "m" : ((l.charAt(0) === "+") ? "a" : "");' + sLineBreak +
+    '        return ''<span class="'' + cls + ''">'' + _fcEsc(l) + ''</span>'';' + sLineBreak +
+    '      }).join("");' + sLineBreak +
+    '      var truncNote = p.diffTruncated ? ''<span class="fc-more">(truncated at 400 lines)</span>'' : "";' + sLineBreak +
+    '      diffHtml = ''<details><summary>Show .dfm lines</summary><pre>'' + lines + truncNote + ''</pre></details>'';' + sLineBreak +
+    '    }' + sLineBreak +
+    '    el.className = "fc";' + sLineBreak +
+    '    el.innerHTML = ''<div class="fc-head"><b>'' + _fcEsc(p.title || "Form") + ''</b>'' +' + sLineBreak +
+    '      ''<span>'' + _fcEsc(cntText) + ''</span></div>'' + stageHtml + listHtml + moreHtml + diffHtml;' + sLineBreak +
+    '    var selIdx = -1;' + sLineBreak +
+    '    var btns = el.querySelectorAll(".fc-list li button");' + sLineBreak +
+    '    for (var i = 0; i < btns.length; i++){' + sLineBreak +
+    '      (function(b, idx){' + sLineBreak +
+    '        b.addEventListener("click", function(){' + sLineBreak +
+    '          selIdx = (selIdx === idx) ? -1 : idx;' + sLineBreak +
+    '          for (var j = 0; j < btns.length; j++)' + sLineBreak +
+    '            btns[j].classList.toggle("sel", j === selIdx);' + sLineBreak +
+    '        });' + sLineBreak +
+    '      })(btns[i], i);' + sLineBreak +
+    '    }' + sLineBreak +
+    '    if (hasPair){' + sLineBreak +
+    '      var stage = el.querySelector(".fc-stage");' + sLineBreak +
+    '      var rng = el.querySelector("input[type=range]");' + sLineBreak +
+    '      var imgB = el.querySelector(".fc-before img");' + sLineBreak +
+    '      var imgA = el.querySelector(".fc-after img");' + sLineBreak +
+    '      var btnB = el.querySelector(".fc-btn-b");' + sLineBreak +
+    '      var btnA = el.querySelector(".fc-btn-a");' + sLineBreak +
+    '      var xVal = 50;' + sLineBreak +
+    '      function setX(v){' + sLineBreak +
+    '        xVal = Math.max(0, Math.min(100, v));' + sLineBreak +
+    '        stage.style.setProperty("--x", xVal + "%");' + sLineBreak +
+    '        rng.value = xVal;' + sLineBreak +
+    '      }' + sLineBreak +
+    '      function fit(){' + sLineBreak +
+    '        var bw = imgB.naturalWidth || 0, bh = imgB.naturalHeight || 0;' + sLineBreak +
+    '        var aw = imgA.naturalWidth || 0, ah = imgA.naturalHeight || 0;' + sLineBreak +
+    '        var mw = Math.max(bw, aw, 1), mh = Math.max(bh, ah, 1);' + sLineBreak +
+    '        var w = stage.clientWidth || 1, k = w / mw;' + sLineBreak +
+    '        stage.style.height = Math.max(40, Math.round(mh * k)) + "px";' + sLineBreak +
+    '        if (bw > 0){ imgB.style.width = Math.round(bw * k) + "px"; imgB.style.height = Math.round(bh * k) + "px"; }' + sLineBreak +
+    '        if (aw > 0){ imgA.style.width = Math.round(aw * k) + "px"; imgA.style.height = Math.round(ah * k) + "px"; }' + sLineBreak +
+    '      }' + sLineBreak +
+    '      function glide(to){' + sLineBreak +
+    '        if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches){ setX(to); return; }' + sLineBreak +
+    '        var a = xVal, t0 = performance.now();' + sLineBreak +
+    '        function step(t){' + sLineBreak +
+    '          var pr = Math.min(1, (t - t0) / 450);' + sLineBreak +
+    '          setX(a + (to - a) * (1 - Math.pow(1 - pr, 3)));' + sLineBreak +
+    '          if (pr < 1) requestAnimationFrame(step);' + sLineBreak +
+    '        }' + sLineBreak +
+    '        requestAnimationFrame(step);' + sLineBreak +
+    '      }' + sLineBreak +
+    '      imgB.onload = fit; imgA.onload = fit;' + sLineBreak +
+    '      imgB.src = beforeSrc; imgA.src = afterSrc;' + sLineBreak +
+    '      function mv(e){ var r = stage.getBoundingClientRect(); if (r.width > 0) setX((e.clientX - r.left) / r.width * 100); }' + sLineBreak +
+    '      stage.addEventListener("pointerdown", function(e){ stage.setPointerCapture(e.pointerId); mv(e); });' + sLineBreak +
+    '      stage.addEventListener("pointermove", function(e){ if (stage.hasPointerCapture(e.pointerId)) mv(e); });' + sLineBreak +
+    '      rng.addEventListener("input", function(e){ setX(+e.target.value); });' + sLineBreak +
+    '      if (btnB) btnB.addEventListener("click", function(){ glide(100); });' + sLineBreak +
+    '      if (btnA) btnA.addEventListener("click", function(){ glide(0); });' + sLineBreak +
+    '      setX(50); fit();' + sLineBreak +
+    '      if (window.ResizeObserver){ try { new ResizeObserver(fit).observe(stage); } catch(e){} }' + sLineBreak +
+    '    }' + sLineBreak +
     '    try { window.scrollTo(0, document.body.scrollHeight); } catch(e){}' + sLineBreak +
     '  };' + sLineBreak +
     '})();' + sLineBreak +

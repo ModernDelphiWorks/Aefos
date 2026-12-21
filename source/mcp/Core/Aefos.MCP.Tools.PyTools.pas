@@ -209,7 +209,7 @@ begin
   // HTML consent modal). When absent we skip the session-grant cache and ask
   // the facade every time — never deref a nil registry.
   if Assigned(FConsent) and FConsent.IsSessionAllowed(AToolName) then
-    Exit(cdAllowSession);
+    Exit(cdAllowSessionRemembered);
   LDecision := cdDenied;
   AContext.MarshalToMainThread(
     procedure

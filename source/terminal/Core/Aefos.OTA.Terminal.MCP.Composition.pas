@@ -313,8 +313,9 @@ end;
 function _ConsentToken(const ADecision: TMCPConsentDecision): string;
 begin
   case ADecision of
-    cdAllowOnce:    Result := 'once';
-    cdAllowSession: Result := 'session';
+    cdAllowOnce:              Result := 'once';
+    cdAllowSession:           Result := 'session';
+    cdAllowSessionRemembered: Result := 'session-remembered';
   else
     Result := 'denied';
   end;
@@ -386,7 +387,7 @@ var
   LDecision: TMCPConsentDecision;
 begin
   if FConsent.IsSessionAllowed(CREATE_NEW_PROJECT) then
-    Exit(cdAllowSession);
+    Exit(cdAllowSessionRemembered);
   LDecision := cdDenied;
   AContext.MarshalToMainThread(
     procedure
@@ -554,7 +555,7 @@ var
   LDecision: TMCPConsentDecision;
 begin
   if FConsent.IsSessionAllowed(ATool) then
-    Exit(cdAllowSession);
+    Exit(cdAllowSessionRemembered);
   LDecision := cdDenied;
   AContext.MarshalToMainThread(
     procedure

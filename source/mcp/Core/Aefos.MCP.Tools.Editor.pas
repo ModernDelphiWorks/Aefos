@@ -523,7 +523,7 @@ var
   LDecision: TMCPConsentDecision;
 begin
   if FConsentRegistry.IsSessionAllowed(AToolName) then
-    Exit(cdAllowSession);
+    Exit(cdAllowSessionRemembered);
   LDecision := cdDenied;
   AContext.MarshalToMainThread(
     procedure

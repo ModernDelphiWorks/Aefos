@@ -14,6 +14,8 @@ uses
   System.JSON,
   System.StrUtils,
   Aefos.MCP.Types,
+  Aefos.MCP.Consent,
+  Aefos.MCP.Tools.Common,
   Aefos.MCP.IntentGuard,
   Aefos.MCP.FlowGuide,
   Aefos.MCP.OTA.FormUsesWritePolicy,
@@ -5893,6 +5895,129 @@ begin
     Pos('pas-lfm-desync', LPrompt) > 0);
 end;
 
+procedure Test_ConsentKinds;
+var
+  LReg: IMCPConsentRegistry;
+  LFormTools: array[0..5] of string;
+  LCodeTools: array[0..9] of string;
+  LExactTools: array[0..14] of string;
+  LI: Integer;
+begin
+  Writeln('-- TMCPConsentRegistry (consent kinds + remembered tokens) --');
+
+  LFormTools[0] := 'OpenFormDesigner';
+  LFormTools[1] := 'AddComponent';
+  LFormTools[2] := 'SetComponentProperty';
+  LFormTools[3] := 'SetFormProperty';
+  LFormTools[4] := 'AddEventHandler';
+  LFormTools[5] := 'RemoveComponent';
+
+  LCodeTools[0] := 'InsertMethod';
+  LCodeTools[1] := 'EditUnit';
+  LCodeTools[2] := 'ApplyTextEdits';
+  LCodeTools[3] := 'ReplaceInEditor';
+  LCodeTools[4] := 'SetEditorFullContent';
+  LCodeTools[5] := 'InsertCodeAtCursor';
+  LCodeTools[6] := 'AddToUses';
+  LCodeTools[7] := 'RemoveFromUses';
+  LCodeTools[8] := 'ReplaceEditorSelection';
+  LCodeTools[9] := 'UndoEditor';
+
+  LExactTools[0] := 'OverwriteFile';
+  LExactTools[1] := 'DeleteUnit';
+  LExactTools[2] := 'AddUnit';
+  LExactTools[3] := 'SetDFMContent';
+  LExactTools[4] := 'SetDPRContent';
+  LExactTools[5] := 'RenameDPR';
+  LExactTools[6] := 'SetMainForm';
+  LExactTools[7] := 'RenameProject';
+  LExactTools[8] := 'RenameUnit';
+  LExactTools[9] := 'MoveUnitToFolder';
+  LExactTools[10] := 'SaveActiveFile';
+  LExactTools[11] := 'SaveAllFiles';
+  LExactTools[12] := 'CloseFile';
+  LExactTools[13] := 'RunExternalTool';
+  LExactTools[14] := 'EvalChatPanelScript';
+
+  for LI := Low(LFormTools) to High(LFormTools) do
+    Check('kind(form-design): ' + LFormTools[LI],
+      MCPConsentKind(LFormTools[LI]) = CONSENT_KIND_FORM_DESIGN);
+
+  for LI := Low(LCodeTools) to High(LCodeTools) do
+    Check('kind(code-edit): ' + LCodeTools[LI],
+      MCPConsentKind(LCodeTools[LI]) = CONSENT_KIND_CODE_EDIT);
+
+  for LI := Low(LExactTools) to High(LExactTools) do
+    Check('kind(exact): ' + LExactTools[LI],
+      MCPConsentKind(LExactTools[LI]) = LExactTools[LI]);
+
+  LReg := TMCPConsentRegistry.Create;
+  LReg.GrantSession('AddComponent');
+  Check('grant AddComponent allows SetComponentProperty',
+    LReg.IsSessionAllowed('SetComponentProperty'));
+  Check('grant AddComponent allows OpenFormDesigner',
+    LReg.IsSessionAllowed('OpenFormDesigner'));
+  Check('grant AddComponent allows AddEventHandler',
+    LReg.IsSessionAllowed('AddEventHandler'));
+  Check('grant AddComponent allows RemoveComponent',
+    LReg.IsSessionAllowed('RemoveComponent'));
+  Check('grant AddComponent does NOT allow InsertMethod',
+    not LReg.IsSessionAllowed('InsertMethod'));
+  Check('grant AddComponent does NOT allow SetDFMContent',
+    not LReg.IsSessionAllowed('SetDFMContent'));
+  Check('grant AddComponent does NOT allow OverwriteFile',
+    not LReg.IsSessionAllowed('OverwriteFile'));
+  Check('grant AddComponent does NOT allow DeleteUnit',
+    not LReg.IsSessionAllowed('DeleteUnit'));
+
+  LReg.GrantSession('InsertMethod');
+  Check('grant InsertMethod allows EditUnit',
+    LReg.IsSessionAllowed('EditUnit'));
+  Check('grant InsertMethod allows ReplaceInEditor',
+    LReg.IsSessionAllowed('ReplaceInEditor'));
+  Check('grant InsertMethod allows SetEditorFullContent',
+    LReg.IsSessionAllowed('SetEditorFullContent'));
+  Check('grant InsertMethod allows InsertCodeAtCursor',
+    LReg.IsSessionAllowed('InsertCodeAtCursor'));
+  Check('grant InsertMethod allows AddToUses',
+    LReg.IsSessionAllowed('AddToUses'));
+  Check('grant InsertMethod allows ReplaceEditorSelection',
+    LReg.IsSessionAllowed('ReplaceEditorSelection'));
+  Check('grant InsertMethod does NOT allow OverwriteFile',
+    not LReg.IsSessionAllowed('OverwriteFile'));
+  Check('grant InsertMethod does NOT allow DeleteUnit',
+    not LReg.IsSessionAllowed('DeleteUnit'));
+
+  LReg.Revoke('AddComponent');
+  Check('revoke AddComponent revokes form-design kind',
+    not LReg.IsSessionAllowed('SetComponentProperty'));
+
+  LReg.GrantSession('DeleteUnit');
+  Check('exact tool: DeleteUnit allowed after grant',
+    LReg.IsSessionAllowed('DeleteUnit'));
+  Check('exact tool: OverwriteFile still denied after DeleteUnit grant',
+    not LReg.IsSessionAllowed('OverwriteFile'));
+
+  Check('token: asked session -> "session"',
+    TMCPConsentToken.Token(cdAllowSession) = 'session');
+  Check('token: remembered session -> "session-remembered"',
+    TMCPConsentToken.Token(cdAllowSessionRemembered) = 'session-remembered');
+  Check('token: once -> "once"',
+    TMCPConsentToken.Token(cdAllowOnce) = 'once');
+  Check('token: denied -> "denied"',
+    TMCPConsentToken.Token(cdDenied) = 'denied');
+
+  Check('dialog text: form-design',
+    TAefosConsentModel.ForTool('AddComponent', 's').AllowSession =
+    'Allow form design for this session');
+  Check('dialog text: code-edit',
+    TAefosConsentModel.ForTool('InsertMethod', 's').AllowSession =
+    'Allow code edits for this session');
+  Check('dialog text: ungrouped tool',
+    TAefosConsentModel.ForTool('OverwriteFile', 's').AllowSession =
+    'Allow for this session');
+end;
+
 procedure Test_FormChanges;
 var
   LP: TDfmParseResult;
@@ -6181,6 +6306,7 @@ end;
 begin
   try
     Writeln('=== Aefos pure-logic headless tests ===');
+    Test_ConsentKinds;
     Test_CliHarness;
     Test_VisualSession;
     Test_FormChanges;

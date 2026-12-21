@@ -54,6 +54,7 @@ uses
   Aefos.Chat.Core.VisualBroadcast,
   Aefos.Chat.Core.VisualReporter,
   Aefos.MCP.AuditLog,
+  Aefos.MCP.Consent,
   Aefos.MCP.InspectorBridge,
   Aefos.OTA.UI.MCPToolInspector,
   Aefos.MCP.Tools,
@@ -2922,6 +2923,7 @@ var
   LBuildManager: IMCPBuildManager;
   LRegistry: IMCPResourceRegistry;
   LAuditLog: IMCPAuditLog;
+  LConsent: IMCPConsentRegistry;
   LFacade: IMCPWorkspaceFacade;
 begin
   // Mirrors _BuildMcpServer minus the re-anchor observer wiring: the
@@ -2945,6 +2947,7 @@ begin
   // tools triggered through the dev Inspector carry a single correlation id.
   LAuditLog := TMCPAuditLog.Create(TMCPAuditLog.LogFilePath,
     TGUID.NewGuid.ToString);
+  LConsent := TMCPConsentRegistry.Create;
   LRegistry := TMCPResourceRegistry.Create;
   _RegisterContextResources(LRegistry);
   LServer := TMCPServer.Create(
@@ -3005,14 +3008,14 @@ begin
       if Assigned(GVisualReporter) then
         GVisualReporter.Report(AToolName, AArgumentsJson, AResultJson, AFailed);
     end);
-  RegisterTools(LServer, GWorkspaceFacade, nil, LAuditLog, LBuildManager);
+  RegisterTools(LServer, GWorkspaceFacade, LConsent, LAuditLog, LBuildManager);
   // Inspector also surfaces the Project + Units + Editor + Build groups —
   // same registration order as _BuildMcpServer so the Inspector dropdown
   // matches live MCP. The shared session-stamped audit log flows in too.
-  RegisterProjectTools(LServer, GWorkspaceFacade, nil, LAuditLog);
-  RegisterUnitsTools(LServer, GWorkspaceFacade, nil, LAuditLog);
-  RegisterEditorTools(LServer, GWorkspaceFacade, nil, LAuditLog);
-  RegisterBuildTools(LServer, GWorkspaceFacade, nil, LAuditLog);
+  RegisterProjectTools(LServer, GWorkspaceFacade, LConsent, LAuditLog);
+  RegisterUnitsTools(LServer, GWorkspaceFacade, LConsent, LAuditLog);
+  RegisterEditorTools(LServer, GWorkspaceFacade, LConsent, LAuditLog);
+  RegisterBuildTools(LServer, GWorkspaceFacade, LConsent, LAuditLog);
   // Agent debug family (breakpoints / state / step / continue / evaluate) -
   // this server serves the live 'plugin' pipe the dispatched CLI connects to,
   // so the tools reach the agent. OTA in Aefos.MCP.OTA.DebugService; guards in
@@ -3020,15 +3023,15 @@ begin
   RegisterDebugTools(LServer);
   // Epic 7/7 Demand 6/8 — Forms & DFM + DPR groups registered after the
   // Build group. tools/list returns 11 + 17 + 9 + 14 + 13 + 9 + 6 = 79.
-  RegisterFormsDFMTools(LServer, GWorkspaceFacade);
-  RegisterDPRTools(LServer, GWorkspaceFacade);
+  RegisterFormsDFMTools(LServer, GWorkspaceFacade, LConsent, LAuditLog);
+  RegisterDPRTools(LServer, GWorkspaceFacade, LConsent, LAuditLog);
   // Epic 7/7 Demand 7/8 — Code Insight + Project Group. tools/list = 91.
-  RegisterCodeInsightTools(LServer, GWorkspaceFacade);
-  RegisterProjectGroupTools(LServer, GWorkspaceFacade);
+  RegisterCodeInsightTools(LServer, GWorkspaceFacade, LConsent, LAuditLog);
+  RegisterProjectGroupTools(LServer, GWorkspaceFacade, LConsent, LAuditLog);
   // Epic 7/7 Demand 8/8 — Packages + IDE + Resources. tools/list = 107.
-  RegisterPackagesTools(LServer, GWorkspaceFacade);
-  RegisterIDETools(LServer, GWorkspaceFacade);
-  RegisterResourcesTools(LServer, GWorkspaceFacade);
+  RegisterPackagesTools(LServer, GWorkspaceFacade, LConsent, LAuditLog);
+  RegisterIDETools(LServer, GWorkspaceFacade, LConsent, LAuditLog);
+  RegisterResourcesTools(LServer, GWorkspaceFacade, LConsent, LAuditLog);
   // Epic 1/3 Demand 1/5 — Git/VCS group. Inspector mirrors live MCP so the
   // dropdown shows the same 111 tools.
   if not Assigned(GGitFacade) then
@@ -3045,26 +3048,26 @@ begin
   RegisterVCSTools(LServer, GGitFacade);
   // Epic 1/3 Demand 2/5 — Rename/Move cascade group. Inspector mirrors live
   // MCP so the dropdown shows the same 117 tools (+3 IDE-only VCS above).
-  RegisterRenameTools(LServer, GWorkspaceFacade, nil, LAuditLog);
+  RegisterRenameTools(LServer, GWorkspaceFacade, LConsent, LAuditLog);
   // Epic 1/3 Demand 4/5 — Observability group (QueryAuditLog). Inspector
   // mirrors live MCP so the dropdown shows the same 118 tools.
   RegisterAuditQueryTools(LServer);
   // Epic 2/3 Demand 1/5 — WebView2 Inspection group (GetChatPanelHTML +
   // EvalChatPanelScript). Inspector mirrors live MCP → same 120 tools.
-  RegisterChatInspectorTools(LServer, _BuildChatInspectorFacade, nil,
+  RegisterChatInspectorTools(LServer, _BuildChatInspectorFacade, LConsent,
     LAuditLog);
   // Python tools: each <tool>\tool.json becomes a live MCP tool, consent + audit
   // gated. TWO sources now - the user's own pytools folder (still where new ones
   // are created) and the tools shipped by installed addons, namespaced
   // <slug>__. Empty/missing roots register nothing. See PyToolRoots.
-  RegisterPyTools(LServer, GWorkspaceFacade, nil, LAuditLog,
+  RegisterPyTools(LServer, GWorkspaceFacade, LConsent, LAuditLog,
     PyToolRoots(_PyToolsRoot));
   // Project-wide text/encoding tools (ReplaceInProject / FixEncoding) wrapping
   // the rtl-pure Aefos.Tools engine; consent + audit gated.
-  RegisterProjectTextTools(LServer, GWorkspaceFacade, nil, LAuditLog);
+  RegisterProjectTextTools(LServer, GWorkspaceFacade, LConsent, LAuditLog);
   // Project scaffolding (drop-a-folder templates): ListProjectTemplates +
   // CreateProjectFromTemplate, wrapping the rtl-pure engine; consent + audit.
-  RegisterScaffoldTools(LServer, GWorkspaceFacade, nil, LAuditLog, _TemplatesRoot);
+  RegisterScaffoldTools(LServer, GWorkspaceFacade, LConsent, LAuditLog, _TemplatesRoot);
   // Skills catalogue tools (Issue #424): ListSkills (metadata only) + ReadSkill
   // (ledger/manifest SHA-256 verified, origin-tagged, untrusted-data framed).
   RegisterSkillsTools(LServer);

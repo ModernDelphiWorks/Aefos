@@ -1314,7 +1314,8 @@ begin
     'SaveActiveFile/SaveAllFiles to persist). VIEW: an EMPTY stub leaves the IDE ' +
     'in Design; passing a Body ENDS IN CODE on the new handler (mirroring the ' +
     'designer double-click) — call OpenFormDesigner before your next design ' +
-    'command. RunBuild is NOT required.',
+    'command. RunBuild is NOT required. On a C++ form the body must be C++; ' +
+    'the IDE writes the declaration and signature.',
     _SchemaStringFields(
       ['UnitName', 'ComponentName', 'EventName', 'HandlerName', 'Body'],
       ['Form unit name (without .pas)',

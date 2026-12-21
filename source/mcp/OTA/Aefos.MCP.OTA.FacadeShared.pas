@@ -88,6 +88,11 @@ type
     // The first IOTASourceEditor of AModule (nil when the module has none).
     class function FirstSourceEditor(const AModule: IOTAModule): IOTASourceEditor; static;
 
+    // The IOTASourceEditor of AModule whose FileName matches AFileName (nil when
+    // none matches). Used on C++ modules where FirstSourceEditor may return .h.
+    class function SourceEditorForFile(const AModule: IOTAModule;
+      const AFileName: string): IOTASourceEditor; static;
+
     // The IOTASourceEditor of the IDE's current editor module — the active scratch
     // unit for buffer edits. False when no source editor is active.
     class function ActiveSourceEditor(out ASource: IOTASourceEditor): Boolean; static;
@@ -370,6 +375,26 @@ begin
     if Supports(AModule.GetModuleFileEditor(LEdIdx), IOTASourceEditor, Result) then
       Exit;
   Result := nil;
+end;
+
+class function TFacadeShared.SourceEditorForFile(const AModule: IOTAModule;
+  const AFileName: string): IOTASourceEditor;
+var
+  LEdIdx: Integer;
+  LEditor: IOTASourceEditor;
+  LTargetName: string;
+begin
+  Result := nil;
+  if (not Assigned(AModule)) or (Trim(AFileName) = '') then Exit;
+  for LEdIdx := 0 to AModule.GetModuleFileCount - 1 do
+    if Supports(AModule.GetModuleFileEditor(LEdIdx), IOTASourceEditor, LEditor) then
+      if SameText(LEditor.FileName, AFileName) then
+        Exit(LEditor);
+  LTargetName := ExtractFileName(AFileName);
+  for LEdIdx := 0 to AModule.GetModuleFileCount - 1 do
+    if Supports(AModule.GetModuleFileEditor(LEdIdx), IOTASourceEditor, LEditor) then
+      if SameText(ExtractFileName(LEditor.FileName), LTargetName) then
+        Exit(LEditor);
 end;
 
 class function TFacadeShared.ActiveSourceEditor(out ASource: IOTASourceEditor): Boolean;

@@ -53,6 +53,7 @@ New-Item -ItemType Directory -Force -Path $out | Out-Null
 $units = @(
   'Aefos.MCP.Types',
   'Aefos.MCP.SourceLanguage',
+  'Aefos.MCP.CppSource',
   'Aefos.MCP.PasParser',
   'Aefos.MCP.DPRParser',
   'Aefos.MCP.DFMParser',

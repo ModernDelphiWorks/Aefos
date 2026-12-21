@@ -17,6 +17,7 @@ uses
   System.StrUtils,
   Aefos.MCP.Types,
   Aefos.MCP.SourceLanguage,
+  Aefos.MCP.CppSource,
   Aefos.MCP.Consent,
   Aefos.MCP.Tools.Common,
   Aefos.MCP.IntentGuard,
@@ -6988,10 +6989,191 @@ begin
       end) = 'C:\p\Unit1.pas');
 end;
 
+procedure Test_CppSource;
+var
+  LSrc, LOld, LNew: string;
+  LInfo: TCppMethodInfo;
+begin
+  Writeln('-- Aefos.MCP.CppSource --');
+
+  // 1. IDE-style stub
+  LSrc :=
+    '//---------------------------------------------------------------------------'#13#10 +
+    '#include <vcl.h>'#13#10 +
+    'void __fastcall TForm1::Button1Click(TObject *Sender)'#13#10 +
+    '{'#13#10 +
+    '}'#13#10;
+  Check('CppSource: finds IDE-style stub',
+    FindCppMethodDefinition(LSrc, 'TForm1', 'Button1Click', LInfo) and
+    (LInfo.Line = 3) and
+    (Copy(LSrc, LInfo.HeaderStart, 15) = 'void __fastcall') and
+    (LSrc[LInfo.OpenBrace] = '{') and
+    (LSrc[LInfo.CloseBrace] = '}') and
+    IsCppBodyEmpty(LSrc, LInfo));
+
+  // 1b. Digit separators, prefixed char literals and stray quotes before the
+  // definition must not swallow it
+  LSrc :=
+    '#error don''t panic'#13#10 +
+    'int a = 1''000''000; int b = 1''000; wchar_t c = L''{'';'#13#10 +
+    'void __fastcall TForm1::Button1Click(TObject *Sender)'#13#10 +
+    '{ int d = 2''000; char e = ''}''; }'#13#10 +
+    'int z;'#13#10;
+  Check('CppSource: digit separator / stray quote do not swallow the file',
+    FindCppMethodDefinition(LSrc, 'TForm1', 'Button1Click', LInfo) and
+    (LInfo.Line = 3) and
+    (Copy(LSrc, LInfo.CloseBrace, 8) = '}'#13#10'int z') and
+    not IsCppBodyEmpty(LSrc, LInfo));
+
+  // 1c. A single stray quote ends at its line
+  LSrc := '#error don''t'#13#10 + 'void TForm1::Go() {}'#13#10;
+  Check('CppSource: a stray quote ends at its own line',
+    FindCppMethodDefinition(LSrc, 'TForm1', 'Go', LInfo) and (LInfo.Line = 2));
+
+  // 1d. A raw string with quotes inside is one literal
+  LSrc :=
+    'const char *s = R"x(a " void TForm1::Go() { } )x";'#13#10 +
+    'void TForm1::Go() {}'#13#10;
+  Check('CppSource: raw string with inner quotes is skipped whole',
+    FindCppMethodDefinition(LSrc, 'TForm1', 'Go', LInfo) and (LInfo.Line = 2));
+
+  // 1e. Two sibling blocks are not one outer pair
+  LSrc := 'void TForm1::Go()'#10 + '{'#10 + '}'#10;
+  Check('CppSource: two sibling blocks keep their braces',
+    FindCppMethodDefinition(LSrc, 'TForm1', 'Go', LInfo));
+  PlanCppBody(LSrc, LInfo, '{ a(); } { b(); }', LOld, LNew);
+  Check('CppSource: sibling blocks planned verbatim',
+    LNew = 'void TForm1::Go()'#10 + '{'#10 + '    { a(); } { b(); }'#10 + '}');
+
+  // 1f. A tab-indented file gets a tab-indented body
+  LSrc := 'void f()'#10 + '{'#10 + #9'g();'#10 + '}'#10 +
+    'void TForm1::Go()'#10 + '{'#10 + '}'#10;
+  Check('CppSource: tab file parsed',
+    FindCppMethodDefinition(LSrc, 'TForm1', 'Go', LInfo));
+  PlanCppBody(LSrc, LInfo, 'Close();', LOld, LNew);
+  Check('CppSource: body follows the file''s tab indentation',
+    LNew = 'void TForm1::Go()'#10 + '{'#10 + #9'Close();'#10 + '}');
+
+  // 2. Similar names (Button1ClickEx, MyTForm1)
+  LSrc :=
+    'void __fastcall MyTForm1::Button1Click(TObject *Sender) {}'#13#10 +
+    'void __fastcall TForm1::Button1ClickEx(TObject *Sender) {}'#13#10 +
+    'void __fastcall TForm1::Button1Click(TObject *Sender)'#13#10 +
+    '{'#13#10 +
+    '}'#13#10;
+  Check('CppSource: whole-identifier match skips MyTForm1 and Button1ClickEx',
+    FindCppMethodDefinition(LSrc, 'TForm1', 'Button1Click', LInfo) and
+    (LInfo.Line = 3));
+
+  // 3. Name in comment / string / raw string
+  LSrc :=
+    '// TForm1::Button1Click(TObject *Sender) {}'#10 +
+    '/* void __fastcall TForm1::Button1Click(TObject *Sender) {} */'#10 +
+    'const char* S = "TForm1::Button1Click(TObject *Sender) {}";'#10 +
+    'const char* R = R"delim(TForm1::Button1Click(TObject *Sender) {})delim";'#10 +
+    'void __fastcall TForm1::Button1Click(TObject *Sender)'#10 +
+    '{'#10 +
+    '}'#10;
+  Check('CppSource: skips comments, strings, and raw strings',
+    FindCppMethodDefinition(LSrc, 'TForm1', 'Button1Click', LInfo) and
+    (LInfo.Line = 5));
+
+  // 4. Declaration vs definition & call
+  LSrc :=
+    'void __fastcall TForm1::Button1Click(TObject *Sender);'#10 +
+    'void Test() { if (TForm1::Button1Click(nullptr)) { int x = 1; } }'#10;
+  Check('CppSource: declaration and call are not definitions',
+    not FindCppMethodDefinition(LSrc, 'TForm1', 'Button1Click', LInfo));
+
+  // 5. Braces inside strings and comments
+  LSrc :=
+    'void __fastcall TForm1::Button1Click(TObject *Sender)'#10 +
+    '{'#10 +
+    '    const char* s = "} { \" }";'#10 +
+    '    // } unbalanced in line comment'#10 +
+    '    /* } unbalanced in block comment */'#10 +
+    '    const char* r = R"x( } )x";'#10 +
+    '}'#10;
+  Check('CppSource: balances braces ignoring strings and comments',
+    FindCppMethodDefinition(LSrc, 'TForm1', 'Button1Click', LInfo) and
+    (LInfo.CloseBrace = Length(LSrc) - 1) and
+    not IsCppBodyEmpty(LSrc, LInfo));
+
+  // 6. Unbalanced source -> not found
+  LSrc :=
+    'void __fastcall TForm1::Button1Click(TObject *Sender)'#10 +
+    '{'#10 +
+    '    if (true) {'#10 +
+    '}'#10;
+  Check('CppSource: unbalanced braces returns False',
+    not FindCppMethodDefinition(LSrc, 'TForm1', 'Button1Click', LInfo));
+
+  // 7. Empty vs comment vs code body
+  LSrc := 'void __fastcall TForm1::Button1Click(TObject *Sender) {   '#9' '#10' }';
+  Check('CppSource: whitespace-only body is empty',
+    FindCppMethodDefinition(LSrc, 'TForm1', 'Button1Click', LInfo) and
+    IsCppBodyEmpty(LSrc, LInfo));
+  LSrc := 'void __fastcall TForm1::Button1Click(TObject *Sender) { // todo'#10'}';
+  Check('CppSource: comment in body is NOT empty',
+    FindCppMethodDefinition(LSrc, 'TForm1', 'Button1Click', LInfo) and
+    not IsCppBodyEmpty(LSrc, LInfo));
+
+  // 8. Wrapped body stripped + CRLF kept
+  LSrc :=
+    'void __fastcall TForm1::Button1Click(TObject *Sender)'#13#10 +
+    '{'#13#10 +
+    '}'#13#10;
+  Check('CppSource: PlanCppBody setup',
+    FindCppMethodDefinition(LSrc, 'TForm1', 'Button1Click', LInfo));
+  PlanCppBody(LSrc, LInfo, '{'#10'  ShowMessage("hi");'#10'}', LOld, LNew);
+  Check('CppSource: PlanCppBody keeps CRLF and strips outer braces',
+    (LOld = 'void __fastcall TForm1::Button1Click(TObject *Sender)'#13#10'{'#13#10'}') and
+    (LNew = 'void __fastcall TForm1::Button1Click(TObject *Sender)'#13#10'{'#13#10'    ShowMessage("hi");'#13#10'}'));
+
+  // 9. LF kept + file indentation detected (2 spaces)
+  LSrc :=
+    'void Helper()'#10 +
+    '{'#10 +
+    '  int a = 1;'#10 +
+    '}'#10 +
+    'void __fastcall TForm1::Button1Click(TObject *Sender)'#10 +
+    '{'#10 +
+    '}'#10;
+  Check('CppSource: finds definition in LF file',
+    FindCppMethodDefinition(LSrc, 'TForm1', 'Button1Click', LInfo));
+  PlanCppBody(LSrc, LInfo, 'ShowMessage("hi");', LOld, LNew);
+  Check('CppSource: PlanCppBody keeps LF and detects 2-space indent',
+    LNew = 'void __fastcall TForm1::Button1Click(TObject *Sender)'#10'{'#10'  ShowMessage("hi");'#10'}');
+
+  // 10. Multi-line parameter list
+  LSrc :=
+    'void __fastcall TForm1::FormKeyDown('#13#10 +
+    '    TObject *Sender,'#13#10 +
+    '    WORD &Key,'#13#10 +
+    '    TShiftState Shift)'#13#10 +
+    '{'#13#10 +
+    '}'#13#10;
+  Check('CppSource: multi-line parameter list',
+    FindCppMethodDefinition(LSrc, 'TForm1', 'FormKeyDown', LInfo) and
+    (LInfo.Line = 1) and
+    IsCppBodyEmpty(LSrc, LInfo));
+
+  // 11. Namespace-qualified Unit1::TForm1::Button1Click
+  LSrc :=
+    'void __fastcall Unit1::TForm1::Button1Click(TObject *Sender)'#13#10 +
+    '{'#13#10 +
+    '}'#13#10;
+  Check('CppSource: namespace-qualified Unit1::TForm1::Button1Click',
+    FindCppMethodDefinition(LSrc, 'TForm1', 'Button1Click', LInfo) and
+    (LInfo.Line = 1) and
+    (Copy(LSrc, LInfo.HeaderStart, 15) = 'void __fastcall'));
+end;
+
 begin
   try
     Writeln('=== Aefos pure-logic headless tests ===');
     Test_SourceLanguage;
+    Test_CppSource;
     Test_ComponentRefResolution;
     Test_ConsentKinds;
     Test_CliHarness;

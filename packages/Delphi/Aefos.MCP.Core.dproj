@@ -195,6 +195,7 @@
         <DCCReference Include="..\..\source\mcp\Core\Aefos.MCP.Transport.Http.pas"/>
         <DCCReference Include="..\..\source\mcp\Core\Aefos.MCP.Types.pas"/>
         <DCCReference Include="..\..\source\mcp\Core\Aefos.MCP.SourceLanguage.pas"/>
+        <DCCReference Include="..\..\source\mcp\Core\Aefos.MCP.CppSource.pas"/>
         <DCCReference Include="..\..\source\mcp\Core\Aefos.MCP.IntentGuard.pas"/>
         <DCCReference Include="..\..\source\mcp\Core\Aefos.MCP.FlowGuide.pas"/>
         <DCCReference Include="..\..\source\mcp\Core\Aefos.MCP.InspectorBridge.pas"/>

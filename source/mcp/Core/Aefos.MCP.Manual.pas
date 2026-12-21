@@ -225,12 +225,16 @@ begin
     '- The user sees red (old, struck-out) lines above green (new) lines; agent reads ' +
     '(`ReadUnit`, `GetEditorFullContent`, `GetClassMembers`) strip pending red blocks and see ' +
     'only the new text. Never delete "duplicates" by hand.' + #10 +
+    '- Red appears only where existing code was replaced: a new event handler shows ' +
+    'green only. You cannot see the gutter, so ask the user about colours.' + #10 +
     '- Editing again over a pending unit (`EditUnit` matching accepted text, ' +
     '`AddEventHandler`, `InsertMethod`, `InsertCodeAtCursor`, `AddToUses`, ' +
     '`RemoveFromUses`) auto-accepts that unit''s prior review first.' + #10 +
     '- `GetPendingReviews` line numbers are `ReadUnit` line numbers (red lines above are excluded).' + #10 +
     '- **Save vs AI Flow auto-save:** With auto-save ON, `SaveAllFiles`/`SaveActiveFile` ' +
-    'succeeds and auto-accepts all pending reviews. With auto-save OFF, both refuse with ' +
+    'succeeds and auto-accepts all pending reviews: tell the user which pending changes ' +
+    'your save approved. `GetPendingReviews` returns the setting as `auto_save`. ' +
+    'With auto-save OFF, both refuse with ' +
     '`save-blocked` (`-32008`) while any review is pending (manual Ctrl+S strips red for ' +
     'a clean disk write but keeps green pending).' + #10 +
     '- `UndoEditor` refuses while a review is pending on the active unit ' +
@@ -264,7 +268,10 @@ begin
     'card. Before assuming a defect, call `GetReviewFeedback`: it returns and clears ' +
     '`[undone]` / `[redone]` lines, and `[approved]` / `[rejected]` only when the user ' +
     'left a note. An approval or rejection without a note is silent: `ReadUnit` shows ' +
-    'the result.' + #10 + #10 +
+    'the result.' + #10 +
+    '- The user may click Undo or Redo between two of your reads (both write the source ' +
+    'and the form to disk). If source, header and form disagree, call `GetReviewFeedback` ' +
+    'and read all of them again before reporting a defect.' + #10 + #10 +
     '## Reason Codes' + #10 + #10 +
     '| Code | What happened | Next call |' + #10 +
     '| --- | --- | --- |' + #10 +

@@ -47,6 +47,18 @@ uses
 {$ENDIF}
   Aefos.MCP.Types;
 
+{$IFDEF FPC}
+type
+  // FPC's WinSock2 names the event handle WSAEVENT; Delphi's calls it
+  // TWSAEvent. One alias keeps the body identical on both compilers.
+  TWSAEvent = WSAEVENT;
+
+const
+  // FPC 3.2.2's WinSock2 leaves it out ({$ifndef FPC}{TODO} around its
+  // declaration); the value is the documented null event handle.
+  WSA_INVALID_EVENT = TWSAEvent(0);
+{$ENDIF}
+
 const
   // Concurrent connections served at once. The named-pipe transport next door
   // publishes four instances for the same reason and names the case in its own

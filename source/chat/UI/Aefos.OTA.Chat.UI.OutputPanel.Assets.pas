@@ -4909,7 +4909,7 @@ const
     '        if (undoBtn) undoBtn.textContent = (nextMode === "redo") ? "Redo" : "Undo";' + sLineBreak +
     '        if (stEl){' + sLineBreak +
     '          stEl.className = "fc-foot-status";' + sLineBreak +
-    '          stEl.textContent = (act === "undo") ? "Undone" : "Redone";' + sLineBreak +
+    '          stEl.textContent = (act === "undo") ? "Changes undone" : "Changes reapplied";' + sLineBreak +
     '        }' + sLineBreak +
     '      } else if (r.status === "changed"){' + sLineBreak +
     '        if (warnEl) warnEl.style.display = "";' + sLineBreak +

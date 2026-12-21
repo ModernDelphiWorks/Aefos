@@ -1305,7 +1305,9 @@ function TMCPEditorToolsRegistrar._HandleUndoEditor(const AParams: TJSONObject;
   const AContext: IMCPToolContext): TMCPToolResult;
 var
   LDecision: TMCPConsentDecision;
-  LSuccess: Boolean;
+  LSuccess, LChanged: Boolean;
+  LReason: string;
+  LUndoEx: IMCPUndoEditorEx;
   LObj: TJSONObject;
 begin
   LDecision := _RequestGate(AContext, 'UndoEditor',
@@ -1318,13 +1320,21 @@ begin
   end;
 
   LSuccess := False;
+  LChanged := False;
+  LReason := '';
   try
     AContext.MarshalToMainThread(
       procedure
       begin
-        LSuccess := FFacade.UndoEditor;
+        if Supports(FFacade, IMCPUndoEditorEx, LUndoEx) then
+          LSuccess := LUndoEx.UndoEditorEx(LChanged, LReason)
+        else
+        begin
+          LSuccess := FFacade.UndoEditor;
+          LChanged := LSuccess;
+        end;
       end);
-    _AuditApplied('UndoEditor', '', LDecision, LSuccess);
+    _AuditApplied('UndoEditor', '', LDecision, LChanged);
   except
     _AuditFailed('UndoEditor', '', LDecision);
     raise;
@@ -1334,7 +1344,9 @@ begin
   try
     LObj.AddPair('value', TJSONBool.Create(LSuccess));
     LObj.AddPair('applied', TJSONBool.Create(LSuccess));
-    LObj.AddPair('changed', TJSONBool.Create(LSuccess));
+    LObj.AddPair('changed', TJSONBool.Create(LChanged));
+    if LReason <> '' then
+      LObj.AddPair('reason', LReason);
     Result := TMCPToolResult.Text(LObj.ToJSON);
   finally
     LObj.Free;

@@ -54,7 +54,7 @@ uses
 
 type
   TMCPWorkspaceFacade = class(TInterfacedObject, IMCPWorkspaceFacade, IMCPFlowState,
-    IMCPFormCapture)
+    IMCPFormCapture, IMCPUndoEditorEx)
   private
     // Cross-cutting audit log: the facade still owns it (writes nav/edit lines
     // from several domains) and injects it into the consent service.
@@ -178,6 +178,7 @@ type
     function SaveActiveFile(out AChanged: Boolean): Boolean;
     function SaveAllFiles(out AChanged: Boolean): Boolean;
     function UndoEditor: Boolean;
+    function UndoEditorEx(out AChanged: Boolean; out AReason: string): Boolean;
     function CloseFile(const AFilePath: string; const ASaveFirst: Boolean): Boolean;
     function GetSearchPath: TArray<string>;
     function SetSearchPath(const APaths: TArray<string>): Boolean;
@@ -781,6 +782,12 @@ end;
 function TMCPWorkspaceFacade.UndoEditor: Boolean;
 begin
   Result := FWorkspaceOps.UndoEditor;
+end;
+
+function TMCPWorkspaceFacade.UndoEditorEx(out AChanged: Boolean;
+  out AReason: string): Boolean;
+begin
+  Result := FWorkspaceOps.UndoEditorEx(AChanged, AReason);
 end;
 
 function TMCPWorkspaceFacade.CloseFile(const AFilePath: string;

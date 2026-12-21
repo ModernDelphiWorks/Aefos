@@ -982,7 +982,10 @@ begin
     Exit;
   case AOutcome of
     eoUnitNotOpen:
-      raise EMCPError.Create(MCP_ERR_SERVER, 'EditUnit: unit not open');
+      if AError <> '' then
+        raise EMCPError.Create(MCP_ERR_SERVER, 'EditUnit: ' + AError)
+      else
+        raise EMCPError.Create(MCP_ERR_SERVER, 'EditUnit: unit not open');
     eoAnchorNotFound:
       raise EMCPError.Create(MCP_ERR_SERVER, 'EditUnit: anchor not found');
     eoAnchorAmbiguous:
@@ -1011,8 +1014,14 @@ begin
     raise EMCPNotRead.Create(
       'EditUnit: unit not read this session — call ReadUnit first: ' + LUnitPath);
   if LBaseHash <> LCurrentHash then
-    raise EMCPStaleRead.Create(
-      'EditUnit: base_hash is stale — re-read the unit: ' + LUnitPath);
+  begin
+    if FEditTracker.WasPriorHash(LUnitPath, LBaseHash) then
+      raise EMCPStaleRead.Create(
+        'EditUnit: base_hash is stale: the unit changed since; use the content_hash returned by your last EditUnit/ReadUnit')
+    else
+      raise EMCPStaleRead.Create(
+        'EditUnit: base_hash is stale — re-read the unit: ' + LUnitPath);
+  end;
   LOutcome := eoApplied;
   LError := '';
   AContext.MarshalToMainThread(

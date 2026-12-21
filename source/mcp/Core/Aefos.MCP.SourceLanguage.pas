@@ -28,6 +28,9 @@ type
 {$ENDIF}
 
 function LanguageOfFile(const APath: string): TSourceLanguage;
+function IsExplicitSourceFile(const APath: string): Boolean;
+function SelectSourceEditorIndex(const ARequestedName: string;
+  const AEditorFiles: TArray<string>): Integer;
 function UnitSourceCandidates(const ABareName: string): TArray<string>;
 function IsUnitSourceFile(const APath: string): Boolean;
 
@@ -62,6 +65,60 @@ begin
     Result := slCpp
   else
     Result := slUnknown;
+end;
+
+function IsExplicitSourceFile(const APath: string): Boolean;
+var
+  LExt: string;
+begin
+  LExt := LowerCase(ExtractFileExt(Trim(APath)));
+  Result := (LanguageOfFile(APath) <> slUnknown) or (LExt = '.inc');
+end;
+
+function SelectSourceEditorIndex(const ARequestedName: string;
+  const AEditorFiles: TArray<string>): Integer;
+var
+  LReq, LReqFile, LPas, LCpp, LEdFile: string;
+  LI: Integer;
+begin
+  Result := -1;
+  if Length(AEditorFiles) = 0 then
+    Exit;
+  LReq := Trim(ARequestedName);
+  if LReq = '' then
+    Exit(0);
+
+  if IsExplicitSourceFile(LReq) then
+  begin
+    for LI := 0 to High(AEditorFiles) do
+      if SameText(Trim(AEditorFiles[LI]), LReq) then
+        Exit(LI);
+    // A full path names one file: a same-named file elsewhere is not it.
+    if (Pos(':', LReq) > 0) or (Copy(LReq, 1, 2) = '\\') then
+      Exit(-1);
+    LReqFile := ExtractFileName(LReq);
+    for LI := 0 to High(AEditorFiles) do
+      if SameText(ExtractFileName(Trim(AEditorFiles[LI])), LReqFile) then
+        Exit(LI);
+    Exit(-1);
+  end;
+
+  // Bare unit name: keep .pas then .cpp preference, else first editor.
+  LPas := LReq + '.pas';
+  LCpp := LReq + '.cpp';
+  for LI := 0 to High(AEditorFiles) do
+  begin
+    LEdFile := ExtractFileName(Trim(AEditorFiles[LI]));
+    if SameText(LEdFile, LPas) then
+      Exit(LI);
+  end;
+  for LI := 0 to High(AEditorFiles) do
+  begin
+    LEdFile := ExtractFileName(Trim(AEditorFiles[LI]));
+    if SameText(LEdFile, LCpp) then
+      Exit(LI);
+  end;
+  Result := 0;
 end;
 
 function UnitSourceCandidates(const ABareName: string): TArray<string>;

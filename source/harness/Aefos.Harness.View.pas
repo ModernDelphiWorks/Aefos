@@ -542,6 +542,75 @@ begin
   Result := nil;
 end;
 
+function _IsExplicitSourceFile(const AName: string): Boolean;
+var
+  LExt: string;
+begin
+  LExt := LowerCase(ExtractFileExt(Trim(AName)));
+  Result := (LExt = '.pas') or (LExt = '.dpr') or (LExt = '.dpk') or
+            (LExt = '.cpp') or (LExt = '.cc') or (LExt = '.cxx') or
+            (LExt = '.c') or (LExt = '.h') or (LExt = '.hpp') or
+            (LExt = '.inc');
+end;
+
+function _FindEditorByFileName(const AModule: IOTAModule;
+  const AFileName: string): IOTASourceEditor;
+var
+  LFor: Integer;
+  LEditor: IOTASourceEditor;
+  LTargetFile: string;
+begin
+  Result := nil;
+  if (not Assigned(AModule)) or (Trim(AFileName) = '') then Exit;
+  for LFor := 0 to AModule.GetModuleFileCount - 1 do
+    if Supports(AModule.GetModuleFileEditor(LFor), IOTASourceEditor, LEditor) then
+      if SameText(LEditor.FileName, AFileName) then
+        Exit(LEditor);
+  // A full path names one file: a same-named file elsewhere is not it.
+  if (Pos(':', AFileName) > 0) or (Copy(AFileName, 1, 2) = '\\') then Exit;
+  LTargetFile := ExtractFileName(AFileName);
+  for LFor := 0 to AModule.GetModuleFileCount - 1 do
+    if Supports(AModule.GetModuleFileEditor(LFor), IOTASourceEditor, LEditor) then
+      if SameText(ExtractFileName(LEditor.FileName), LTargetFile) then
+        Exit(LEditor);
+end;
+
+function _SourceEditorForTarget(const AModule: IOTAModule;
+  const ATargetName: string): IOTASourceEditor;
+var
+  LReq, LCandidate: string;
+begin
+  Result := nil;
+  if not Assigned(AModule) then Exit;
+  LReq := Trim(ATargetName);
+  if LReq = '' then
+    Exit(_FirstSourceEditor(AModule));
+  if _IsExplicitSourceFile(LReq) then
+  begin
+    Result := _FindEditorByFileName(AModule, LReq);
+    if not Assigned(Result) then
+    begin
+      if (Pos('\', LReq) > 0) or (Pos('/', LReq) > 0) then
+        LCandidate := LReq
+      else
+        LCandidate := IncludeTrailingPathDelimiter(ExtractFilePath(AModule.FileName)) +
+          ExtractFileName(LReq);
+      try
+        AModule.ShowFileName(LCandidate);
+      except
+      end;
+      Result := _FindEditorByFileName(AModule, LReq);
+    end;
+    Exit;
+  end;
+  // Bare unit name: prefer .pas then .cpp, else first source editor.
+  Result := _FindEditorByFileName(AModule, LReq + '.pas');
+  if not Assigned(Result) then
+    Result := _FindEditorByFileName(AModule, LReq + '.cpp');
+  if not Assigned(Result) then
+    Result := _FirstSourceEditor(AModule);
+end;
+
 function _ActiveSourceEditor: IOTASourceEditor;
 var
   LServices: IOTAModuleServices;
@@ -871,13 +940,20 @@ begin
         LCtx: ILiveSourceContext;
       begin
         // Resolve the source editor: a BLANK name targets the ACTIVE editor (the
-        // scratch unit the user is in); a named/path unit resolves its module's
-        // first source editor.
+        // scratch unit the user is in); a named/path unit resolves the matching
+        // source editor (explicit-extension names never fall back to a sibling).
         LEditor := nil;
         if Trim(AUnitName) = '' then
           LEditor := _ActiveSourceEditor
         else if THarnessView.ResolveUnitModule(AUnitName, LModule) then
-          LEditor := _FirstSourceEditor(LModule);
+        begin
+          LEditor := _SourceEditorForTarget(LModule, AUnitName);
+          if not Assigned(LEditor) then
+          begin
+            LReason := 'editor-not-found: ' + ExtractFileName(AUnitName);
+            Exit;
+          end;
+        end;
         if not Assigned(LEditor) then
         begin
           // Anti-hallucination (S3): a non-blank name that did not resolve to a

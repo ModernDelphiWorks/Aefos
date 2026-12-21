@@ -209,6 +209,9 @@ begin
           LFile      := Default(TMCPRecordEditorFile);
           LFile.Path := LModule.FileName;
           LFile.Name := TPath.GetFileName(LFile.Path);
+          // A module that was never saved has no file yet: that is unsaved work too.
+          LFile.Modified := TFacadeShared.IsModuleModified(LModule) or
+            not TFile.Exists(LFile.Path);
           LList.Add(LFile);
         end;
         LFiles := LList.ToArray;

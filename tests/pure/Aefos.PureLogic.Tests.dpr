@@ -19,6 +19,8 @@ uses
   Aefos.MCP.SourceLanguage,
   Aefos.MCP.CppSource,
   Aefos.MCP.ReviewText,
+  Aefos.MCP.BuildDiagnostics,
+  Aefos.MCP.OTA.ContentWritePolicy,
   Aefos.MCP.Consent,
   Aefos.MCP.Tools.Common,
   Aefos.MCP.IntentGuard,
@@ -451,6 +453,8 @@ begin
     Pos('Parent', TFlowGuide.NextPromptFor('AddComponent')) > 0);
   Check('CreateProjectVCL reminds about Parent',
     Pos('Parent', TFlowGuide.NextPromptFor('CreateProjectVCL')) > 0);
+  Check('AddEventHandler does not ask to write a body twice',
+    Pos('already written', TFlowGuide.NextPromptFor('AddEventHandler')) > 0);
   Check('AddEventHandler suggests EditUnit',
     Pos('EditUnit', TFlowGuide.NextPromptFor('AddEventHandler')) > 0);
   Check('CreateProjectVCL suggests AddComponent',
@@ -7403,6 +7407,197 @@ begin
     not LocateGreen(LRaw, 1, 1, '', LFrom, LTo));
 end;
 
+procedure Test_BuildDiagnostics;
+var
+  LMsg: TMCPCompilerMessage;
+  LLog: string;
+  LMsgs: TArray<TMCPCompilerMessage>;
+  LI: Integer;
+begin
+  Writeln('-- Aefos.MCP.BuildDiagnostics --');
+
+  // 1. Real Delphi 13 C++Builder ld.lld linker line
+  Check('C++ ld.lld linker line parses',
+    TryParseDiagnosticLine(
+      'C:\...\Bin\CodeGear.Cpp.Targets(4659,5): error : ld.lld: error: undefined symbol: TForm5::btnCancelarClick(System::TObject*) [C:\p\Project5.cbproj]',
+      'C:\p', LMsg) and
+    (LMsg.Path = 'C:\p\Project5.cbproj') and
+    (LMsg.Line = 0) and (LMsg.Column = 0) and
+    (LMsg.Severity = csError) and
+    (LMsg.Text = 'undefined symbol: TForm5::btnCancelarClick(System::TObject*)'));
+
+  // 2. Real Delphi 13 C++Builder ilink Error: Unresolved external line
+  Check('C++ ilink Unresolved external line parses',
+    TryParseDiagnosticLine(
+      'C:\...\Bin\CodeGear.Cpp.Targets(4417,5): error : Error: Unresolved external ''__fastcall TForm5::btnCancelarClick(System::TObject *)'' referenced from C:\...\UNIT5.OBJ [C:\p\Project5.cbproj]',
+      'C:\p', LMsg) and
+    (LMsg.Path = 'C:\p\Project5.cbproj') and
+    (LMsg.Line = 0) and (LMsg.Column = 0) and
+    (LMsg.Severity = csError) and
+    (LMsg.Text = 'Unresolved external ''__fastcall TForm5::btnCancelarClick(System::TObject *)'' referenced from C:\...\UNIT5.OBJ'));
+
+  // 3. C++ compiler error with code
+  Check('C++ compiler error F2110 parses',
+    TryParseDiagnosticLine(
+      'C:\inc\fmx.h(25,10): error F2110: ''System.hpp'' file not found [C:\p\X.cbproj]',
+      'C:\p', LMsg) and
+    (LMsg.Path = 'C:\inc\fmx.h') and
+    (LMsg.Line = 25) and (LMsg.Column = 10) and
+    (LMsg.Severity = csError) and
+    (LMsg.Text = 'F2110: ''System.hpp'' file not found'));
+
+  // 4. Delphi E2003 with column, relative path
+  Check('Delphi E2003 with column resolves relative path',
+    TryParseDiagnosticLine(
+      'Unit1.pas(42,5): error E2003: Undeclared identifier: ''x'' [C:\p\Proj.dproj]',
+      'C:\p', LMsg) and
+    (LMsg.Path = 'C:\p\Unit1.pas') and
+    (LMsg.Line = 42) and (LMsg.Column = 5) and
+    (LMsg.Severity = csError) and
+    (LMsg.Text = 'E2003: Undeclared identifier: ''x'''));
+
+  // 5. Delphi W1010 without column
+  Check('Delphi W1010 without column parses',
+    TryParseDiagnosticLine(
+      'C:\p\Unit1.pas(15): warning W1010: Method ''Foo'' hides virtual method',
+      'C:\p', LMsg) and
+    (LMsg.Path = 'C:\p\Unit1.pas') and
+    (LMsg.Line = 15) and (LMsg.Column = 0) and
+    (LMsg.Severity = csWarning) and
+    (LMsg.Text = 'W1010: Method ''Foo'' hides virtual method'));
+
+  // 6. Delphi F2063 fatal error without column
+  Check('Delphi F2063 without column parses',
+    TryParseDiagnosticLine(
+      'Unit1.pas(8): fatal error F2063: Could not compile used unit ''Missing.pas''',
+      'C:\p', LMsg) and
+    (LMsg.Line = 8) and (LMsg.Column = 0) and
+    (LMsg.Severity = csError) and
+    (LMsg.Text = 'F2063: Could not compile used unit ''Missing.pas'''));
+
+  // 7. Delphi H-hint with column
+  Check('Delphi H2164 hint with column parses',
+    TryParseDiagnosticLine(
+      'Unit1.pas(18,3): hint H2164: Variable ''LUnused'' is declared but never used',
+      'C:\p', LMsg) and
+    (LMsg.Line = 18) and (LMsg.Column = 3) and
+    (LMsg.Severity = csHint) and
+    (LMsg.Text = 'H2164: Variable ''LUnused'' is declared but never used'));
+
+  // 8. Duplicate removal across inline + msbuild summary
+  LLog :=
+    'C:\...\Bin\CodeGear.Cpp.Targets(4659,5): error : ld.lld: error: undefined symbol: Foo [C:\p\Project5.cbproj]'#13#10 +
+    'Build FAILED.'#13#10 +
+    'C:\...\Bin\CodeGear.Cpp.Targets(4659,5): error : ld.lld: error: undefined symbol: Foo [C:\p\Project5.cbproj]'#13#10;
+  LMsgs := ParseBuildDiagnostics(LLog, 'C:\p', True);
+  Check('Duplicate diagnostic lines are deduplicated', Length(LMsgs) = 1);
+
+  // 9. Failed build with no structured diagnostic -> fallback entry (max 20 error lines)
+  LLog := 'Build started.'#13#10;
+  for LI := 1 to 25 do
+    LLog := LLog + Format('linker error line %d', [LI]) + #13#10;
+  LMsgs := ParseBuildDiagnostics(LLog, 'C:\p', True);
+  Check('Failed build with no structured match returns 1 fallback entry',
+    (Length(LMsgs) = 1) and (LMsgs[0].Severity = csError) and
+    (Pos('linker error line 25', LMsgs[0].Text) > 0) and
+    (Pos('linker error line 6', LMsgs[0].Text) > 0) and
+    (Pos('linker error line 5', LMsgs[0].Text) = 0));
+
+  // 9b. Failed build that only yielded a warning still reports the failure
+  LLog := 'Unit1.pas(3): warning W1010: Method hides [C:\p\Proj.dproj]'#13#10 +
+    'MSBUILD : error MSB1009: Project file does not exist.'#13#10;
+  LMsgs := ParseBuildDiagnostics(LLog, 'C:\p', True);
+  Check('Failed build with warnings only appends the failure entry',
+    (Length(LMsgs) = 2) and (LMsgs[0].Severity = csWarning) and
+    (LMsgs[1].Severity = csError) and (Pos('MSB1009', LMsgs[1].Text) > 0));
+
+  // 10. Succeeded build with no diagnostic -> empty array
+  LMsgs := ParseBuildDiagnostics('Build succeeded.', 'C:\p', False);
+  Check('Succeeded build with no diagnostic returns empty array', Length(LMsgs) = 0);
+end;
+
+procedure Test_SelectSourceEditorIndex;
+begin
+  Writeln('-- Aefos.MCP.SourceLanguage.SelectSourceEditorIndex --');
+  Check('Unit5.h selects Unit5.h over Unit5.cpp',
+    SelectSourceEditorIndex('Unit5.h', ['C:\p\Unit5.cpp', 'C:\p\Unit5.h']) = 1);
+  Check('Full path C:\p\Unit5.h selects Unit5.h',
+    SelectSourceEditorIndex('C:\p\Unit5.h', ['C:\p\Unit5.cpp', 'C:\p\Unit5.h']) = 1);
+  Check('Missing Unit5.h returns -1 instead of falling back to Unit5.cpp',
+    SelectSourceEditorIndex('Unit5.h', ['C:\p\Unit5.cpp']) = -1);
+  Check('Unit5.cpp selects Unit5.cpp even when Unit5.h is first',
+    SelectSourceEditorIndex('Unit5.cpp', ['C:\p\Unit5.h', 'C:\p\Unit5.cpp']) = 1);
+  Check('Bare Unit5 prefers .cpp over .h',
+    SelectSourceEditorIndex('Unit5', ['C:\p\Unit5.h', 'C:\p\Unit5.cpp']) = 1);
+  Check('Bare Unit1 selects Unit1.pas',
+    SelectSourceEditorIndex('Unit1', ['C:\p\Unit1.pas']) = 0);
+  Check('Dotted bare name Aefos.MCP.AuditLog selects Aefos.MCP.AuditLog.pas',
+    SelectSourceEditorIndex('Aefos.MCP.AuditLog', ['C:\p\Aefos.MCP.AuditLog.pas']) = 0);
+  Check('Full path of another folder does not match a same-named file',
+    SelectSourceEditorIndex('C:\other\Unit5.h', ['C:\p\Unit5.h']) = -1);
+  Check('Empty editor list returns -1',
+    SelectSourceEditorIndex('Unit5.h', []) = -1);
+end;
+
+procedure Test_ReplaceInBufferEol;
+var
+  LBuf, LNew: string;
+  LCount: Integer;
+begin
+  Writeln('-- Aefos.MCP.OTA.ContentWritePolicy.ReplaceInBuffer (EOL) --');
+
+  // 1. LF anchor in CRLF buffer -> matches once and writes CRLF
+  LBuf := 'line1'#13#10'line2'#13#10'line3'#13#10;
+  Check('LF anchor in CRLF buffer matches once and writes CRLF',
+    TContentWritePolicy.ReplaceInBuffer(LBuf, 'line1'#10'line2', 'A'#10'B', False, LNew, LCount) and
+    (LCount = 1) and (LNew = 'A'#13#10'B'#13#10'line3'#13#10));
+
+  // 2. CRLF anchor in LF buffer -> matches once and writes LF
+  LBuf := 'line1'#10'line2'#10'line3'#10;
+  Check('CRLF anchor in LF buffer matches once and writes LF',
+    TContentWritePolicy.ReplaceInBuffer(LBuf, 'line1'#13#10'line2', 'A'#13#10'B', False, LNew, LCount) and
+    (LCount = 1) and (LNew = 'A'#10'B'#10'line3'#10));
+
+  // 3. Ambiguous LF anchor in CRLF buffer remains ambiguous
+  LBuf := 'a'#13#10'b'#13#10'x'#13#10'a'#13#10'b'#13#10;
+  Check('Ambiguous LF anchor in CRLF buffer reports count 2',
+    TContentWritePolicy.ReplaceInBuffer(LBuf, 'a'#10'b', 'c', True, LNew, LCount) and
+    (LCount = 2));
+
+  // 3b. One-line anchor, multi-line LF replacement -> the buffer's CRLF
+  Check('One-line anchor writes an LF replacement with the buffer CRLF',
+    TContentWritePolicy.ReplaceInBuffer('a'#13#10'b'#13#10, 'a', 'x'#10'y', False, LNew, LCount) and
+    (LCount = 1) and (LNew = 'x'#13#10'y'#13#10'b'#13#10));
+
+  // 4. Mixed-EOL buffer tries raw text first
+  LBuf := 'a'#13#10'b'#10'c'#13#10;
+  Check('Mixed-EOL buffer matches raw text first verbatim',
+    TContentWritePolicy.ReplaceInBuffer(LBuf, 'a'#13#10'b'#10'c', 'Z', False, LNew, LCount) and
+    (LCount = 1) and (LNew = 'Z'#13#10));
+end;
+
+procedure Test_EditTrackerPriorHash;
+var
+  LTracker: IMCPEditTracker;
+  LH1, LH2: string;
+begin
+  Writeln('-- Aefos.MCP.EditTracker (WasPriorHash) --');
+  LTracker := TMCPEditTracker.Create;
+  LH1 := TMCPEditTracker.HashContent('v1');
+  LH2 := TMCPEditTracker.HashContent('v2');
+  LTracker.&Record('C:\p\Unit1.pas', 'v1');
+  LTracker.&Record('C:\p\Unit1.pas', 'v2');
+  Check('Earlier hash is recognized by WasPriorHash',
+    LTracker.WasPriorHash('C:/p/Unit1.pas', LH1));
+  Check('Current hash is not in WasPriorHash',
+    not LTracker.WasPriorHash('C:\p\Unit1.pas', LH2));
+  Check('Unknown hash is not in WasPriorHash',
+    not LTracker.WasPriorHash('C:\p\Unit1.pas', 'deadbeef'));
+  LTracker.Forget('C:\p\Unit1.pas');
+  Check('Forget clears prior hashes',
+    not LTracker.WasPriorHash('C:\p\Unit1.pas', LH1));
+end;
+
 begin
   try
     Writeln('=== Aefos pure-logic headless tests ===');
@@ -7485,6 +7680,10 @@ begin
     Test_DesktopAudit;
     Test_EditTracker;
     Test_ReviewText;
+    Test_BuildDiagnostics;
+    Test_SelectSourceEditorIndex;
+    Test_ReplaceInBufferEol;
+    Test_EditTrackerPriorHash;
     RunSkillsCatalogueTests(Check);
     Writeln('');
     Writeln(Format('=== %d passed, %d failed ===', [GPass, GFail]));

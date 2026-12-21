@@ -340,6 +340,8 @@ begin
       end;
     end,
     LChanged, LDiffReason);
+  if (LOutcome <> eoApplied) and (LError = '') and (LDiffReason <> '') then
+    LError := LDiffReason;
   AError := LError;
   Result := LOutcome;
 end;

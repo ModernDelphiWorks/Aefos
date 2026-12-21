@@ -129,6 +129,14 @@ type
       out ABase64, APngPath, AReason: string): Boolean;
   end;
 
+  // Extended undo seam on the facade (kept separate from frozen IMCPWorkspaceFacade):
+  // reports whether the buffer actually changed and a reason when it did not
+  // ('nothing-to-undo' or 'review-pending: approve or reject the change first').
+  IMCPUndoEditorEx = interface
+    ['{9B4E2D1A-7C3F-4A8E-9D12-5E6F7A8B9C01}']
+    function UndoEditorEx(out AChanged: Boolean; out AReason: string): Boolean;
+  end;
+
   // One replacement of a byte range in a source buffer.
   //
   // A RANGE, not an insertion. The first producer of these only ever inserts,

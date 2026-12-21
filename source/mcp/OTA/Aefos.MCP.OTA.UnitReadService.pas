@@ -34,7 +34,9 @@ implementation
 uses
   System.SysUtils,
   System.Classes,
+  System.IOUtils,
   ToolsAPI,
+  Aefos.MCP.SourceLanguage,
   Aefos.MCP.OTA.FacadeShared,
   Aefos.MCP.OTA.ReviewGate;
 
@@ -115,10 +117,40 @@ begin
     TThread.Synchronize(nil, procedure
     var
       LSource: IOTASourceEditor;
+      LModule: IOTAModule;
+      LDiskPath: string;
     begin
       LOk := TFacadeShared.FindSourceForPath(AUnitPath, LSource, LBody);
       if LOk and Assigned(LSource) then
+      begin
         LBody := TReviewGate.AcceptedView(LSource.FileName, LBody);
+        Exit;
+      end;
+      // Explicit file (e.g. Unit5.h) with no matching editor in the module:
+      // read from disk rather than falling back to another file in the module.
+      if (not LOk) and IsExplicitSourceFile(AUnitPath) then
+      begin
+        LDiskPath := '';
+        if TFile.Exists(AUnitPath) then
+          LDiskPath := AUnitPath
+        else if TFacadeShared.ResolveUnitModule(AUnitPath, LModule) then
+        begin
+          LDiskPath := TPath.Combine(TPath.GetDirectoryName(LModule.FileName),
+            ExtractFileName(AUnitPath));
+          if not TFile.Exists(LDiskPath) then
+            LDiskPath := '';
+        end;
+        if LDiskPath <> '' then
+        begin
+          try
+            LBody := TFile.ReadAllText(LDiskPath, TEncoding.UTF8);
+          except
+            on EEncodingError do // an ANSI file, common in C++ projects
+              LBody := TFile.ReadAllText(LDiskPath, TEncoding.Default);
+          end;
+          LOk := True;
+        end;
+      end;
     end);
   except
     LOk := False; LBody := '';

@@ -48,6 +48,7 @@ uses
   ToolsAPI,
   StructureViewAPI,
   Aefos.Tools.Process,
+  Aefos.MCP.BuildDiagnostics,
   Aefos.MCP.OTA.FacadeShared,
   Aefos.MCP.OTA.BuildRunPolicy;
 
@@ -272,24 +273,12 @@ end;
 // IOTAMessageServices method is add-only and the compile notifiers report only
 // pass/fail (verified against ToolsAPI 37.0) — so the build, not a read, is what
 // captures the text. This read just parses the cached file and NEVER triggers a
-// build (BR8). Each line is `Path(Line[,Col]): <sev> <Code>: <text> [project]`
-// (DCC32/BRCC32 via msbuild); non-diagnostic build noise does not match and is
-// dropped. '' / missing log (no build yet) -> honest []. Relative paths resolve
-// against the .dproj directory; the DCC code (E2004/F2063/W1010) is kept in Text.
+// build (BR8). '' / missing log (no build yet) -> honest []. Relative paths
+// resolve against the .dproj/.cbproj directory; pure parsing lives in
+// Aefos.MCP.BuildDiagnostics.
 function TMCPBuildService.GetCompilerMessages: TArray<TMCPCompilerMessage>;
-const
-  CDiagPattern =
-    '^(.+?)\((\d+)(?:,(\d+))?\)\s*:\s*' +
-    '(error|fatal error|warning|hint|message)\s+([A-Za-z]?\d+)\s*:\s*' +
-    '(.*?)\s*(?:\[[^\]]*\])?$';
 var
-  LLog, LText, LDir, LLine, LSev, LKey: string;
-  LLines: TArray<string>;
-  LRegex: TRegEx;
-  LMatch: TMatch;
-  LMsg: TMCPCompilerMessage;
-  LList: TList<TMCPCompilerMessage>;
-  LSeen: TStringList;
+  LLog, LText, LDir: string;
 begin
   Result := [];
   LLog := FBuildErrorLog;
@@ -304,45 +293,8 @@ begin
   except
     Exit;
   end;
-  LDir   := TPath.GetDirectoryName(LLog);
-  LRegex := TRegEx.Create(CDiagPattern, [roIgnoreCase]);
-  LList  := TList<TMCPCompilerMessage>.Create;
-  LSeen  := TStringList.Create;
-  try
-    LLines := LText.Split([#13#10, #10], TStringSplitOptions.None);
-    for LLine in LLines do
-    begin
-      LMatch := LRegex.Match(LLine.Trim);
-      if not LMatch.Success then Continue;
-      LMsg := Default(TMCPCompilerMessage);
-      LMsg.Path := LMatch.Groups[1].Value;
-      if not TPath.IsPathRooted(LMsg.Path) then
-        LMsg.Path := TPath.Combine(LDir, LMsg.Path);
-      LMsg.Line   := StrToIntDef(LMatch.Groups[2].Value, 0);
-      LMsg.Column := StrToIntDef(LMatch.Groups[3].Value, 0); // '' -> 0
-      LSev := LowerCase(LMatch.Groups[4].Value);
-      if Pos('error', LSev) > 0 then
-        LMsg.Severity := csError
-      else if LSev = 'warning' then
-        LMsg.Severity := csWarning
-      else
-        LMsg.Severity := csHint;
-      // Keep the DCC code so the agent can reference it (e.g. "E2004: ...").
-      LMsg.Text := Trim(LMatch.Groups[5].Value + ': ' + LMatch.Groups[6].Value);
-      // Dedup: at normal verbosity msbuild prints each diagnostic inline AND again
-      // in the final "Build FAILED" error summary, so every error is logged twice.
-      LKey := Format('%s|%d|%d|%s', [LMsg.Path, LMsg.Line, LMsg.Column, LMsg.Text]);
-      if LSeen.IndexOf(LKey) < 0 then
-      begin
-        LSeen.Add(LKey);
-        LList.Add(LMsg);
-      end;
-    end;
-    Result := LList.ToArray;
-  finally
-    LSeen.Free;
-    LList.Free;
-  end;
+  LDir := TPath.GetDirectoryName(LLog);
+  Result := ParseBuildDiagnostics(LText, LDir, FBuildState = bsFailed);
 end;
 
 // Clean the scratch project's build output via IOTAProjectBuilder (ESP-091, S2 /

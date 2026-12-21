@@ -46,6 +46,7 @@ resources too.** Refused static or template resource reads return `-32002`
 
 ### Added
 
+- Chat Panel: **Undo / Redo on the form-changes card** (`TAefosFormChangesAdapter`, `Aefos.Chat.Core.FormChanges`, `window.dsFormChangesResult`) restoring both `.pas` and `.dfm` with dirty-change conflict detection and inline confirmation.
 - Chat Panel: **One line per MCP tool call** (`TMCPServer.SetToolCallObserver`,
   `Aefos.Chat.Core.ToolCallLine`, `window.dsToolLine`) showing live status,
   short target (mapped from each tool's real `InputSchema` parameter names),

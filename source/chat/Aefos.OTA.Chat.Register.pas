@@ -2914,6 +2914,15 @@ begin
       except
         // Never surface a drawing concern on the tool path.
       end;
+    end,
+    procedure(const AResultJson: string)
+    begin
+      try
+        if Assigned(GChatPanel) and not GChatPanelShuttingDown then
+          GChatPanel.EnqueueFormChangesResult(AResultJson);
+      except
+        // Never surface a drawing concern on the tool path.
+      end;
     end);
   GFormChangesAdapter.InstallHook;
 end;
@@ -4093,6 +4102,13 @@ begin
     begin
       OpenMcpInspector;
     end;
+  GChatPanel.OnFormChangesAction :=
+    procedure(AMessage: string)
+    begin
+      _EnsureFormChangesAdapter;
+      if Assigned(GFormChangesAdapter) then
+        GFormChangesAdapter.HandleAction(AMessage);
+    end;
   GChatPanel.CommandPalette := GCommandPalette;
   GChatPanel.CommandRegistry := GCommandRegistry;
   GChatPanel.CommandReplicatorResolver :=
@@ -4529,7 +4545,11 @@ finalization
   _GuardedShutdown('MainMenu',        procedure begin _ShutdownMainMenu; end);
   _GuardedShutdown('ChatMenuBar',     procedure begin _ShutdownChatMenuBar; end);
   _GuardedShutdown('PyToolsMenu',     procedure begin Aefos.OTA.MCP.PyToolsManager.UnregisterPyToolsMenu; end);
-  _GuardedShutdown('FormChanges',     procedure begin FreeAndNil(GFormChangesAdapter); end);
+  _GuardedShutdown('FormChanges',     procedure begin
+    if Assigned(GChatPanel) then
+      GChatPanel.OnFormChangesAction := nil;
+    FreeAndNil(GFormChangesAdapter);
+  end);
   _GuardedShutdown('VisualReporter',  procedure begin FreeAndNil(GVisualReporter); end);
   _GuardedShutdown('CommandPalette',  procedure begin _ShutdownCommandPalette; end);
   _GuardedShutdown('CommandExecutor',   procedure begin _ShutdownCommandExecutor; end);

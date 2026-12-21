@@ -6031,6 +6031,12 @@ var
   LI: Integer;
   LVal: TJSONValue;
   LObj: TJSONObject;
+  LStore: TAefosFormChangeCardStore;
+  LSnap, LOutSnap: TFormChangeSnapshot;
+  LDec: TFormChangeDecision;
+  LParsedAct: TFormChangeActionKind;
+  LParsedForced: Boolean;
+  LParsedId: string;
 begin
   Writeln('-- Aefos.Chat.Core.FormChanges (DFM parser, diff, turn, JSON) --');
 
@@ -6290,6 +6296,9 @@ begin
           (LObj.GetValue<string>('pictureState', '') = 'unchanged'));
         Check('turn: changes array present',
           LObj.GetValue<Integer>('count', 0) > 0);
+        Check('turn: cardId present in payload JSON and matches id',
+          (LObj.GetValue<string>('cardId', '') <> '') and
+          (LObj.GetValue<string>('cardId', '') = LObj.GetValue<string>('id', '')));
       end;
     finally
       LVal.Free;
@@ -6304,6 +6313,87 @@ begin
       (LJson <> '') and (Pos(#10, LJson) = 0) and (Pos(#13, LJson) = 0));
   finally
     LT.Free;
+  end;
+
+  // Normaliser: CRLF vs LF + trailing whitespace equal; real edit differs
+  Check('normaliser: CRLF vs LF and trailing whitespace equal',
+    NormalizeFormText('line1'#13#10'line2  '#13#10) =
+    NormalizeFormText('line1'#10'line2'));
+  Check('normaliser: real edit differs',
+    NormalizeFormText('line1'#13#10'line2') <>
+    NormalizeFormText('line1'#10'line3'));
+
+  // Undo/Redo decision + card store cap + expired
+  LStore := TAefosFormChangeCardStore.Create(FORM_CHANGES_MAX_CARDS);
+  try
+    LSnap.CardId := '1-1';
+    LSnap.ModuleFileName := 'C:\proj\Unit1.pas';
+    LSnap.PasBefore := 'unit Unit1; // before'#13#10;
+    LSnap.DfmBefore := 'object F: TF'#13#10'  Caption = ''B'''#13#10'end'#13#10;
+    LSnap.PasAfter := 'unit Unit1; // after'#13#10;
+    LSnap.DfmAfter := 'object F: TF'#13#10'  Caption = ''A'''#13#10'end'#13#10;
+    LStore.Add(LSnap);
+
+    // Undo unchanged (CRLF vs LF difference ignored) -> write before
+    LDec := DecideFormChangeForCard(LStore, '1-1', fcaUndo, False,
+      'unit Unit1; // after'#10, 'object F: TF'#10'  Caption = ''A'''#10'end',
+      LOutSnap);
+    Check('undo unchanged -> fcdsWrite with before texts',
+      (LDec.Status = fcdsWrite) and
+      (LDec.TargetPas = LSnap.PasBefore) and
+      (LDec.TargetDfm = LSnap.DfmBefore));
+
+    // Redo unchanged -> write after
+    LDec := DecideFormChangeForCard(LStore, '1-1', fcaRedo, False,
+      LSnap.PasBefore, LSnap.DfmBefore, LOutSnap);
+    Check('redo unchanged -> fcdsWrite with after texts',
+      (LDec.Status = fcdsWrite) and
+      (LDec.TargetPas = LSnap.PasAfter) and
+      (LDec.TargetDfm = LSnap.DfmAfter));
+
+    // Changed -> fcdsChanged
+    LDec := DecideFormChangeForCard(LStore, '1-1', fcaUndo, False,
+      'unit Unit1; // hand-edited', LSnap.DfmAfter, LOutSnap);
+    Check('undo changed -> fcdsChanged', LDec.Status = fcdsChanged);
+    // Only the form changed (unit text identical) -> still fcdsChanged
+    LDec := DecideFormChangeForCard(LStore, '1-1', fcaUndo, False,
+      LSnap.PasAfter, LSnap.DfmAfter + #13#10 + 'object X: TButton end', LOutSnap);
+    Check('undo with only the form edited -> fcdsChanged', LDec.Status = fcdsChanged);
+
+    // Forced -> fcdsWrite
+    LDec := DecideFormChangeForCard(LStore, '1-1', fcaUndo, True,
+      'unit Unit1; // hand-edited', LSnap.DfmAfter, LOutSnap);
+    Check('undo forced -> fcdsWrite with before texts',
+      (LDec.Status = fcdsWrite) and
+      (LDec.TargetPas = LSnap.PasBefore) and
+      (LDec.TargetDfm = LSnap.DfmBefore));
+
+    // Unknown card id -> error "card-expired"
+    LDec := DecideFormChangeForCard(LStore, '99-9', fcaUndo, False,
+      '', '', LOutSnap);
+    Check('unknown card id -> fcdsError card-expired',
+      (LDec.Status = fcdsError) and (LDec.ErrorMessage = 'card-expired'));
+
+    // Cap at 20 drops oldest
+    for LI := 2 to 21 do
+    begin
+      LSnap.CardId := IntToStr(LI) + '-1';
+      LStore.Add(LSnap);
+    end;
+    Check('card store: cap stays at 20', LStore.Count = 20);
+    Check('card store: oldest (1-1) dropped', not LStore.TryFind('1-1', LOutSnap));
+    Check('card store: second (2-1) kept', LStore.TryFind('2-1', LOutSnap));
+    Check('card store: newest (21-1) kept', LStore.TryFind('21-1', LOutSnap));
+
+    // Message parser
+    Check('message parser: fc:undo:1-1',
+      TryParseFormChangeMessage('fc:undo:1-1', LParsedAct, LParsedForced, LParsedId) and
+      (LParsedAct = fcaUndo) and (not LParsedForced) and (LParsedId = '1-1'));
+    Check('message parser: fc:redo-force:2-3',
+      TryParseFormChangeMessage('fc:redo-force:2-3', LParsedAct, LParsedForced, LParsedId) and
+      (LParsedAct = fcaRedo) and LParsedForced and (LParsedId = '2-3'));
+  finally
+    LStore.Free;
   end;
 end;
 

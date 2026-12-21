@@ -25,6 +25,7 @@ const
   FORM_CHANGES_MAX_ENTRIES = 200;
   FORM_CHANGES_MAX_DIFF_LINES = 400;
   FORM_CHANGES_MAX_VALUE_LEN = 60;
+  FORM_CHANGES_MAX_CARDS = 20;
 
 type
   TDfmProperty = record
@@ -84,11 +85,53 @@ type
     Finished: Boolean;
   end;
 
+  TFormChangeActionKind = (
+    fcaUndo,
+    fcaRedo
+  );
+
+  TFormChangeDecisionStatus = (
+    fcdsWrite,
+    fcdsChanged,
+    fcdsError
+  );
+
+  TFormChangeSnapshot = record
+    CardId: string;
+    ModuleFileName: string;
+    PasBefore: string;
+    DfmBefore: string;
+    PasAfter: string;
+    DfmAfter: string;
+  end;
+
+  TFormChangeDecision = record
+    Status: TFormChangeDecisionStatus;
+    TargetPas: string;
+    TargetDfm: string;
+    ErrorMessage: string;
+  end;
+
+  TAefosFormChangeCardStore = class sealed
+  private
+    FMaxCards: Integer;
+    FItems: TArray<TFormChangeSnapshot>;
+  public
+    constructor Create(const AMaxCards: Integer = FORM_CHANGES_MAX_CARDS);
+    procedure Add(const ASnapshot: TFormChangeSnapshot);
+    function TryFind(const ACardId: string;
+      out ASnapshot: TFormChangeSnapshot): Boolean;
+    procedure Clear;
+    function Count: Integer;
+  end;
+
   TAefosFormChangesTurn = class sealed
   private
     FActive: Boolean;
     FTurnSeq: Integer;
     FNotes: TArray<TFormBeforeNote>;
+    FLastCardId: string;
+    FLastDfmBefore: string;
     function _FindNoteIndex(const AFormId: string): Integer;
   public
     constructor Create;
@@ -99,6 +142,8 @@ type
     function Forms: TArray<string>;
     function Finish(const AFormId, ADfmAfter, AImageIdAfter: string): string;
     property Active: Boolean read FActive;
+    property LastCardId: string read FLastCardId;
+    property LastDfmBefore: string read FLastDfmBefore;
   end;
 
 function ParseTextDfm(const ADfmText: string): TDfmParseResult;
@@ -106,6 +151,19 @@ function DiffTextDfms(const ABeforeDfm, ANewDfm: string): TFormDiffResult;
 function BuildDfmLineDiff(const AOldText, ANewText: string;
   out ATruncated: Boolean): TArray<string>;
 function JsonEscapeString(const AText: string): string;
+function NormalizeFormText(const AText: string): string;
+function DecideFormChangeAction(const AAction: TFormChangeActionKind;
+  const AForced: Boolean; const ACurrentPas, ACurrentDfm: string;
+  const ASnapshot: TFormChangeSnapshot): TFormChangeDecision;
+function DecideFormChangeForCard(const AStore: TAefosFormChangeCardStore;
+  const ACardId: string; const AAction: TFormChangeActionKind;
+  const AForced: Boolean; const ACurrentPas, ACurrentDfm: string;
+  out ASnapshot: TFormChangeSnapshot): TFormChangeDecision;
+function BuildFormChangeResultJson(const ACardId, AAction, AStatus,
+  AMessage: string): string;
+function TryParseFormChangeMessage(const AMessage: string;
+  out AAction: TFormChangeActionKind; out AForced: Boolean;
+  out ACardId: string): Boolean;
 
 implementation
 
@@ -946,6 +1004,8 @@ begin
   inherited Create;
   FActive := False;
   FTurnSeq := 0;
+  FLastCardId := '';
+  FLastDfmBefore := '';
   SetLength(FNotes, 0);
 end;
 
@@ -953,12 +1013,16 @@ procedure TAefosFormChangesTurn.BeginTurn;
 begin
   Inc(FTurnSeq);
   FActive := True;
+  FLastCardId := '';
+  FLastDfmBefore := '';
   SetLength(FNotes, 0);
 end;
 
 procedure TAefosFormChangesTurn.EndTurn;
 begin
   FActive := False;
+  FLastCardId := '';
+  FLastDfmBefore := '';
   SetLength(FNotes, 0);
 end;
 
@@ -1055,9 +1119,13 @@ begin
   end;
 
   LCardId := IntToStr(FTurnSeq) + '-' + IntToStr(LIdx + 1);
+  FLastCardId := LCardId;
+  FLastDfmBefore := LNote.DfmBefore;
   LSB := TStringBuilder.Create;
   try
     LSB.Append('{"id":"');
+    LSB.Append(JsonEscapeString(LCardId));
+    LSB.Append('","cardId":"');
     LSB.Append(JsonEscapeString(LCardId));
     LSB.Append('","title":"');
     LSB.Append(JsonEscapeString(LNote.Title));
@@ -1118,6 +1186,199 @@ begin
     Result := LSB.ToString;
   finally
     LSB.Free;
+  end;
+end;
+
+function NormalizeFormText(const AText: string): string;
+var
+  LLen: Integer;
+begin
+  Result := StringReplace(AText, #13#10, #10, [rfReplaceAll]);
+  LLen := Length(Result);
+  while (LLen > 0) and ((Result[LLen] = ' ') or (Result[LLen] = #9) or
+    (Result[LLen] = #10) or (Result[LLen] = #13)) do
+    Dec(LLen);
+  if LLen < Length(Result) then
+    Result := Copy(Result, 1, LLen);
+end;
+
+{ TAefosFormChangeCardStore }
+
+constructor TAefosFormChangeCardStore.Create(const AMaxCards: Integer);
+begin
+  inherited Create;
+  if AMaxCards < 1 then
+    FMaxCards := 1
+  else
+    FMaxCards := AMaxCards;
+  SetLength(FItems, 0);
+end;
+
+procedure TAefosFormChangeCardStore.Add(const ASnapshot: TFormChangeSnapshot);
+var
+  LIdx, LLen: Integer;
+begin
+  if Trim(ASnapshot.CardId) = '' then
+    Exit;
+  for LIdx := 0 to High(FItems) do
+    if SameText(FItems[LIdx].CardId, ASnapshot.CardId) then
+    begin
+      FItems[LIdx] := ASnapshot;
+      Exit;
+    end;
+  LLen := Length(FItems);
+  if LLen >= FMaxCards then
+  begin
+    for LIdx := 0 to LLen - 2 do
+      FItems[LIdx] := FItems[LIdx + 1];
+    FItems[LLen - 1] := ASnapshot;
+  end
+  else
+  begin
+    SetLength(FItems, LLen + 1);
+    FItems[LLen] := ASnapshot;
+  end;
+end;
+
+function TAefosFormChangeCardStore.TryFind(const ACardId: string;
+  out ASnapshot: TFormChangeSnapshot): Boolean;
+var
+  LIdx: Integer;
+begin
+  Result := False;
+  ASnapshot := Default(TFormChangeSnapshot);
+  if Trim(ACardId) = '' then
+    Exit;
+  for LIdx := 0 to High(FItems) do
+    if SameText(FItems[LIdx].CardId, ACardId) then
+    begin
+      ASnapshot := FItems[LIdx];
+      Exit(True);
+    end;
+end;
+
+procedure TAefosFormChangeCardStore.Clear;
+begin
+  SetLength(FItems, 0);
+end;
+
+function TAefosFormChangeCardStore.Count: Integer;
+begin
+  Result := Length(FItems);
+end;
+
+function DecideFormChangeAction(const AAction: TFormChangeActionKind;
+  const AForced: Boolean; const ACurrentPas, ACurrentDfm: string;
+  const ASnapshot: TFormChangeSnapshot): TFormChangeDecision;
+var
+  LExpectedPas, LExpectedDfm: string;
+begin
+  Result := Default(TFormChangeDecision);
+  if AAction = fcaUndo then
+  begin
+    LExpectedPas := ASnapshot.PasAfter;
+    LExpectedDfm := ASnapshot.DfmAfter;
+    Result.TargetPas := ASnapshot.PasBefore;
+    Result.TargetDfm := ASnapshot.DfmBefore;
+  end
+  else
+  begin
+    LExpectedPas := ASnapshot.PasBefore;
+    LExpectedDfm := ASnapshot.DfmBefore;
+    Result.TargetPas := ASnapshot.PasAfter;
+    Result.TargetDfm := ASnapshot.DfmAfter;
+  end;
+
+  if (not AForced) and
+     ((NormalizeFormText(ACurrentPas) <> NormalizeFormText(LExpectedPas)) or
+      (NormalizeFormText(ACurrentDfm) <> NormalizeFormText(LExpectedDfm))) then
+  begin
+    Result.Status := fcdsChanged;
+    Result.TargetPas := '';
+    Result.TargetDfm := '';
+    Result.ErrorMessage := '';
+  end
+  else
+  begin
+    Result.Status := fcdsWrite;
+    Result.ErrorMessage := '';
+  end;
+end;
+
+function DecideFormChangeForCard(const AStore: TAefosFormChangeCardStore;
+  const ACardId: string; const AAction: TFormChangeActionKind;
+  const AForced: Boolean; const ACurrentPas, ACurrentDfm: string;
+  out ASnapshot: TFormChangeSnapshot): TFormChangeDecision;
+begin
+  Result := Default(TFormChangeDecision);
+  ASnapshot := Default(TFormChangeSnapshot);
+  if (not Assigned(AStore)) or (not AStore.TryFind(ACardId, ASnapshot)) then
+  begin
+    Result.Status := fcdsError;
+    Result.ErrorMessage := 'card-expired';
+    Exit;
+  end;
+  Result := DecideFormChangeAction(AAction, AForced, ACurrentPas, ACurrentDfm,
+    ASnapshot);
+end;
+
+function BuildFormChangeResultJson(const ACardId, AAction, AStatus,
+  AMessage: string): string;
+var
+  LSB: TStringBuilder;
+begin
+  LSB := TStringBuilder.Create;
+  try
+    LSB.Append('{"cardId":"');
+    LSB.Append(JsonEscapeString(ACardId));
+    LSB.Append('","action":"');
+    LSB.Append(JsonEscapeString(AAction));
+    LSB.Append('","status":"');
+    LSB.Append(JsonEscapeString(AStatus));
+    LSB.Append('","message":"');
+    LSB.Append(JsonEscapeString(AMessage));
+    LSB.Append('"}');
+    Result := LSB.ToString;
+  finally
+    LSB.Free;
+  end;
+end;
+
+function TryParseFormChangeMessage(const AMessage: string;
+  out AAction: TFormChangeActionKind; out AForced: Boolean;
+  out ACardId: string): Boolean;
+begin
+  Result := False;
+  AAction := fcaUndo;
+  AForced := False;
+  ACardId := '';
+  if Copy(AMessage, 1, 8) = 'fc:undo:' then
+  begin
+    AAction := fcaUndo;
+    AForced := False;
+    ACardId := Copy(AMessage, 9, MaxInt);
+    Result := ACardId <> '';
+  end
+  else if Copy(AMessage, 1, 14) = 'fc:undo-force:' then
+  begin
+    AAction := fcaUndo;
+    AForced := True;
+    ACardId := Copy(AMessage, 15, MaxInt);
+    Result := ACardId <> '';
+  end
+  else if Copy(AMessage, 1, 8) = 'fc:redo:' then
+  begin
+    AAction := fcaRedo;
+    AForced := False;
+    ACardId := Copy(AMessage, 9, MaxInt);
+    Result := ACardId <> '';
+  end
+  else if Copy(AMessage, 1, 14) = 'fc:redo-force:' then
+  begin
+    AAction := fcaRedo;
+    AForced := True;
+    ACardId := Copy(AMessage, 15, MaxInt);
+    Result := ACardId <> '';
   end;
 end;
 

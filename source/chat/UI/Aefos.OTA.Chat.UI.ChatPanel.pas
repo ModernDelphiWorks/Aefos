@@ -286,6 +286,7 @@ type
     // workspace facade asks for consent; called ONCE by _OnHostMessage when the
     // user picks allow/deny, then cleared. nil = no consent pending.
     FPendingConsentResolve: TProc<TMCPConsentDecision>;
+    FOnFormChangesAction: TProc<string>;
     // ESP-002 Epic 4/4: settings deep-link. Built programmatically (not in the
     // DFM) so the header layout stays untouched; the click forwards to the
     // open-options helper wired by the composition root (ADR-211).
@@ -415,6 +416,7 @@ type
     procedure EnqueueScannerImage(const AImageId, ADataUri: string);
     procedure EnqueueFormChangesPayload(const APayloadJson: string);
     procedure EnqueueFormChangesImage(const AImageId, ADataUri: string);
+    procedure EnqueueFormChangesResult(const AResultJson: string);
     procedure EnqueueToolLinePayload(const APayloadJson: string);
     procedure RefreshOnboarding;
     // Reset the panel to a fresh IDLE session (empty welcome, footer "ready.",
@@ -477,6 +479,8 @@ type
     procedure CancelPermission;
     property OnOpenSettings: TProc read FOnOpenSettings write FOnOpenSettings;
     property OnOpenInspector: TProc read FOnOpenInspector write FOnOpenInspector;
+    property OnFormChangesAction: TProc<string>
+      read FOnFormChangesAction write FOnFormChangesAction;
     // ESP-002 Demand 2/3: CLI-path resolver (ResolveCLIBinary ladder, ADR-275)
     // and config-snapshot accessor injected by the composition root so the
     // panel can build a TOnboardingInput from live state without touching OTA.
@@ -2425,6 +2429,12 @@ begin
     end;
     Exit;
   end;
+  if AMessage.StartsWith('fc:') then
+  begin
+    if Assigned(FOnFormChangesAction) then
+      FOnFormChangesAction(AMessage);
+    Exit;
+  end;
   // Memory modal (🧠 click): load the global memory and open the modal prefilled.
   if AMessage = 'memory:open' then
   begin
@@ -3297,6 +3307,19 @@ begin
     begin
       _EnsureOutputVisible;
       FController.EnqueueFormChangesImage(AImageId, ADataUri);
+    end;
+  end);
+end;
+
+procedure TAefosChatPanel.EnqueueFormChangesResult(
+  const AResultJson: string);
+begin
+  _RunOnMainThread(procedure
+  begin
+    if _UseBrowser then
+    begin
+      _EnsureOutputVisible;
+      FController.EnqueueFormChangesResult(AResultJson);
     end;
   end);
 end;

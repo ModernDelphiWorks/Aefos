@@ -226,13 +226,18 @@ begin
   if not Assigned(BorlandIDEServices) then Exit;
   if not Supports(BorlandIDEServices, IOTAModuleServices, LServices) then Exit;
   AModule := LServices.FindModule(AUnitNameOrPath);
-  // Retry with `.pas` only for bare unit names. Dotted names like
+  // Retry with `.pas` then `.cpp` only for bare unit names. Dotted names like
   // "Aefos.MCP.AuditLog" have ExtractFileExt = ".AuditLog" (not ""), so check
   // for path separators instead of relying on ExtractFileExt = ''.
   if not Assigned(AModule)
     and (Pos('\', AUnitNameOrPath) = 0) and (Pos('/', AUnitNameOrPath) = 0)
-    and not SameText(ExtractFileExt(AUnitNameOrPath), '.pas') then
+    and not SameText(ExtractFileExt(AUnitNameOrPath), '.pas')
+    and not SameText(ExtractFileExt(AUnitNameOrPath), '.cpp') then
+  begin
     AModule := LServices.FindModule(AUnitNameOrPath + '.pas');
+    if not Assigned(AModule) then
+      AModule := LServices.FindModule(AUnitNameOrPath + '.cpp');
+  end;
   Result := Assigned(AModule);
 end;
 

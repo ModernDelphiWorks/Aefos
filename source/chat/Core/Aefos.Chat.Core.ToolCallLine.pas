@@ -94,10 +94,11 @@ begin
   if LBase = '' then
     LBase := Trim(AValue);
   LExt := ExtractFileExt(LBase);
-  if SameText(LExt, '.pas') or SameText(LExt, '.dfm') or
-     SameText(LExt, '.fmx') or SameText(LExt, '.dpr') or
-     SameText(LExt, '.dpk') or SameText(LExt, '.dproj') or
-     SameText(LExt, '.inc') then
+  if SameText(LExt, '.pas') or SameText(LExt, '.cpp') or
+     SameText(LExt, '.h') or SameText(LExt, '.hpp') or
+     SameText(LExt, '.dfm') or SameText(LExt, '.fmx') or
+     SameText(LExt, '.dpr') or SameText(LExt, '.dpk') or
+     SameText(LExt, '.dproj') or SameText(LExt, '.inc') then
     Result := ChangeFileExt(LBase, '')
   else
     Result := LBase;

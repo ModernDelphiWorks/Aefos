@@ -63,6 +63,7 @@ uses
   System.SysUtils,
   System.Classes,
   System.IOUtils,
+  Aefos.MCP.SourceLanguage,
   System.Generics.Collections,
   ToolsAPI,
   Aefos.MCP.OTA.FacadeShared,
@@ -150,7 +151,7 @@ begin
       if SameText(ExtractFileExt(LPlan.FullPath), '.dfm')
         or SameText(ExtractFileExt(LPlan.FullPath), '.fmx') then
         THarnessView.NotifyBeforeDesignMutation(
-          ChangeFileExt(LPlan.FullPath, '.pas'), nil);
+          SourceForDesignFile(LPlan.FullPath), nil);
       TFile.WriteAllText(LPlan.FullPath, AContent, TEncoding.UTF8);
       // Silent in-place reload: if the file is open, the tab live-updates and
       // the IDE never asks "file has been changed, reload?".

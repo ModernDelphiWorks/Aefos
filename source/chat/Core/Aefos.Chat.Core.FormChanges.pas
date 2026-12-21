@@ -96,18 +96,28 @@ type
     fcdsError
   );
 
+  TFormSourceFileSnapshot = record
+    FileName: string;
+    BeforeText: string;
+    AfterText: string;
+  end;
+
+  TFormSourceFileWrite = record
+    FileName: string;
+    Text: string;
+  end;
+
   TFormChangeSnapshot = record
     CardId: string;
     ModuleFileName: string;
-    PasBefore: string;
+    SourceFiles: TArray<TFormSourceFileSnapshot>;
     DfmBefore: string;
-    PasAfter: string;
     DfmAfter: string;
   end;
 
   TFormChangeDecision = record
     Status: TFormChangeDecisionStatus;
-    TargetPas: string;
+    TargetSourceFiles: TArray<TFormSourceFileWrite>;
     TargetDfm: string;
     ErrorMessage: string;
   end;
@@ -153,11 +163,13 @@ function BuildDfmLineDiff(const AOldText, ANewText: string;
 function JsonEscapeString(const AText: string): string;
 function NormalizeFormText(const AText: string): string;
 function DecideFormChangeAction(const AAction: TFormChangeActionKind;
-  const AForced: Boolean; const ACurrentPas, ACurrentDfm: string;
+  const AForced: Boolean; const ACurrentSources: TArray<string>;
+  const ACurrentDfm: string;
   const ASnapshot: TFormChangeSnapshot): TFormChangeDecision;
 function DecideFormChangeForCard(const AStore: TAefosFormChangeCardStore;
   const ACardId: string; const AAction: TFormChangeActionKind;
-  const AForced: Boolean; const ACurrentPas, ACurrentDfm: string;
+  const AForced: Boolean; const ACurrentSources: TArray<string>;
+  const ACurrentDfm: string;
   out ASnapshot: TFormChangeSnapshot): TFormChangeDecision;
 function BuildFormChangeResultJson(const ACardId, AAction, AStatus,
   AMessage: string): string;
@@ -1268,46 +1280,67 @@ begin
 end;
 
 function DecideFormChangeAction(const AAction: TFormChangeActionKind;
-  const AForced: Boolean; const ACurrentPas, ACurrentDfm: string;
+  const AForced: Boolean; const ACurrentSources: TArray<string>;
+  const ACurrentDfm: string;
   const ASnapshot: TFormChangeSnapshot): TFormChangeDecision;
 var
-  LExpectedPas, LExpectedDfm: string;
+  LExpectedDfm, LExpectedSrc: string;
+  LCount, LI: Integer;
 begin
   Result := Default(TFormChangeDecision);
-  if AAction = fcaUndo then
+  LCount := Length(ASnapshot.SourceFiles);
+
+  if not AForced then
   begin
-    LExpectedPas := ASnapshot.PasAfter;
-    LExpectedDfm := ASnapshot.DfmAfter;
-    Result.TargetPas := ASnapshot.PasBefore;
-    Result.TargetDfm := ASnapshot.DfmBefore;
-  end
-  else
-  begin
-    LExpectedPas := ASnapshot.PasBefore;
-    LExpectedDfm := ASnapshot.DfmBefore;
-    Result.TargetPas := ASnapshot.PasAfter;
-    Result.TargetDfm := ASnapshot.DfmAfter;
+    if AAction = fcaUndo then
+      LExpectedDfm := ASnapshot.DfmAfter
+    else
+      LExpectedDfm := ASnapshot.DfmBefore;
+    if NormalizeFormText(ACurrentDfm) <> NormalizeFormText(LExpectedDfm) then
+    begin
+      Result.Status := fcdsChanged;
+      Exit;
+    end;
+    if Length(ACurrentSources) <> LCount then
+    begin
+      Result.Status := fcdsChanged;
+      Exit;
+    end;
+    for LI := 0 to LCount - 1 do
+    begin
+      if AAction = fcaUndo then
+        LExpectedSrc := ASnapshot.SourceFiles[LI].AfterText
+      else
+        LExpectedSrc := ASnapshot.SourceFiles[LI].BeforeText;
+      if NormalizeFormText(ACurrentSources[LI]) <> NormalizeFormText(LExpectedSrc) then
+      begin
+        Result.Status := fcdsChanged;
+        Exit;
+      end;
+    end;
   end;
 
-  if (not AForced) and
-     ((NormalizeFormText(ACurrentPas) <> NormalizeFormText(LExpectedPas)) or
-      (NormalizeFormText(ACurrentDfm) <> NormalizeFormText(LExpectedDfm))) then
+  Result.Status := fcdsWrite;
+  SetLength(Result.TargetSourceFiles, LCount);
+  for LI := 0 to LCount - 1 do
   begin
-    Result.Status := fcdsChanged;
-    Result.TargetPas := '';
-    Result.TargetDfm := '';
-    Result.ErrorMessage := '';
-  end
-  else
-  begin
-    Result.Status := fcdsWrite;
-    Result.ErrorMessage := '';
+    Result.TargetSourceFiles[LI].FileName := ASnapshot.SourceFiles[LI].FileName;
+    if AAction = fcaUndo then
+      Result.TargetSourceFiles[LI].Text := ASnapshot.SourceFiles[LI].BeforeText
+    else
+      Result.TargetSourceFiles[LI].Text := ASnapshot.SourceFiles[LI].AfterText;
   end;
+  if AAction = fcaUndo then
+    Result.TargetDfm := ASnapshot.DfmBefore
+  else
+    Result.TargetDfm := ASnapshot.DfmAfter;
+  Result.ErrorMessage := '';
 end;
 
 function DecideFormChangeForCard(const AStore: TAefosFormChangeCardStore;
   const ACardId: string; const AAction: TFormChangeActionKind;
-  const AForced: Boolean; const ACurrentPas, ACurrentDfm: string;
+  const AForced: Boolean; const ACurrentSources: TArray<string>;
+  const ACurrentDfm: string;
   out ASnapshot: TFormChangeSnapshot): TFormChangeDecision;
 begin
   Result := Default(TFormChangeDecision);
@@ -1318,8 +1351,8 @@ begin
     Result.ErrorMessage := 'card-expired';
     Exit;
   end;
-  Result := DecideFormChangeAction(AAction, AForced, ACurrentPas, ACurrentDfm,
-    ASnapshot);
+  Result := DecideFormChangeAction(AAction, AForced, ACurrentSources,
+    ACurrentDfm, ASnapshot);
 end;
 
 function BuildFormChangeResultJson(const ACardId, AAction, AStatus,

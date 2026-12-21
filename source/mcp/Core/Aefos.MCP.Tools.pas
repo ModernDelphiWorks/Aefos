@@ -171,6 +171,7 @@ implementation
 
 uses
   System.SysUtils,
+  Aefos.MCP.SourceLanguage,
   Aefos.MCP.Tools.Common;
 
 function _MakeStringSchema(const ARequired: array of string;
@@ -1210,9 +1211,9 @@ begin
       'properties with SetComponentProperty/SetFormProperty, and wire events ' +
       'with AddEventHandler. Use SetDFMContent only for a deliberate bulk ' +
       '.dfm replace on an existing form.');
-  if (LExt = '.pas') and not FileExists(LFilePath) then
+  if IsUnitSourceFile(LFilePath) and not FileExists(LFilePath) then
     raise EMCPInvalidParams.Create(
-      'OverwriteFile refused for a .pas that does not exist yet (a phantom unit ' +
+      'OverwriteFile refused for a source unit (.pas/.cpp) that does not exist yet (a phantom unit ' +
       'the IDE never opened — every designer tool would then fail ' +
       'form-not-found). To create a NEW unit use AddUnit. To build UI on the ' +
       'form already OPEN in the Designer, use AddComponent + AddEventHandler so ' +

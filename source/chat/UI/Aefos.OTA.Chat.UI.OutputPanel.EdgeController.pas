@@ -125,6 +125,7 @@ type
     procedure EnqueueScannerImage(const AImageId, ADataUri: string);
     procedure EnqueueFormChanges(const APayloadJson: string);
     procedure EnqueueFormChangesImage(const AImageId, ADataUri: string);
+    procedure EnqueueFormChangesResult(const AResultJson: string);
     procedure EnqueueToolLine(const APayloadJson: string);
     procedure EnqueueClear;
     procedure EnqueueFooter(const AText: string; const AIsError: Boolean);
@@ -624,6 +625,12 @@ procedure TOutputPanelEdgeController.EnqueueFormChangesImage(const AImageId,
   ADataUri: string);
 begin
   FQueue.Enqueue(TRenderProtocol.FormChangesImageScript(AImageId, ADataUri));
+end;
+
+procedure TOutputPanelEdgeController.EnqueueFormChangesResult(
+  const AResultJson: string);
+begin
+  FQueue.Enqueue(TRenderProtocol.FormChangesResultScript(AResultJson));
 end;
 
 procedure TOutputPanelEdgeController.EnqueueToolLine(

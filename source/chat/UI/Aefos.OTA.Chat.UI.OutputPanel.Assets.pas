@@ -834,6 +834,23 @@ const
     '.fc pre span { display: block; padding: 0 8px; }' + sLineBreak +
     '.fc pre .m { background: rgba(var(--ds-danger-rgb), 0.18); }' + sLineBreak +
     '.fc pre .a { background: rgba(var(--ds-success-rgb), 0.18); }' + sLineBreak +
+    '.fc-warn { padding: 8px 14px; font-size: 12.5px; color: var(--ds-warn);' + sLineBreak +
+    '  background: rgba(var(--ds-warn-rgb), 0.10);' + sLineBreak +
+    '  border-top: 1px solid rgba(var(--ds-warn-rgb), 0.30);' + sLineBreak +
+    '  display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }' + sLineBreak +
+    '.fc-warn-msg { flex: 1 1 100%; }' + sLineBreak +
+    '.fc-warn button, .fc-foot button { font: inherit; color: var(--ds-fg); background: none;' + sLineBreak +
+    '  border: 1px solid var(--ds-border); border-radius: 8px; min-height: 32px;' + sLineBreak +
+    '  padding: 4px 12px; font-size: 12.5px; cursor: pointer; }' + sLineBreak +
+    '.fc-warn button:hover, .fc-foot button:hover { border-color: var(--ds-blue); }' + sLineBreak +
+    '.fc-warn button.fc-warn-force { border-color: var(--ds-warn); color: var(--ds-warn); }' + sLineBreak +
+    '.fc-foot button:disabled { opacity: 0.55; cursor: default; }' + sLineBreak +
+    '.fc-warn button:focus-visible, .fc-foot button:focus-visible {' + sLineBreak +
+    '  outline: 2px solid var(--ds-blue); outline-offset: 2px; }' + sLineBreak +
+    '.fc-foot { display: flex; align-items: center; gap: 8px; padding: 8px 14px 12px;' + sLineBreak +
+    '  border-top: 1px solid var(--ds-border); }' + sLineBreak +
+    '.fc-foot-status { font-size: 12px; color: var(--ds-secondary); margin-left: auto; }' + sLineBreak +
+    '.fc-foot-status.err { color: var(--ds-danger); }' + sLineBreak +
     '@media (max-width: 460px) { .fc-list li button { grid-template-columns: minmax(0, 1fr); gap: 2px; } }' + sLineBreak +
     '@media (prefers-reduced-motion: reduce) { .fc * { transition: none !important; animation: none !important; } }' + sLineBreak +
     (* ---- Tool-call lines (one compact line per MCP tool call) ---- *)
@@ -4682,9 +4699,44 @@ const
     '      var truncNote = p.diffTruncated ? ''<span class="fc-more">(truncated at 400 lines)</span>'' : "";' + sLineBreak +
     '      diffHtml = ''<details><summary>Show .dfm lines</summary><pre>'' + lines + truncNote + ''</pre></details>'';' + sLineBreak +
     '    }' + sLineBreak +
+    '    var cardId = String(p.cardId || p.id || "");' + sLineBreak +
+    '    var footHtml = ''<div class="fc-warn" style="display:none"><span class="fc-warn-msg"></span>'' +' + sLineBreak +
+    '      ''<button type="button" class="fc-warn-force"></button>'' +' + sLineBreak +
+    '      ''<button type="button" class="fc-warn-cancel">Cancel</button></div>'' +' + sLineBreak +
+    '      ''<div class="fc-foot"><button type="button" class="fc-undo-btn">Undo</button>'' +' + sLineBreak +
+    '      ''<span class="fc-foot-status"></span></div>'';' + sLineBreak +
     '    el.className = "fc";' + sLineBreak +
+    '    el.setAttribute("data-card-id", cardId);' + sLineBreak +
+    '    el.setAttribute("data-fc-mode", "undo");' + sLineBreak +
     '    el.innerHTML = ''<div class="fc-head"><b>'' + _fcEsc(p.title || "Form") + ''</b>'' +' + sLineBreak +
-    '      ''<span>'' + _fcEsc(cntText) + ''</span></div>'' + stageHtml + listHtml + moreHtml + diffHtml;' + sLineBreak +
+    '      ''<span>'' + _fcEsc(cntText) + ''</span></div>'' + stageHtml + listHtml + moreHtml + diffHtml + footHtml;' + sLineBreak +
+    '    var undoBtn = el.querySelector(".fc-undo-btn");' + sLineBreak +
+    '    var forceBtn = el.querySelector(".fc-warn-force");' + sLineBreak +
+    '    var cancelBtn = el.querySelector(".fc-warn-cancel");' + sLineBreak +
+    '    var warnBox = el.querySelector(".fc-warn");' + sLineBreak +
+    '    var stBox = el.querySelector(".fc-foot-status");' + sLineBreak +
+    '    if (undoBtn) undoBtn.addEventListener("click", function(){' + sLineBreak +
+    '      try{' + sLineBreak +
+    '        var mode = el.getAttribute("data-fc-mode") || "undo";' + sLineBreak +
+    '        if (warnBox) warnBox.style.display = "none";' + sLineBreak +
+    '        if (stBox){ stBox.className = "fc-foot-status"; stBox.textContent = ""; }' + sLineBreak +
+    '        undoBtn.disabled = true;' + sLineBreak +
+    '        if (window.chrome && window.chrome.webview)' + sLineBreak +
+    '          window.chrome.webview.postMessage("fc:" + mode + ":" + cardId);' + sLineBreak +
+    '      }catch(e){ _fcErr(e); }' + sLineBreak +
+    '    });' + sLineBreak +
+    '    if (forceBtn) forceBtn.addEventListener("click", function(){' + sLineBreak +
+    '      try{' + sLineBreak +
+    '        var mode = el.getAttribute("data-fc-mode") || "undo";' + sLineBreak +
+    '        if (warnBox) warnBox.style.display = "none";' + sLineBreak +
+    '        if (undoBtn) undoBtn.disabled = true;' + sLineBreak +
+    '        if (window.chrome && window.chrome.webview)' + sLineBreak +
+    '          window.chrome.webview.postMessage("fc:" + mode + "-force:" + cardId);' + sLineBreak +
+    '      }catch(e){ _fcErr(e); }' + sLineBreak +
+    '    });' + sLineBreak +
+    '    if (cancelBtn) cancelBtn.addEventListener("click", function(){' + sLineBreak +
+    '      try{ if (warnBox) warnBox.style.display = "none"; }catch(e){ _fcErr(e); }' + sLineBreak +
+    '    });' + sLineBreak +
     '    var selIdx = -1;' + sLineBreak +
     '    var btns = el.querySelectorAll(".fc-list li button");' + sLineBreak +
     '    for (var i = 0; i < btns.length; i++){' + sLineBreak +
@@ -4835,6 +4887,48 @@ const
     '      }).observe(el); } catch(e){} }' + sLineBreak +
     '    }' + sLineBreak +
     '      try { window.scrollTo(0, document.body.scrollHeight); } catch(e){}' + sLineBreak +
+    '    }catch(e){ _fcErr(e); }' + sLineBreak +
+    '  };' + sLineBreak +
+    '  window.dsFormChangesResult = function(json){' + sLineBreak +
+    '    try{' + sLineBreak +
+    '      var r = (typeof json === "string") ? JSON.parse(json) : json;' + sLineBreak +
+    '      if (!r || !r.cardId) return;' + sLineBreak +
+    '      var el = document.querySelector(''.fc[data-card-id="'' + String(r.cardId).replace(/"/g, ''\\"'') + ''"]'');' + sLineBreak +
+    '      if (!el) return;' + sLineBreak +
+    '      var undoBtn = el.querySelector(".fc-undo-btn");' + sLineBreak +
+    '      var stEl = el.querySelector(".fc-foot-status");' + sLineBreak +
+    '      var warnEl = el.querySelector(".fc-warn");' + sLineBreak +
+    '      var warnMsg = el.querySelector(".fc-warn-msg");' + sLineBreak +
+    '      var forceBtn = el.querySelector(".fc-warn-force");' + sLineBreak +
+    '      if (undoBtn) undoBtn.disabled = false;' + sLineBreak +
+    '      var act = (r.action === "redo") ? "redo" : "undo";' + sLineBreak +
+    '      if (r.status === "done"){' + sLineBreak +
+    '        if (warnEl) warnEl.style.display = "none";' + sLineBreak +
+    '        var nextMode = (act === "undo") ? "redo" : "undo";' + sLineBreak +
+    '        el.setAttribute("data-fc-mode", nextMode);' + sLineBreak +
+    '        if (undoBtn) undoBtn.textContent = (nextMode === "redo") ? "Redo" : "Undo";' + sLineBreak +
+    '        if (stEl){' + sLineBreak +
+    '          stEl.className = "fc-foot-status";' + sLineBreak +
+    '          stEl.textContent = (act === "undo") ? "Undone" : "Redone";' + sLineBreak +
+    '        }' + sLineBreak +
+    '      } else if (r.status === "changed"){' + sLineBreak +
+    '        if (warnEl) warnEl.style.display = "";' + sLineBreak +
+    '        if (warnMsg){' + sLineBreak +
+    '          warnMsg.textContent = (act === "undo")' + sLineBreak +
+    '            ? "This form changed after these edits. Undo will discard those changes too."' + sLineBreak +
+    '            : "This form changed after these edits. Redo will discard those changes too.";' + sLineBreak +
+    '        }' + sLineBreak +
+    '        if (forceBtn){' + sLineBreak +
+    '          forceBtn.textContent = (act === "undo") ? "Undo anyway" : "Redo anyway";' + sLineBreak +
+    '        }' + sLineBreak +
+    '        if (stEl){ stEl.className = "fc-foot-status"; stEl.textContent = ""; }' + sLineBreak +
+    '      } else {' + sLineBreak +
+    '        if (warnEl) warnEl.style.display = "none";' + sLineBreak +
+    '        if (stEl){' + sLineBreak +
+    '          stEl.className = "fc-foot-status err";' + sLineBreak +
+    '          stEl.textContent = r.message || "Failed";' + sLineBreak +
+    '        }' + sLineBreak +
+    '      }' + sLineBreak +
     '    }catch(e){ _fcErr(e); }' + sLineBreak +
     '  };' + sLineBreak +
     '})();' + sLineBreak +

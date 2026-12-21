@@ -34,7 +34,8 @@ uses
   Aefos.MCP.Server,
   Aefos.MCP.Manual,
   Aefos.MCP.Skills,
-  Aefos.MCP.Tools.Skills;
+  Aefos.MCP.Tools.Skills,
+  Aefos.MCP.OTA.ReviewGate;
 
 var
   GTempCounter: Integer = 0;
@@ -1866,6 +1867,202 @@ begin
     (Pos('aefos-mcp', LInstr) > 0) and (Pos('references/tools.md', LInstr) > 0));
 end;
 
+function _IsKnownNonToolBacktickToken(const AToken: string): Boolean;
+begin
+  Result :=
+    SameText(AToken, 'FormCreate') or
+    SameText(AToken, 'Parent') or
+    SameText(AToken, 'Body') or
+    SameText(AToken, 'UnitName') or
+    SameText(AToken, 'Align') or
+    SameText(AToken, 'Caption') or
+    SameText(AToken, 'Fill') or
+    SameText(AToken, 'Stroke') or
+    SameText(AToken, 'Text') or
+    SameText(AToken, 'Visible') or
+    SameText(AToken, 'Delphi.Personality');
+end;
+
+function _LooksLikeToolName(const AToken: string): Boolean;
+var
+  LI: Integer;
+begin
+  Result := False;
+  if (AToken = '') or not CharInSet(AToken[1], ['A'..'Z']) then
+    Exit;
+  if (Pos('.', AToken) > 0) or (Pos('/', AToken) > 0) or
+     (Pos('-', AToken) > 0) or (Pos('_', AToken) > 0) or
+     (Pos(' ', AToken) > 0) or (Pos('*', AToken) > 0) or
+     (Pos(':', AToken) > 0) or (Pos('#', AToken) > 0) then
+    Exit;
+  for LI := 2 to Length(AToken) do
+    if not CharInSet(AToken[LI], ['A'..'Z', 'a'..'z', '0'..'9']) then
+      Exit;
+  Result := not _IsKnownNonToolBacktickToken(AToken);
+end;
+
+function _IsKnownRegisteredToolName(const AName: string): Boolean;
+const
+  CKnownTools: array[0..45] of string = (
+    'ListSkills', 'ReadSkill',
+    'ReadUnit', 'EditUnit', 'ApplyTextEdits', 'AddUnit', 'RunBuild',
+    'GetBuildStatus', 'GetCompilerErrors',
+    'CreateNewUnit', 'AddToUses', 'RemoveFromUses', 'GetUnitUses',
+    'OpenUnitInEditor', 'CreateNewProject', 'CreateProjectVCL',
+    'CreateProjectFMX',
+    'ReplaceInEditor', 'SetEditorFullContent', 'InsertCodeAtCursor',
+    'SaveActiveFile', 'SaveAllFiles', 'UndoEditor', 'GetOpenEditorFiles',
+    'GetEditorFullContent',
+    'AddComponent', 'RemoveComponent', 'SetComponentProperty',
+    'SetFormProperty', 'SetDFMContent', 'ListFormComponents',
+    'CaptureForm', 'AddEventHandler', 'OpenFormDesigner',
+    'OpenDFMTextEditor',
+    'InsertMethod', 'GetSymbolsInUnit', 'GetClassMembers',
+    'GetMethodBody', 'GetInheritanceChain',
+    'RunProject', 'RunWithoutDebugger', 'StopProject', 'StopRunningApp',
+    'GetReviewFeedback', 'GetPendingReviews'
+  );
+var
+  LItem: string;
+begin
+  Result := False;
+  for LItem in CKnownTools do
+    if SameText(LItem, AName) then
+      Exit(True);
+end;
+
+// ---------------------------------------------------------------------------
+// Rule 19: Field guide SKILL.md contains every section, stays under 150 lines,
+//          and every backticked tool name is a real registered tool.
+// ---------------------------------------------------------------------------
+procedure Rule19_SkillFieldGuideSectionsLengthAndToolNames(const ACheck: TCheckProc);
+var
+  LTools: TArray<TMCPToolDescriptor>;
+  LSkill, LToken: string;
+  LLines: TArray<string>;
+  LStart, LEnd, LI: Integer;
+  LAllToolsValid: Boolean;
+  LServer: TMCPServer;
+  LServerIntf: IMCPServer;
+  LListFrame: string;
+  LParsed, LResultVal, LToolsVal: TJSONValue;
+  LToolsArr: TJSONArray;
+  LFoundReadSkill: Boolean;
+begin
+  Writeln('-- Rule 19: Skill field guide sections, < 150 lines, valid tool names --');
+  SetLength(LTools, 0);
+  LSkill := TMCPManual.RenderSkillMarkdown(LTools, '1.0.0-test');
+  LLines := LSkill.Split([#10]);
+
+  ACheck('Rule 19 SKILL.md stays strictly under 150 lines',
+    (Length(LLines) > 0) and (Length(LLines) < 150));
+
+  ACheck('Rule 19 SKILL.md contains all required field-guide sections',
+    (Pos('## Operating Rules', LSkill) > 0) and
+    (Pos('## Task Recipes', LSkill) > 0) and
+    (Pos('## Pending Review', LSkill) > 0) and
+    (Pos('## C++Builder Projects', LSkill) > 0) and
+    (Pos('## Unsaved Projects', LSkill) > 0) and
+    (Pos('## Unexpected State Changes', LSkill) > 0) and
+    (Pos('## Reason Codes', LSkill) > 0) and
+    (Pos('## Supporting Tool Catalogue', LSkill) > 0));
+
+  // Verify reachable server registration for ReadSkill via TMCPServer tools/list.
+  // Note: the full IMCPWorkspaceFacade tool registrars and OTA-only tools
+  // (GetReviewFeedback/GetPendingReviews in Aefos.OTA.IDE.GutterReview) are not
+  // reachable from this headless pure-logic suite without a full facade + OTA host.
+  LServer := _CreateTestServer;
+  LServerIntf := LServer;
+  try
+    RegisterSkillsTools(LServerIntf);
+    LListFrame := LServer.DispatchInspectorFrame(
+      '{"jsonrpc":"2.0","id":99,"method":"tools/list","params":{}}');
+    LParsed := TJSONObject.ParseJSONValue(LListFrame);
+    LFoundReadSkill := False;
+    try
+      if LParsed is TJSONObject then
+      begin
+        LResultVal := TJSONObject(LParsed).GetValue('result');
+        if LResultVal is TJSONObject then
+        begin
+          LToolsVal := TJSONObject(LResultVal).GetValue('tools');
+          if LToolsVal is TJSONArray then
+          begin
+            LToolsArr := TJSONArray(LToolsVal);
+            for LI := 0 to LToolsArr.Count - 1 do
+              if (LToolsArr.Items[LI] is TJSONObject) and
+                 (TJSONObject(LToolsArr.Items[LI]).GetValue('name') is TJSONString) and
+                 SameText(TJSONString(TJSONObject(LToolsArr.Items[LI]).GetValue('name')).Value, 'ReadSkill') then
+                LFoundReadSkill := True;
+          end;
+        end;
+      end;
+      ACheck('Rule 19 reachable tools/list contains ReadSkill', LFoundReadSkill);
+    finally
+      LParsed.Free;
+    end;
+  finally
+    LServerIntf := nil;
+  end;
+
+  LAllToolsValid := True;
+  LI := 1;
+  while LI <= Length(LSkill) do
+  begin
+    if LSkill[LI] = '`' then
+    begin
+      LStart := LI + 1;
+      LEnd := Pos('`', LSkill, LStart);
+      if LEnd > 0 then
+      begin
+        LToken := Copy(LSkill, LStart, LEnd - LStart);
+        if _LooksLikeToolName(LToken) and (not _IsKnownRegisteredToolName(LToken)) then
+          LAllToolsValid := False;
+        LI := LEnd + 1;
+        Continue;
+      end;
+    end;
+    Inc(LI);
+  end;
+  ACheck('Rule 19 every backticked tool name in SKILL.md is a known registered tool',
+    LAllToolsValid);
+end;
+
+// ---------------------------------------------------------------------------
+// Rule 20: Form-card Undo/Redo feedback line formatter & TReviewGate seam.
+// ---------------------------------------------------------------------------
+procedure Rule20_CardFeedbackLinePureFormatterAndSeam(const ACheck: TCheckProc);
+var
+  LPushed: string;
+begin
+  Writeln('-- Rule 20: Card feedback line pure formatter and TReviewGate seam --');
+  ACheck('Rule 20 FormatCardFeedbackLine formats undone line',
+    TReviewGate.FormatCardFeedbackLine('C:\Proj\MainForm.pas', True) =
+    '[undone] C:\Proj\MainForm.pas - the user undid the form changes of this turn from the chat card');
+  ACheck('Rule 20 FormatCardFeedbackLine formats redone line',
+    TReviewGate.FormatCardFeedbackLine('C:\Proj\MainForm.pas', False) =
+    '[redone] C:\Proj\MainForm.pas - the user redid the form changes of this turn from the chat card');
+
+  // Nil-safe before registration.
+  TReviewGate.SetReviewFeedbackPush(nil);
+  TReviewGate.PushReviewFeedback('[undone] C:\Proj\MainForm.pas - test');
+
+  LPushed := '';
+  TReviewGate.SetReviewFeedbackPush(
+    procedure(ALine: string)
+    begin
+      LPushed := ALine;
+    end);
+  try
+    TReviewGate.PushReviewFeedback(
+      TReviewGate.FormatCardFeedbackLine('C:\Proj\MainForm.pas', True));
+    ACheck('Rule 20 PushReviewFeedback forwards formatted line to registered handler',
+      LPushed = '[undone] C:\Proj\MainForm.pas - the user undid the form changes of this turn from the chat card');
+  finally
+    TReviewGate.SetReviewFeedbackPush(nil);
+  end;
+end;
+
 procedure RunSkillsCatalogueTests(const ACheck: TCheckProc);
 begin
   Rule1_ListReturnsMetadataAndNeverReadsHugeBody(ACheck);
@@ -1886,6 +2083,8 @@ begin
   Rule16_ServerOwnedSupportingCatalogueMatchesLiveRegistry(ACheck);
   Rule17_ServerOwnedIntegrityAndNoManifestOrLedger(ACheck);
   Rule18_BriefingNamesSkillToolsFirstAndStaysUnder4KB(ACheck);
+  Rule19_SkillFieldGuideSectionsLengthAndToolNames(ACheck);
+  Rule20_CardFeedbackLinePureFormatterAndSeam(ACheck);
 end;
 
 end.

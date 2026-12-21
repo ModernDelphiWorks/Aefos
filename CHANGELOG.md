@@ -10,6 +10,8 @@ Dates are in `YYYY-MM-DD`.
 
 ### Added
 
+- `aefos-mcp` skill field guide (`Aefos.MCP.Manual.RenderSkillMarkdown`): shortened the 5 operating rules and added task recipes, pending-review semantics, C++Builder support/Delphi-only table, unsaved-project behavior, `GetReviewFeedback` guidance, and a reason-codes reference table (under 150 lines).
+- Form-changes card Undo/Redo feedback (`Aefos.MCP.OTA.ReviewGate`, `Aefos.OTA.IDE.GutterReview`, `Aefos.OTA.Chat.Adapter.FormChanges`): queue `[undone]` / `[redone]` feedback lines into `GReviewFeedback` via `TReviewGate.PushReviewFeedback` / `FormatCardFeedbackLine` when `HandleAction` completes with `'done'`.
 - C++Builder phase 2 (`Aefos.MCP.CppSource`, `AddEventHandler`): wire C++ form event handlers via the live designer and splice requested C++ bodies into `.cpp` through the change-review flow.
 - C++Builder phase 1 foundation (`Aefos.MCP.SourceLanguage`): resolve and enumerate `.cpp`/`.h`/`.hpp` modules alongside `.pas`, and round-trip C++ form + header snapshots in the form-changes card.
 - FMX form offscreen PNG capture in `TFacadeShared.TryCaptureFormPng` (used by the form-changes card and `CaptureForm`), via `Aefos.MCP.OTA.FmxFormCapture`.

@@ -6369,22 +6369,64 @@ var
 begin
   Writeln('-- Test_ToolCallLine --');
 
-  // Target summaries
+  // Target summaries (using real MCP InputSchema argument names)
+  Check('target: SetComponentProperty -> lblEmail.FocusControl = edtEmail',
+    SummarizeToolTarget('SetComponentProperty',
+      '{"UnitName":"Unit5","CompName":"lblEmail","Prop":"FocusControl","Value":"edtEmail"}') =
+      'lblEmail.FocusControl = edtEmail');
+  Check('target: SetComponentProperty -> value cut <= 60',
+    (Length(SummarizeToolTarget('SetComponentProperty',
+      '{"UnitName":"Unit5","CompName":"lblEmail","Prop":"Caption","Value":"' +
+      StringOfChar('x', 80) + '"}')) = TOOL_LINE_TARGET_MAX) and
+    EndsText('...', SummarizeToolTarget('SetComponentProperty',
+      '{"UnitName":"Unit5","CompName":"lblEmail","Prop":"Caption","Value":"' +
+      StringOfChar('x', 80) + '"}')));
   Check('target: AddComponent -> TEdit -> edtEmail',
     SummarizeToolTarget('AddComponent',
-      '{"unit_name":"Unit5.pas","component_class":"TEdit","component_name":"edtEmail"}') =
+      '{"UnitName":"Unit5","ComponentClass":"TEdit","ComponentName":"edtEmail","Parent":"Form5"}') =
       'TEdit ' + #$2192 + ' edtEmail');
-  Check('target: SetComponentProperty -> Unit5 · edtEmail.TextHint',
-    SummarizeToolTarget('SetComponentProperty',
-      '{"unit_name":"C:\\proj\\Unit5.pas","component_name":"edtEmail","property_name":"TextHint"}') =
-      'Unit5 ' + #$00B7 + ' edtEmail.TextHint');
-  Check('target: file tool -> basename',
-    SummarizeToolTarget('ReadUnit', '{"unit_path":"D:\\src\\MainForm.pas"}') =
-      'MainForm.pas');
-  Check('target: unknown args -> empty or <= 60',
+  Check('target: AddComponent without name -> TEdit',
+    SummarizeToolTarget('AddComponent',
+      '{"UnitName":"Unit5","ComponentClass":"TEdit","Parent":"Form5"}') =
+      'TEdit');
+  Check('target: RemoveComponent -> edtEmail',
+    SummarizeToolTarget('RemoveComponent',
+      '{"UnitName":"Unit5","ComponentName":"edtEmail"}') =
+      'edtEmail');
+  Check('target: AddEventHandler -> btnCancelar.OnClick',
+    SummarizeToolTarget('AddEventHandler',
+      '{"UnitName":"Unit5","ComponentName":"btnCancelar","EventName":"OnClick","HandlerName":"","Body":""}') =
+      'btnCancelar.OnClick');
+  Check('target: SetFormProperty -> Form.Caption = Login',
+    SummarizeToolTarget('SetFormProperty',
+      '{"UnitName":"Unit5","Prop":"Caption","Value":"Login"}') =
+      'Form.Caption = Login');
+  Check('target: OpenFormDesigner / OpenUnitInEditor -> unit',
+    (SummarizeToolTarget('OpenFormDesigner', '{"UnitName":"Unit5"}') = 'Unit5') and
+    (SummarizeToolTarget('OpenUnitInEditor', '{"UnitName":"Unit5"}') = 'Unit5'));
+  Check('target: file tools -> basename only',
+    (SummarizeToolTarget('ReadUnit', '{"unit_path":"D:\\src\\MainForm.pas"}') = 'MainForm.pas') and
+    (SummarizeToolTarget('OverwriteFile', '{"file_path":"D:\\src\\Config.json","content":"{}"}') = 'Config.json') and
+    (SummarizeToolTarget('AddUnitToProject', '{"FilePath":"D:\\src\\Helpers.pas"}') = 'Helpers.pas') and
+    (SummarizeToolTarget('GetFileDiff', '{"filePath":"D:\\src\\Unit1.pas"}') = 'Unit1.pas') and
+    (SummarizeToolTarget('SetActiveProject', '{"ProjectPath":"D:\\proj\\App.dproj"}') = 'App.dproj'));
+  Check('target: code tools -> Unit5 · <method/unit>',
+    (SummarizeToolTarget('InsertMethod',
+      '{"UnitName":"Unit5","ClassName":"TForm5","Signature":"procedure DoSave;"}') =
+      'Unit5 ' + #$00B7 + ' procedure DoSave;') and
+    (SummarizeToolTarget('AddToUses',
+      '{"TargetUnit":"Unit5","UnitToAdd":"System.JSON","Section":"implementation"}') =
+      'Unit5 ' + #$00B7 + ' System.JSON') and
+    (SummarizeToolTarget('EditUnit',
+      '{"unit_path":"D:\\src\\Unit5.pas","old_text":"a","new_text":"b","base_hash":"h"}') =
+      'Unit5'));
+  Check('target: unknown tool generic fallback',
     (SummarizeToolTarget('CustomTool', '{}') = '') and
     (Length(SummarizeToolTarget('CustomTool',
-      '{"path":"' + StringOfChar('a', 120) + '.pas"}')) <= TOOL_LINE_TARGET_MAX));
+      '{"path":"' + StringOfChar('a', 120) + '.pas"}')) <= TOOL_LINE_TARGET_MAX) and
+    (SummarizeToolTarget('CustomTool',
+      '{"unit_name":"C:\\proj\\Unit5.pas","component_name":"edtEmail","property_name":"TextHint"}') =
+      'Unit5 ' + #$00B7 + ' edtEmail.TextHint'));
 
   // Outcome kinds and labels
   Check('kind/label: ok',

@@ -48,7 +48,8 @@ resources too.** Refused static or template resource reads return `-32002`
 
 - Chat Panel: **One line per MCP tool call** (`TMCPServer.SetToolCallObserver`,
   `Aefos.Chat.Core.ToolCallLine`, `window.dsToolLine`) showing live status,
-  short target, duration, plain-English error reason (agent vs tool), and
+  short target (mapped from each tool's real `InputSchema` parameter names),
+  duration, plain-English error reason (agent vs tool), and
   expandable Sent/Returned details with zero token cost to the agent.
 
 - Chat Panel: **Form changes card (stage 1)** (`Aefos.Chat.Core.FormChanges`,

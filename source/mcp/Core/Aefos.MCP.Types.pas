@@ -319,6 +319,34 @@ type
     AResultJson: string; const AFailed: Boolean);
   {$ENDIF}
 
+  // Outcome classification for TMCPToolCallObserver (chat tool-call lines).
+  // Distinguishes agent errors (bad-params, wrong-view, unknown-tool) from
+  // user consent (denied) and tool failures (tool-error, tool-reported-error).
+  TMCPToolCallOutcome = (
+    tcoOk,
+    tcoBadParams,
+    tcoWrongView,
+    tcoUnknownTool,
+    tcoDenied,
+    tcoToolError,
+    tcoToolReportedError
+  );
+
+  // Per-call lifecycle observer for TMCPServer. Called on start (AStarted=True)
+  // and on end (AStarted=False). Wrapped in try/except by the server; must
+  // never alter the MCP response.
+  {$IFDEF FPC}
+  TMCPToolCallObserver = procedure(const ACallId: string;
+    const AStarted: Boolean; const AToolName, AArgumentsJson: string;
+    const AOutcome: TMCPToolCallOutcome; const ADurationMs: Int64;
+    const AReturnedText: string) of object;
+  {$ELSE}
+  TMCPToolCallObserver = reference to procedure(const ACallId: string;
+    const AStarted: Boolean; const AToolName, AArgumentsJson: string;
+    const AOutcome: TMCPToolCallOutcome; const ADurationMs: Int64;
+    const AReturnedText: string);
+  {$ENDIF}
+
   // Thin façade so the four read-only tools stay independent of OTA imports.
   // The real implementation lives next to Register.pas; tests inject a mock.
   TMCPActiveProjectInfo = record

@@ -157,7 +157,7 @@ begin
         if Ord(LCh) < 32 then
           LSB.Append('\u' + IntToHex(Ord(LCh), 4))
         else
-          LSB.Append(LCh);
+          LSB.Append(string(LCh));
       end;
     end;
     Result := LSB.ToString;
@@ -621,14 +621,24 @@ end;
 function _SplitNormalizedLines(const AText: string): TArray<string>;
 var
   LNorm: string;
-  LCount: Integer;
+  LCount, LStart, LIdx: Integer;
 begin
   if AText = '' then
     Exit(nil);
   LNorm := StringReplace(AText, #13#10, #10, [rfReplaceAll]);
   LNorm := StringReplace(LNorm, #13, #10, [rfReplaceAll]);
-  Result := LNorm.Split([#10]);
-  LCount := Length(Result);
+  // A plain loop, not string.Split: FPC 3.2.2 has no string helper here.
+  SetLength(Result, 0);
+  LCount := 0;
+  LStart := 1;
+  for LIdx := 1 to Length(LNorm) + 1 do
+    if (LIdx > Length(LNorm)) or (LNorm[LIdx] = #10) then
+    begin
+      SetLength(Result, LCount + 1);
+      Result[LCount] := Copy(LNorm, LStart, LIdx - LStart);
+      Inc(LCount);
+      LStart := LIdx + 1;
+    end;
   if (LCount > 0) and (Result[LCount - 1] = '') then
     SetLength(Result, LCount - 1);
 end;

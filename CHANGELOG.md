@@ -10,6 +10,7 @@ Dates are in `YYYY-MM-DD`.
 
 ### Added
 
+- C++Builder phase 3 (`Aefos.MCP.CppSource`, `CodeInsightWriteService`, `UsesWriteService`, `CodeIntelReadService`): support C++ `.h`/`.cpp` units in `InsertMethod` (two-file review + rollback), `GetUnitUses`/`AddToUses`/`RemoveFromUses` (`#include` management with `required-include` guard), and `GetSymbolsInUnit`/`GetClassMembers`/`GetMethodBody`/`GetInheritanceChain`.
 - `aefos-mcp` skill field guide (`Aefos.MCP.Manual.RenderSkillMarkdown`): shortened the 5 operating rules and added task recipes, pending-review semantics, C++Builder support/Delphi-only table, unsaved-project behavior, `GetReviewFeedback` guidance, and a reason-codes reference table (under 150 lines).
 - Form-changes card Undo/Redo feedback (`Aefos.MCP.OTA.ReviewGate`, `Aefos.OTA.IDE.GutterReview`, `Aefos.OTA.Chat.Adapter.FormChanges`): queue `[undone]` / `[redone]` feedback lines into `GReviewFeedback` via `TReviewGate.PushReviewFeedback` / `FormatCardFeedbackLine` when `HandleAction` completes with `'done'`.
 - C++Builder phase 2 (`Aefos.MCP.CppSource`, `AddEventHandler`): wire C++ form event handlers via the live designer and splice requested C++ bodies into `.cpp` through the change-review flow.

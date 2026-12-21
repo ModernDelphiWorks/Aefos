@@ -52,6 +52,8 @@ uses
   System.Generics.Collections,
   ToolsAPI,
   Aefos.MCP.PasParser,
+  Aefos.MCP.SourceLanguage,
+  Aefos.MCP.CppSource,
   Aefos.MCP.OTA.FacadeShared,
   Aefos.MCP.OTA.ReviewGate;
 
@@ -73,40 +75,85 @@ type
 function TMCPCodeIntelReadService.GetSymbolsInUnit(const AUnitName: string;
   out ASymbols: TArray<TMCPRecordUnitSymbol>): Boolean;
 var
-  LFilePath, LSource: string;
+  LFilePath, LSource, LReqExt, LTargetPath: string;
   LTokens: TArray<TPasToken>;
   LRefs: TArray<TPasSymbolRef>;
+  LCppRefs: TArray<TCppSymbolRef>;
+  LComp: TArray<string>;
   LFor: Integer;
+  LIsCpp: Boolean;
 begin
   ASymbols := [];
   Result := False;
   LFilePath := '';
+  LSource := '';
+  LIsCpp := False;
+  LReqExt := LowerCase(ExtractFileExt(Trim(AUnitName)));
   try
     TThread.Synchronize(nil, procedure
+    var
+      LSrcEd: IOTASourceEditor;
+      LLive: string;
     begin
       LFilePath := TFacadeShared.FindUnitPath(AUnitName);
+      if LFilePath = '' then Exit;
+      LIsCpp := LanguageOfFile(LFilePath) = slCpp;
+      if LIsCpp then
+      begin
+        if (LReqExt <> '.cpp') and (LReqExt <> '.cc') and (LReqExt <> '.cxx') then
+        begin
+          LComp := CompanionSourceFiles(LFilePath);
+          if (Length(LComp) >= 2) and TFile.Exists(LComp[1]) then
+            LTargetPath := LComp[1]
+          else
+            LTargetPath := LFilePath;
+        end
+        else
+          LTargetPath := LFilePath;
+        if TFacadeShared.FindSourceForPath(LTargetPath, LSrcEd, LLive) and (LLive <> '') then
+          LSource := TReviewGate.AcceptedView(LSrcEd.FileName, LLive)
+        else
+          LFilePath := LTargetPath;
+      end;
     end);
   except
     LFilePath := '';
-  end;
-  if LFilePath = '' then Exit;
-  try
-    LSource := TAefosText.ReadAllUtf8(LFilePath);
-  except
     LSource := '';
   end;
+  if LFilePath = '' then Exit;
+  if LSource = '' then
+    try
+      LSource := TAefosText.ReadAllUtf8(LFilePath);
+    except
+      LSource := '';
+    end;
   if LSource = '' then Exit;
   try
-    LTokens := TPasParser.Tokenize(LSource);
-    LRefs := TPasParser.FindUnitSymbols(LTokens);
-    SetLength(ASymbols, Length(LRefs));
-    for LFor := 0 to High(LRefs) do
+    if LIsCpp then
     begin
-      ASymbols[LFor].Name := LRefs[LFor].Name;
-      ASymbols[LFor].Kind := TPasParser.SymbolKindToString(LRefs[LFor].Kind);
-      ASymbols[LFor].Line := LRefs[LFor].Line;
+      LCppRefs := FindCppSymbolsInUnit(LSource);
+      SetLength(ASymbols, Length(LCppRefs));
+      for LFor := 0 to High(LCppRefs) do
+      begin
+        ASymbols[LFor].Name := LCppRefs[LFor].Name;
+        ASymbols[LFor].Kind := LCppRefs[LFor].Kind;
+        ASymbols[LFor].Line := LCppRefs[LFor].Line;
+      end;
+      Result := True;
+    end
+    else
+    begin
+      LTokens := TPasParser.Tokenize(LSource);
+      LRefs := TPasParser.FindUnitSymbols(LTokens);
+      SetLength(ASymbols, Length(LRefs));
+      for LFor := 0 to High(LRefs) do
+      begin
+        ASymbols[LFor].Name := LRefs[LFor].Name;
+        ASymbols[LFor].Kind := TPasParser.SymbolKindToString(LRefs[LFor].Kind);
+        ASymbols[LFor].Line := LRefs[LFor].Line;
+      end;
+      Result := True;
     end;
-    Result := True;
   except
     ASymbols := [];
     Result := False;
@@ -116,15 +163,19 @@ end;
 function TMCPCodeIntelReadService.GetClassMembers(const AUnitName,
   AClassName: string; out AMembers: TArray<TMCPRecordClassMember>): Boolean;
 var
-  LFilePath, LSource: string;
+  LFilePath, LSource, LExt: string;
   LTokens: TArray<TPasToken>;
   LRefs: TArray<TPasMemberRef>;
+  LCppRefs: TArray<TCppMemberRef>;
+  LComp: TArray<string>;
   LFor: Integer;
+  LIsCpp: Boolean;
 begin
   AMembers := [];
   Result := False;
   LFilePath := '';
   LSource := '';
+  LIsCpp := False;
   try
     TThread.Synchronize(nil, procedure
     var
@@ -132,6 +183,20 @@ begin
       LLive: string;
     begin
       LFilePath := TFacadeShared.FindUnitPath(AUnitName);
+      if LFilePath <> '' then
+      begin
+        LIsCpp := LanguageOfFile(LFilePath) = slCpp;
+        if LIsCpp then
+        begin
+          LExt := LowerCase(ExtractFileExt(LFilePath));
+          if (LExt <> '.h') and (LExt <> '.hpp') then
+          begin
+            LComp := CompanionSourceFiles(LFilePath);
+            if Length(LComp) >= 2 then
+              LFilePath := LComp[1];
+          end;
+        end;
+      end;
       // Prefer the LIVE editor buffer: unsaved edits and pending review-gutter
       // diffs (e.g. an AddEventHandler body not yet approved) live in the buffer,
       // not on disk. Mirrors ReadUnit/GetDFMContent reading live state. Falls back
@@ -153,17 +218,33 @@ begin
     end;
   if LSource = '' then Exit;
   try
-    LTokens := TPasParser.Tokenize(LSource);
-    LRefs := TPasParser.FindClassMembers(LTokens, AClassName);
-    SetLength(AMembers, Length(LRefs));
-    for LFor := 0 to High(LRefs) do
+    if LIsCpp then
     begin
-      AMembers[LFor].Name       := LRefs[LFor].Name;
-      AMembers[LFor].Kind       := TPasParser.MemberKindToString(LRefs[LFor].Kind);
-      AMembers[LFor].Visibility := TPasParser.VisibilityToString(LRefs[LFor].Visibility);
-      AMembers[LFor].Line       := LRefs[LFor].Line;
+      LCppRefs := FindCppClassMembers(LSource, AClassName);
+      SetLength(AMembers, Length(LCppRefs));
+      for LFor := 0 to High(LCppRefs) do
+      begin
+        AMembers[LFor].Name       := LCppRefs[LFor].Name;
+        AMembers[LFor].Kind       := LCppRefs[LFor].Kind;
+        AMembers[LFor].Visibility := LCppRefs[LFor].Visibility;
+        AMembers[LFor].Line       := LCppRefs[LFor].Line;
+      end;
+      Result := Length(AMembers) > 0;
+    end
+    else
+    begin
+      LTokens := TPasParser.Tokenize(LSource);
+      LRefs := TPasParser.FindClassMembers(LTokens, AClassName);
+      SetLength(AMembers, Length(LRefs));
+      for LFor := 0 to High(LRefs) do
+      begin
+        AMembers[LFor].Name       := LRefs[LFor].Name;
+        AMembers[LFor].Kind       := TPasParser.MemberKindToString(LRefs[LFor].Kind);
+        AMembers[LFor].Visibility := TPasParser.VisibilityToString(LRefs[LFor].Visibility);
+        AMembers[LFor].Line       := LRefs[LFor].Line;
+      end;
+      Result := Length(AMembers) > 0;
     end;
-    Result := Length(AMembers) > 0;
   except
     AMembers := [];
     Result := False;
@@ -225,13 +306,15 @@ end;
 function TMCPCodeIntelReadService.GetMethodBody(const AUnitName,
   AMethodName: string; out ABody: string): Boolean;
 var
-  LFilePath, LSource: string;
+  LFilePath, LSource, LExt: string;
   LTokens: TArray<TPasToken>;
+  LIsCpp: Boolean;
 begin
   ABody := '';
   Result := False;
   LFilePath := '';
   LSource := '';
+  LIsCpp := False;
   try
     TThread.Synchronize(nil, procedure
     var
@@ -239,6 +322,16 @@ begin
       LLive: string;
     begin
       LFilePath := TFacadeShared.FindUnitPath(AUnitName);
+      if LFilePath <> '' then
+      begin
+        LIsCpp := LanguageOfFile(LFilePath) = slCpp;
+        if LIsCpp then
+        begin
+          LExt := LowerCase(ExtractFileExt(LFilePath));
+          if (LExt = '.h') or (LExt = '.hpp') then
+            LFilePath := ChangeFileExt(LFilePath, '.cpp');
+        end;
+      end;
       // Prefer the LIVE editor buffer: unsaved edits and pending review-gutter
       // diffs (e.g. an AddEventHandler body not yet approved) live in the buffer,
       // not on disk. Mirrors ReadUnit/GetDFMContent reading live state. Falls back
@@ -260,8 +353,13 @@ begin
     end;
   if LSource = '' then Exit;
   try
-    LTokens := TPasParser.Tokenize(LSource);
-    ABody := TPasParser.FindMethodBody(LSource, LTokens, AMethodName);
+    if LIsCpp then
+      ABody := FindCppMethodBody(LSource, AMethodName)
+    else
+    begin
+      LTokens := TPasParser.Tokenize(LSource);
+      ABody := TPasParser.FindMethodBody(LSource, LTokens, AMethodName);
+    end;
     Result := ABody <> '';
   except
     ABody := '';
@@ -275,20 +373,39 @@ function _LookupParentClass(const APaths: TArray<string>;
   const AClassName: string): string;
 var
   LFor: Integer;
-  LSource: string;
+  LSource, LHeaderPath: string;
   LTokens: TArray<TPasToken>;
+  LComp: TArray<string>;
 begin
   Result := '';
   for LFor := 0 to High(APaths) do
   begin
-    try
-      LSource := TAefosText.ReadAllUtf8(APaths[LFor]);
-    except
-      Continue;
+    if LanguageOfFile(APaths[LFor]) = slCpp then
+    begin
+      LComp := CompanionSourceFiles(APaths[LFor]);
+      if Length(LComp) >= 2 then
+        LHeaderPath := LComp[1]
+      else
+        LHeaderPath := ChangeFileExt(APaths[LFor], '.h');
+      try
+        LSource := TAefosText.ReadAllUtf8(LHeaderPath);
+      except
+        Continue;
+      end;
+      Result := FindCppParentClassName(LSource, AClassName);
+      if Result <> '' then Exit;
+    end
+    else
+    begin
+      try
+        LSource := TAefosText.ReadAllUtf8(APaths[LFor]);
+      except
+        Continue;
+      end;
+      LTokens := TPasParser.Tokenize(LSource);
+      Result := TPasParser.FindParentClassName(LTokens, AClassName);
+      if Result <> '' then Exit;
     end;
-    LTokens := TPasParser.Tokenize(LSource);
-    Result := TPasParser.FindParentClassName(LTokens, AClassName);
-    if Result <> '' then Exit;
   end;
 end;
 

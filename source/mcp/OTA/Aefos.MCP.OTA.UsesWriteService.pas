@@ -38,6 +38,8 @@ type
       out AChanged: Boolean): Boolean;
     function RemoveFromUses(const ATargetUnit, AUnitToRemove: string;
       out AChanged: Boolean): Boolean;
+    function RemoveFromUsesEx(const ATargetUnit, AUnitToRemove: string;
+      out AChanged: Boolean; out AReason: string): Boolean;
   end;
 
 // Factory — the facade calls this once in its constructor.
@@ -54,6 +56,8 @@ uses
   ToolsAPI,
   Aefos.Harness.View,         // WithLiveSource (S2 code-mutation seam, silent apply)
   Aefos.MCP.Types,            // TMCPDiffDecision
+  Aefos.MCP.SourceLanguage,
+  Aefos.MCP.CppSource,
   Aefos.MCP.OTA.FacadeShared,
   Aefos.MCP.OTA.ReviewGate,   // TReviewGate.ReviewBufferChange (the ✓/✗ inline-diff gate)
   Aefos.MCP.OTA.FormUsesWritePolicy;
@@ -67,6 +71,8 @@ type
       out AChanged: Boolean): Boolean;
     function RemoveFromUses(const ATargetUnit, AUnitToRemove: string;
       out AChanged: Boolean): Boolean;
+    function RemoveFromUsesEx(const ATargetUnit, AUnitToRemove: string;
+      out AChanged: Boolean; out AReason: string): Boolean;
   end;
 
 // Strips an optional `in '<path>'` qualifier and adds the bare unit name.
@@ -373,33 +379,75 @@ end;
 function TMCPUsesWriteService.GetUnitUses(const AUnitName: string;
   out AInterfaceUses, AImplementationUses: TArray<string>): Boolean;
 var
-  LFilePath, LSource, LClause: string;
+  LFilePath, LSource, LClause, LReqExt, LTargetPath: string;
+  LIsCpp, LAskedHeader: Boolean;
+  LComp: TArray<string>;
 begin
   AInterfaceUses      := [];
   AImplementationUses := [];
   Result              := False;
   LFilePath := '';
+  LSource   := '';
+  LIsCpp    := False;
+  LAskedHeader := False;
+  LReqExt := LowerCase(ExtractFileExt(Trim(AUnitName)));
+  LAskedHeader := (LReqExt = '.h') or (LReqExt = '.hpp');
   try
     TThread.Synchronize(nil, procedure
+    var
+      LSrcEd: IOTASourceEditor;
+      LLive: string;
     begin
       LFilePath := TFacadeShared.FindUnitPath(AUnitName);
+      if LFilePath = '' then Exit;
+      LIsCpp := LanguageOfFile(LFilePath) = slCpp;
+      if LIsCpp then
+      begin
+        if LAskedHeader then
+        begin
+          LComp := CompanionSourceFiles(LFilePath);
+          if Length(LComp) >= 2 then
+            LTargetPath := LComp[1]
+          else
+            LTargetPath := ChangeFileExt(LFilePath, '.h');
+        end
+        else
+          LTargetPath := LFilePath;
+        if TFacadeShared.FindSourceForPath(LTargetPath, LSrcEd, LLive) and (LLive <> '') then
+          LSource := TReviewGate.AcceptedView(LSrcEd.FileName, LLive)
+        else
+          LFilePath := LTargetPath;
+      end;
     end);
   except
     LFilePath := '';
-  end;
-  if LFilePath = '' then Exit;
-  try
-    LSource := TAefosText.ReadAllUtf8(LFilePath);
-  except
     LSource := '';
   end;
+  if LFilePath = '' then Exit;
+  if LSource = '' then
+    try
+      LSource := TAefosText.ReadAllUtf8(LFilePath);
+    except
+      LSource := '';
+    end;
   if LSource = '' then Exit;
   try
-    if _FindUsesClause(LSource, 'interface', LClause) then
-      AInterfaceUses := _ParseUsesEntries(LClause);
-    if _FindUsesClause(LSource, 'implementation', LClause) then
-      AImplementationUses := _ParseUsesEntries(LClause);
-    Result := True;
+    if LIsCpp then
+    begin
+      if LAskedHeader then
+        AInterfaceUses := ParseCppIncludes(LSource)
+      else
+        AImplementationUses := ParseCppIncludes(LSource);
+      Result := True;
+    end
+    else
+    begin
+      if _FindUsesClause(LSource, 'interface', LClause) then
+        AInterfaceUses := _ParseUsesEntries(LClause);
+      if _FindUsesClause(LSource, 'implementation', LClause) then
+        AImplementationUses := _ParseUsesEntries(LClause);
+      Result := True;
+    end;
   except
     Result := False;
   end;
@@ -416,8 +464,8 @@ function TMCPUsesWriteService.AddToUses(const ATargetUnit, AUnitToAdd,
   ASection: string; out AChanged: Boolean): Boolean;
 var
   LEditorRef: IOTASourceEditor;
-  LSection, LPath, LCurrent, LNew: string;
-  LComputeOk, LChanged: Boolean;
+  LSection, LPath, LCurrent, LNew, LIncludeExpr: string;
+  LComputeOk, LChanged, LIsCpp, LIsHeader: Boolean;
 begin
   AChanged   := False;
   LSection   := _NormalizeUsesSection(ASection);
@@ -425,12 +473,16 @@ begin
   LEditorRef := nil;
   LComputeOk := False;
   LChanged   := False;
+  LIsCpp     := False;
+  LIsHeader  := False;
   // Step 1 (main thread): resolve the editor, read the BUFFER, compute the new
   // content — no mutation, so the approver can preview it.
   try
     TThread.Synchronize(nil, procedure
     var
       LModule: IOTAModule;
+      LComp: TArray<string>;
+      LTargetFile: string;
     begin
       if (Trim(ATargetUnit) <> '') and TFacadeShared.ResolveUnitModule(ATargetUnit, LModule) then
         LEditorRef := TFacadeShared.FirstSourceEditor(LModule);
@@ -443,10 +495,51 @@ begin
         LEditorRef := nil; // scratch-module-scoped (BR10)
         Exit;
       end;
-      if TReviewGate.ReviewPendingForUnit(LPath) then
-        TReviewGate.AcceptReviewForUnit(LPath);
-      LCurrent   := TFacadeShared.ReadBytes(LEditorRef.CreateReader);
-      LComputeOk := _ComputeAddToUses(LCurrent, LSection, AUnitToAdd, LNew, LChanged);
+      LIsCpp := LanguageOfFile(LPath) = slCpp;
+      if LIsCpp then
+      begin
+        LIsHeader := SameText(Trim(ASection), 'interface');
+        if LIsHeader then
+        begin
+          LComp := CompanionSourceFiles(LPath);
+          if Length(LComp) >= 2 then
+            LTargetFile := LComp[1]
+          else
+            LTargetFile := ChangeFileExt(LPath, '.h');
+          if not TFacadeShared.OpenSourceForWrite(LTargetFile, LEditorRef, LCurrent) then
+          begin
+            LEditorRef := nil;
+            Exit;
+          end;
+          LPath := LEditorRef.FileName;
+        end
+        else
+        begin
+          // implementation or empty -> .cpp
+          if SameText(ExtractFileExt(LPath), '.h') or SameText(ExtractFileExt(LPath), '.hpp') then
+          begin
+            LTargetFile := ChangeFileExt(LPath, '.cpp');
+            if not TFacadeShared.OpenSourceForWrite(LTargetFile, LEditorRef, LCurrent) then
+            begin
+              LEditorRef := nil;
+              Exit;
+            end;
+            LPath := LEditorRef.FileName;
+          end;
+        end;
+        if TReviewGate.ReviewPendingForUnit(LPath) then
+          TReviewGate.AcceptReviewForUnit(LPath);
+        LCurrent := TFacadeShared.ReadBytes(LEditorRef.CreateReader);
+        LIncludeExpr := FormatCppInclude(AUnitToAdd, TFacadeShared.EnumProjectUnitPaths);
+        LComputeOk := PlanCppAddInclude(LCurrent, LIncludeExpr, LIsHeader, LNew, LChanged);
+      end
+      else
+      begin
+        if TReviewGate.ReviewPendingForUnit(LPath) then
+          TReviewGate.AcceptReviewForUnit(LPath);
+        LCurrent   := TFacadeShared.ReadBytes(LEditorRef.CreateReader);
+        LComputeOk := _ComputeAddToUses(LCurrent, LSection, AUnitToAdd, LNew, LChanged);
+      end;
     end);
   except
     Exit(False);
@@ -465,19 +558,33 @@ end;
 function TMCPUsesWriteService.RemoveFromUses(const ATargetUnit,
   AUnitToRemove: string; out AChanged: Boolean): Boolean;
 var
-  LEditorRef: IOTASourceEditor;
-  LPath, LCurrent, LNew: string;
-  LComputeOk, LChanged: Boolean;
+  LDummyReason: string;
+begin
+  Result := RemoveFromUsesEx(ATargetUnit, AUnitToRemove, AChanged, LDummyReason);
+end;
+
+function TMCPUsesWriteService.RemoveFromUsesEx(const ATargetUnit,
+  AUnitToRemove: string; out AChanged: Boolean; out AReason: string): Boolean;
+var
+  LEditorRef, LHEditor: IOTASourceEditor;
+  LPath, LHPath, LCurrent, LHCurrent, LNew, LHNew, LPlanReason: string;
+  LComputeOk, LChanged, LHChanged, LHOutChanged, LIsCpp: Boolean;
 begin
   AChanged   := False;
+  AReason    := '';
   LEditorRef := nil;
+  LHEditor   := nil;
   LComputeOk := False;
   LChanged   := False;
+  LHChanged  := False;
+  LIsCpp     := False;
+  LPlanReason := '';
   // Step 1 (main thread): resolve the editor, read the BUFFER, compute the new content.
   try
     TThread.Synchronize(nil, procedure
     var
       LModule: IOTAModule;
+      LComp: TArray<string>;
     begin
       if (Trim(ATargetUnit) <> '') and TFacadeShared.ResolveUnitModule(ATargetUnit, LModule) then
         LEditorRef := TFacadeShared.FirstSourceEditor(LModule);
@@ -490,17 +597,71 @@ begin
         LEditorRef := nil; // scratch-module-scoped (BR10)
         Exit;
       end;
-      if TReviewGate.ReviewPendingForUnit(LPath) then
-        TReviewGate.AcceptReviewForUnit(LPath);
-      LCurrent   := TFacadeShared.ReadBytes(LEditorRef.CreateReader);
-      LComputeOk := _ComputeRemoveFromUses(LCurrent, AUnitToRemove, LNew, LChanged);
+      LIsCpp := LanguageOfFile(LPath) = slCpp;
+      if LIsCpp then
+      begin
+        if IsCppRequiredInclude(LPath, AUnitToRemove) then
+        begin
+          LPlanReason := 'required-include';
+          Exit;
+        end;
+        if TReviewGate.ReviewPendingForUnit(LPath) then
+          TReviewGate.AcceptReviewForUnit(LPath);
+        LCurrent := TFacadeShared.ReadBytes(LEditorRef.CreateReader);
+        LComputeOk := PlanCppRemoveInclude(LCurrent, AUnitToRemove, LNew, LChanged);
+        LComp := CompanionSourceFiles(LPath);
+        if Length(LComp) >= 2 then
+          LHPath := LComp[1]
+        else
+          LHPath := ChangeFileExt(LPath, '.h');
+        if not SameText(LHPath, LPath) and
+           TFacadeShared.OpenSourceForWrite(LHPath, LHEditor, LHCurrent) then
+        begin
+          if TReviewGate.ReviewPendingForUnit(LHPath) then
+          begin
+            TReviewGate.AcceptReviewForUnit(LHPath);
+            LHCurrent := TFacadeShared.ReadBytes(LHEditor.CreateReader);
+          end;
+          PlanCppRemoveInclude(LHCurrent, AUnitToRemove, LHNew, LHChanged);
+        end;
+      end
+      else
+      begin
+        if TReviewGate.ReviewPendingForUnit(LPath) then
+          TReviewGate.AcceptReviewForUnit(LPath);
+        LCurrent   := TFacadeShared.ReadBytes(LEditorRef.CreateReader);
+        LComputeOk := _ComputeRemoveFromUses(LCurrent, AUnitToRemove, LNew, LChanged);
+      end;
     end);
   except
+    Exit(False);
+  end;
+  if LPlanReason <> '' then
+  begin
+    AReason := LPlanReason;
     Exit(False);
   end;
   if not Assigned(LEditorRef) or not LComputeOk then Exit(False);
   // Steps 2-3: review gate, then silent apply when no approver.
   Result := _ApplyReviewedReplace(LPath, LCurrent, LNew, LChanged, AChanged);
+  if Result and LIsCpp and LHChanged then
+  begin
+    if _ApplyReviewedReplace(LHPath, LHCurrent, LHNew, True, LHOutChanged) then
+    begin
+      if LHOutChanged then
+        AChanged := True;
+    end
+    else if AChanged then
+    begin
+      AReason := 'header edit refused: ' + ExtractFileName(LHPath);
+      Result := True;
+    end
+    else
+    begin
+      AReason := 'header edit refused: ' + ExtractFileName(LHPath);
+      Result := False;
+    end;
+  end;
 end;
 
 function NewMCPUsesWriteService: IMCPUsesWriteService;

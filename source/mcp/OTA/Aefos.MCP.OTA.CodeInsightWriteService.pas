@@ -44,6 +44,8 @@ uses
   ToolsAPI,
   Aefos.Harness.View,
   Aefos.MCP.Types,
+  Aefos.MCP.SourceLanguage,
+  Aefos.MCP.CppSource,
   Aefos.MCP.OTA.FacadeShared,
   Aefos.MCP.OTA.ReviewGate,
   Aefos.MCP.OTA.ContentWritePolicy;
@@ -59,18 +61,25 @@ function TMCPCodeInsightWriteService.InsertMethod(const AUnitName, AClassName,
   ASignature, ABody: string;
   out AChanged: Boolean; out AReason: string): Boolean;
 var
-  LChanged, LPlanOk: Boolean;
+  LChanged, LPlanOk, LIsCpp, LRollbackOk: Boolean;
   LReason, LCurrent, LNew, LMethodName, LPlanReason, LUnitPath, LDiffReason: string;
-  LEditorRef: IOTASourceEditor;
+  LHPath, LCppPath, LHCurrent, LHNew, LCppCurrent, LCppNew: string;
+  LEditorRef, LHEditor, LCppEditor: IOTASourceEditor;
+  LCppLine: Integer;
 begin
   LPlanOk  := False;
+  LIsCpp   := False;
   LEditorRef := nil;
+  LHEditor := nil;
+  LCppEditor := nil;
   // Step 1 (main thread): resolve the target editor, read the buffer and compute
   // the new content. No mutation yet, so the approver can preview it.
   try
     TThread.Synchronize(nil, procedure
     var
       LModule: IOTAModule;
+      LComp: TArray<string>;
+      LExt: string;
     begin
       if (Trim(AUnitName) <> '') and TFacadeShared.ResolveUnitModule(AUnitName, LModule) then
         LEditorRef := TFacadeShared.SourceEditorForTarget(LModule, AUnitName);
@@ -78,11 +87,55 @@ begin
         if not TFacadeShared.ActiveSourceEditor(LEditorRef) then
           Exit;
       LUnitPath := LEditorRef.FileName;
-      if TReviewGate.ReviewPendingForUnit(LUnitPath) then
-        TReviewGate.AcceptReviewForUnit(LUnitPath);
-      LCurrent := TFacadeShared.ReadBytes(LEditorRef.CreateReader);
-      LPlanOk := TContentWritePolicy.PlanMethodInsertion(LCurrent, AClassName, ASignature, ABody,
-        LNew, LMethodName, LPlanReason);
+      LIsCpp := LanguageOfFile(LUnitPath) = slCpp;
+      if LIsCpp then
+      begin
+        LExt := LowerCase(ExtractFileExt(LUnitPath));
+        if (LExt = '.h') or (LExt = '.hpp') then
+        begin
+          LHPath := LUnitPath;
+          LCppPath := ChangeFileExt(LUnitPath, '.cpp');
+        end
+        else
+        begin
+          LCppPath := LUnitPath;
+          LComp := CompanionSourceFiles(LCppPath);
+          if Length(LComp) >= 2 then
+            LHPath := LComp[1]
+          else
+            LHPath := ChangeFileExt(LCppPath, '.h');
+        end;
+        if not TFacadeShared.OpenSourceForWrite(LHPath, LHEditor, LHCurrent) then
+        begin
+          LPlanReason := 'header-not-found';
+          Exit;
+        end;
+        if not TFacadeShared.OpenSourceForWrite(LCppPath, LCppEditor, LCppCurrent) then
+        begin
+          LPlanReason := 'unit-not-found';
+          Exit;
+        end;
+        if TReviewGate.ReviewPendingForUnit(LHPath) then
+        begin
+          TReviewGate.AcceptReviewForUnit(LHPath);
+          LHCurrent := TFacadeShared.ReadBytes(LHEditor.CreateReader);
+        end;
+        if TReviewGate.ReviewPendingForUnit(LCppPath) then
+        begin
+          TReviewGate.AcceptReviewForUnit(LCppPath);
+          LCppCurrent := TFacadeShared.ReadBytes(LCppEditor.CreateReader);
+        end;
+        LPlanOk := PlanCppMethodInsertion(LHCurrent, LCppCurrent, AClassName,
+          ASignature, ABody, LHNew, LCppNew, LMethodName, LPlanReason);
+      end
+      else
+      begin
+        if TReviewGate.ReviewPendingForUnit(LUnitPath) then
+          TReviewGate.AcceptReviewForUnit(LUnitPath);
+        LCurrent := TFacadeShared.ReadBytes(LEditorRef.CreateReader);
+        LPlanOk := TContentWritePolicy.PlanMethodInsertion(LCurrent, AClassName, ASignature, ABody,
+          LNew, LMethodName, LPlanReason);
+      end;
     end);
   except
     on E: Exception do
@@ -97,6 +150,128 @@ begin
   if not LPlanOk then
   begin
     AChanged := False; AReason := LPlanReason; Exit(False);
+  end;
+
+  if LIsCpp then
+  begin
+    // Write .h first, then .cpp; if .cpp fails or is rejected, roll back .h.
+    case TReviewGate.ReviewBufferChange(LHPath, LHCurrent, LHNew, LDiffReason) of
+      ddApplied:
+        ;
+      ddRejected:
+        begin
+          AChanged := False;
+          if LDiffReason <> '' then
+            AReason := 'change rejected by the user in the inline diff: ' + LDiffReason
+          else
+            AReason := 'change rejected by the user in the inline diff';
+          Exit(False);
+        end;
+    else
+      LReason := 'edit-failed';
+      if not THarnessView.WithLiveSource(LHPath, lsCodeMutation,
+        procedure(const Ctx: ILiveSourceContext)
+        begin
+          if not Ctx.ReplaceWhole(LHNew) then
+            Ctx.Fail('edit-failed');
+        end,
+        LChanged, LReason) then
+      begin
+        AChanged := False;
+        AReason := LReason;
+        Exit(False);
+      end;
+    end;
+
+    LCppLine := TFacadeShared.LineOfOffset(LCppNew,
+      Pos(AClassName + '::' + LMethodName, LCppNew));
+    case TReviewGate.ReviewBufferChange(LCppPath, LCppCurrent, LCppNew, LDiffReason) of
+      ddApplied:
+        begin
+          try
+            TThread.Synchronize(nil, procedure
+            begin
+              THarnessView.EnsureCodeView(LCppEditor, LCppLine);
+            end);
+          except
+          end;
+          AChanged := True;
+          AReason := '';
+          Exit(True);
+        end;
+      ddRejected:
+        begin
+          try
+            TThread.Synchronize(nil, procedure
+            begin
+              if TReviewGate.ReviewPendingForUnit(LHPath) then
+                TReviewGate.AcceptReviewForUnit(LHPath);
+            end);
+          except
+          end;
+          LRollbackOk := THarnessView.WithLiveSource(LHPath, lsCodeMutation,
+            procedure(const Ctx: ILiveSourceContext)
+            begin
+              if not Ctx.ReplaceWhole(LHCurrent) then
+                Ctx.Fail('rollback-failed');
+            end,
+            LChanged, LReason);
+          AChanged := False;
+          if LRollbackOk then
+          begin
+            if LDiffReason <> '' then
+              AReason := 'cpp change rejected by the user in the inline diff (header rolled back): ' + LDiffReason
+            else
+              AReason := 'cpp change rejected by the user in the inline diff (header rolled back)';
+          end
+          else
+          begin
+            if LDiffReason <> '' then
+              AReason := 'cpp change rejected by the user in the inline diff (header still holds the declaration; rollback failed): ' + LDiffReason
+            else
+              AReason := 'cpp change rejected by the user in the inline diff (header still holds the declaration; rollback failed)';
+          end;
+          Exit(False);
+        end;
+    end;
+
+    LReason := 'edit-failed';
+    Result := THarnessView.WithLiveSource(LCppPath, lsCodeMutation,
+      procedure(const Ctx: ILiveSourceContext)
+      begin
+        if Ctx.ReplaceWhole(LCppNew) then
+          Ctx.RevealLine(LCppLine)
+        else
+          Ctx.Fail('edit-failed');
+      end,
+      LChanged, LReason);
+    if not Result then
+    begin
+      try
+        TThread.Synchronize(nil, procedure
+        begin
+          if TReviewGate.ReviewPendingForUnit(LHPath) then
+            TReviewGate.AcceptReviewForUnit(LHPath);
+        end);
+      except
+      end;
+      LRollbackOk := THarnessView.WithLiveSource(LHPath, lsCodeMutation,
+        procedure(const Ctx: ILiveSourceContext)
+        begin
+          if not Ctx.ReplaceWhole(LHCurrent) then
+            Ctx.Fail('rollback-failed');
+        end,
+        LChanged, LPlanReason);
+      AChanged := False;
+      if LRollbackOk then
+        AReason := 'cpp write failed (header rolled back): ' + LReason
+      else
+        AReason := 'cpp write failed (header still holds the declaration; rollback failed): ' + LReason;
+      Exit(False);
+    end;
+    AChanged := True;
+    AReason := '';
+    Exit(True);
   end;
 
   // Step 2 (off the main thread, like EditUnit): route through the inline diff so

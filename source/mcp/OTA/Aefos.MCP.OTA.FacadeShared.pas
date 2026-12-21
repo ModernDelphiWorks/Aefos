@@ -134,6 +134,12 @@ type
     class function FindSourceForPath(const APath: string;
       out ASource: IOTASourceEditor; out ABody: string): Boolean; static;
 
+    // Write-path counterpart to FindSourceForPath: if an explicit C++ file exists
+    // on disk without an open editor yet, resolves its .cpp module, calls
+    // IOTAModule.ShowFileName to open it, and retries FindSourceForPath.
+    class function OpenSourceForWrite(const APath: string;
+      out ASource: IOTASourceEditor; out ABody: string): Boolean; static;
+
     // Resolves a unit to its `.pas` path (OTA FindModule, then project-scan
     // fallback). Must be called from within TThread.Synchronize.
     class function FindUnitPath(const AUnitNameOrPath: string): string; static;
@@ -534,6 +540,39 @@ begin
     ABody := ReadBytes(ASource.CreateReader);
     Result := True;
   end;
+end;
+
+class function TFacadeShared.OpenSourceForWrite(const APath: string;
+  out ASource: IOTASourceEditor; out ABody: string): Boolean;
+var
+  LModule: IOTAModule;
+  LCppPath, LCandidate: string;
+begin
+  Result := FindSourceForPath(APath, ASource, ABody);
+  if Result then
+    Exit;
+  if not IsExplicitSourceFile(APath) then
+    Exit;
+  if LanguageOfFile(APath) <> slCpp then
+    Exit;
+  LCandidate := APath;
+  if (Pos('\', LCandidate) = 0) and (Pos('/', LCandidate) = 0) then
+  begin
+    if ResolveUnitModule(APath, LModule) then
+      LCandidate := TPath.Combine(TPath.GetDirectoryName(LModule.FileName),
+        ExtractFileName(APath));
+  end;
+  if not TFile.Exists(LCandidate) then
+    Exit;
+  LCppPath := ChangeFileExt(LCandidate, '.cpp');
+  if not ResolveUnitModule(LCppPath, LModule) then
+    if not ResolveUnitModule(APath, LModule) then
+      Exit;
+  try
+    LModule.ShowFileName(LCandidate);
+  except
+  end;
+  Result := FindSourceForPath(APath, ASource, ABody);
 end;
 
 class function TFacadeShared.FindUnitPath(const AUnitNameOrPath: string): string;

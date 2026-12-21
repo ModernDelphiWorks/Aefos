@@ -40,6 +40,9 @@ unit Aefos.MCP.OTA.FormUsesWritePolicy;
 
 interface
 
+uses
+  System.Classes;
+
 type
   // Pure form-designer / source-uses write policy seam as a sealed static
   // namespace (see the unit header for the ESP-090 / ADR-090 contract). Never
@@ -84,6 +87,18 @@ type
     //   Empty name → `empty-action`.
     class function ClassifyIDEAction(const AActionName: string;
       out AReason: string): Boolean; static;
+
+    // Resolve a TComponent reference property value by name against ARoot (or the
+    // root Owner walked up from ATarget when ARoot is nil), check assignability
+    // against AExpectedClass via InheritsFrom, and return AResolved (nil when
+    // AValue is '' or 'nil', case-insensitive). Accepts ARoot's own Name for
+    // the form itself and '<RootName>.<CompName>'. On failure returns False with
+    // 'component-not-found: <Value>' or
+    // 'incompatible-component: <Value> is <Class>, <Prop> needs <PropClass>'.
+    class function TryResolveComponentRef(const ARoot: TComponent;
+      const ATarget: TObject; const APropName: string;
+      const AExpectedClass: TClass; const AValue: string;
+      out AResolved: TComponent; out AReason: string): Boolean; static;
   end;
 
 implementation
@@ -205,6 +220,66 @@ begin
       Exit(False);
     end;
 
+  Result := True;
+end;
+
+class function TFormUsesWritePolicy.TryResolveComponentRef(const ARoot: TComponent;
+  const ATarget: TObject; const APropName: string;
+  const AExpectedClass: TClass; const AValue: string;
+  out AResolved: TComponent; out AReason: string): Boolean;
+var
+  LTrimmed, LPrefix, LChildName: string;
+  LRoot, LFound: TComponent;
+begin
+  Result := False;
+  AResolved := nil;
+  AReason := '';
+  LTrimmed := Trim(AValue);
+  if (LTrimmed = '') or SameText(LTrimmed, 'nil') then
+    Exit(True);
+
+  LRoot := ARoot;
+  if (LRoot = nil) and (ATarget is TComponent) then
+  begin
+    LRoot := TComponent(ATarget);
+    while LRoot.Owner <> nil do
+      LRoot := LRoot.Owner;
+  end;
+
+  LFound := nil;
+  if LRoot <> nil then
+  begin
+    if (LRoot.Name <> '') and SameText(LTrimmed, LRoot.Name) then
+      LFound := LRoot
+    else
+    begin
+      LPrefix := LRoot.Name + '.';
+      if (LRoot.Name <> '') and
+         (Length(LTrimmed) > Length(LPrefix)) and
+         SameText(Copy(LTrimmed, 1, Length(LPrefix)), LPrefix) then
+      begin
+        LChildName := Copy(LTrimmed, Length(LPrefix) + 1, MaxInt);
+        LFound := LRoot.FindComponent(LChildName);
+      end
+      else
+        LFound := LRoot.FindComponent(LTrimmed);
+    end;
+  end;
+
+  if LFound = nil then
+  begin
+    AReason := 'component-not-found: ' + LTrimmed;
+    Exit(False);
+  end;
+
+  if (AExpectedClass <> nil) and (not LFound.InheritsFrom(AExpectedClass)) then
+  begin
+    AReason := Format('incompatible-component: %s is %s, %s needs %s',
+      [LTrimmed, LFound.ClassName, APropName, AExpectedClass.ClassName]);
+    Exit(False);
+  end;
+
+  AResolved := LFound;
   Result := True;
 end;
 

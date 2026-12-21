@@ -1120,7 +1120,8 @@ var
 begin
   LDispatch := Self;
   Result := _Build('SetComponentProperty', 'Set component property',
-    'Sets a property of a component in the .dfm',
+    'Sets a property of a component in the .dfm. A property that points to ' +
+    'another component takes that component''s Name as Value ('''' clears it).',
     _SchemaStringFields(
       ['UnitName', 'CompName', 'Prop', 'Value'],
       ['Form unit name (without .pas)',

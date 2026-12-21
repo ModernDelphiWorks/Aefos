@@ -101,7 +101,8 @@ uses
   Aefos.MCP.FlowGuide, // TFlowGuide.DanglingHandlerReason (SaveAllFiles guard V2)
   Aefos.MCP.OTA.FacadeShared,
   Aefos.MCP.OTA.ReviewGate,
-  Aefos.MCP.OTA.ContentWritePolicy;
+  Aefos.MCP.OTA.ContentWritePolicy,
+  Aefos.MCP.OTA.FormUsesWritePolicy;
 
 type
   TMCPFormDesignerService = class(TInterfacedObject, IMCPFormDesignerService)
@@ -334,7 +335,8 @@ end;
 // (the atomic AddEventHandler), so they are REJECTED with a clear reason rather
 // than silently mis-set. Caller must run on the IDE main thread.
 function _LiveSetPublishedProp(AInstance: TObject;
-  const APropName, AValue: string; out AReason: string): Boolean;
+  const APropName, AValue: string; out AReason: string;
+  const ARoot: TComponent = nil): Boolean;
 var
   LCtx: TRttiContext;
   LProp: TRttiProperty;
@@ -344,6 +346,10 @@ var
   LLast: string;
   LPropTypeName: string;
   LIdx: Integer;
+  LPropInfo: PPropInfo;
+  LPropTypeInfo: PTypeInfo;
+  LPropClass: TClass;
+  LCompRef: TComponent;
 begin
   Result := False;
   LPropTypeName := '';
@@ -397,6 +403,29 @@ begin
     LPropTypeName := LProp.PropertyType.Name;
   finally
     LCtx.Free;
+  end;
+  // COMPONENT-REFERENCE props (FocusControl, DataSource, PopupMenu, Images,
+  // Action, ActiveControl, DataSet, ...): tkClass whose class descends from
+  // TComponent (both VCL and FMX). Resolve by name under the form root (or '' /
+  // 'nil' to clear) and assign via SetObjectProp; non-TComponent tkClass
+  // properties (Font, Fill, Margins, Constraints...) keep the path below.
+  LPropInfo := GetPropInfo(LTarget, LLast);
+  if Assigned(LPropInfo) and Assigned(LPropInfo^.PropType) then
+  begin
+    LPropTypeInfo := LPropInfo^.PropType^;
+    if Assigned(LPropTypeInfo) and (LPropTypeInfo^.Kind = tkClass) then
+    begin
+      LPropClass := GetTypeData(LPropTypeInfo)^.ClassType;
+      if Assigned(LPropClass) and LPropClass.InheritsFrom(TComponent) then
+      begin
+        if not TFormUsesWritePolicy.TryResolveComponentRef(ARoot, AInstance,
+          APropName, LPropClass, AValue, LCompRef, AReason) then
+          Exit(False);
+        SetObjectProp(LTarget, LPropInfo, LCompRef);
+        AReason := '';
+        Exit(True);
+      end;
+    end;
   end;
   // NAMED-CONSTANT props: TColor (clWhite) and TCursor (crHandPoint) are integer
   // subtypes whose names live in the VCL Ident registries, NOT in enum RTTI, so
@@ -818,7 +847,8 @@ begin
     var
       LSetReason: string;
     begin
-      if not _LiveSetPublishedProp(Ctx.Form, APropName, APropValue, LSetReason) then
+      if not _LiveSetPublishedProp(Ctx.Form, APropName, APropValue, LSetReason,
+        Ctx.Form) then
         Ctx.Fail(LSetReason);
     end,
     AChanged, AReason);
@@ -905,7 +935,8 @@ begin
         Ctx.Fail('component-not-found');
         Exit;
       end;
-      if not _LiveSetPublishedProp(LTarget, APropName, APropValue, LSetReason) then
+      if not _LiveSetPublishedProp(LTarget, APropName, APropValue, LSetReason,
+        Ctx.Form) then
         Ctx.Fail(LSetReason);
     end,
     AChanged, AReason);

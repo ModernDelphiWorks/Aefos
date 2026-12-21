@@ -8,6 +8,10 @@ Dates are in `YYYY-MM-DD`.
 
 ## [Unreleased]
 
+### Fixed
+
+- `SetComponentProperty` / `SetFormProperty`: resolve `TComponent`-descendant `tkClass` properties (e.g. `FocusControl`, `DataSource`, `PopupMenu`, `Images`, `Action`, `ActiveControl`) by component name (or `''`/`'nil'` to clear) with explicit `component-not-found` and `incompatible-component` reasons.
+
 ### Security
 
 **Components Suite: any web page could call the MCP server inside an ERP.** The

@@ -12,6 +12,7 @@ uses
   System.SysUtils,
   System.IOUtils,
   System.Classes,
+  System.TypInfo,
   System.JSON,
   System.StrUtils,
   Aefos.MCP.Types,
@@ -6579,9 +6580,103 @@ begin
   end;
 end;
 
+type
+  TTestRefEdit = class(TComponent)
+  end;
+
+  TTestRefOther = class(TComponent)
+  end;
+
+  TTestRefLabel = class(TComponent)
+  private
+    FFocusControl: TTestRefEdit;
+  published
+    property FocusControl: TTestRefEdit read FFocusControl write FFocusControl;
+  end;
+
+procedure Test_ComponentRefResolution;
+var
+  LRoot, LResolved: TComponent;
+  LLabel: TTestRefLabel;
+  LEdit: TTestRefEdit;
+  LOther: TTestRefOther;
+  LPropInfo: PPropInfo;
+  LPropClass: TClass;
+  LReason: string;
+  LOk: Boolean;
+begin
+  Writeln('-- TFormUsesWritePolicy.TryResolveComponentRef --');
+  LRoot := TComponent.Create(nil);
+  try
+    LRoot.Name := 'Form5';
+    LLabel := TTestRefLabel.Create(LRoot);
+    LLabel.Name := 'lblEmail';
+    LEdit := TTestRefEdit.Create(LRoot);
+    LEdit.Name := 'edtEmail';
+    LOther := TTestRefOther.Create(LRoot);
+    LOther.Name := 'btnSave';
+
+    LPropInfo := GetPropInfo(LLabel, 'FocusControl');
+    LPropClass := GetTypeData(LPropInfo^.PropType^)^.ClassType;
+
+    // 1. Found by child name (walking Owner up to LRoot when ARoot = nil)
+    LOk := TFormUsesWritePolicy.TryResolveComponentRef(nil, LLabel,
+      'FocusControl', LPropClass, 'edtEmail', LResolved, LReason);
+    Check('TryResolveComponentRef found by name',
+      LOk and (LResolved = LEdit) and (LReason = ''));
+    SetObjectProp(LLabel, LPropInfo, LResolved);
+    Check('SetObjectProp assigns resolved FocusControl',
+      LLabel.FocusControl = LEdit);
+
+    // 2. Found by Root.Name qualified form
+    LOk := TFormUsesWritePolicy.TryResolveComponentRef(LRoot, LLabel,
+      'FocusControl', LPropClass, 'Form5.edtEmail', LResolved, LReason);
+    Check('TryResolveComponentRef found by Root.Name',
+      LOk and (LResolved = LEdit) and (LReason = ''));
+
+    // 3. Found root itself by root own name
+    LOk := TFormUsesWritePolicy.TryResolveComponentRef(LRoot, LLabel,
+      'Owner', TComponent, 'Form5', LResolved, LReason);
+    Check('TryResolveComponentRef found root by own name',
+      LOk and (LResolved = LRoot) and (LReason = ''));
+
+    // 4. Not found
+    LOk := TFormUsesWritePolicy.TryResolveComponentRef(LRoot, LLabel,
+      'FocusControl', LPropClass, 'edtMissing', LResolved, LReason);
+    Check('TryResolveComponentRef not found returns False + reason',
+      (not LOk) and (LResolved = nil) and
+      (LReason = 'component-not-found: edtMissing'));
+
+    // 5. Incompatible component class
+    LOk := TFormUsesWritePolicy.TryResolveComponentRef(LRoot, LLabel,
+      'FocusControl', LPropClass, 'btnSave', LResolved, LReason);
+    Check('TryResolveComponentRef incompatible returns False + reason',
+      (not LOk) and (LResolved = nil) and
+      (LReason = 'incompatible-component: btnSave is TTestRefOther, FocusControl needs TTestRefEdit'));
+
+    // 6. Clear with empty string
+    LOk := TFormUsesWritePolicy.TryResolveComponentRef(LRoot, LLabel,
+      'FocusControl', LPropClass, '', LResolved, LReason);
+    Check('TryResolveComponentRef empty string clears',
+      LOk and (LResolved = nil) and (LReason = ''));
+    SetObjectProp(LLabel, LPropInfo, LResolved);
+    Check('SetObjectProp clears FocusControl to nil',
+      LLabel.FocusControl = nil);
+
+    // 7. Clear with case-insensitive 'NIL'
+    LOk := TFormUsesWritePolicy.TryResolveComponentRef(LRoot, LLabel,
+      'FocusControl', LPropClass, 'NIL', LResolved, LReason);
+    Check('TryResolveComponentRef NIL clears',
+      LOk and (LResolved = nil) and (LReason = ''));
+  finally
+    LRoot.Free;
+  end;
+end;
+
 begin
   try
     Writeln('=== Aefos pure-logic headless tests ===');
+    Test_ComponentRefResolution;
     Test_ConsentKinds;
     Test_CliHarness;
     Test_VisualSession;

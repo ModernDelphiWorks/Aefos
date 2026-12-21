@@ -7405,6 +7405,48 @@ begin
     not LocateGreen(LRaw, 1, 1, 'missing', LFrom, LTo));
   Check('LocateGreen: empty newText -> False',
     not LocateGreen(LRaw, 1, 1, '', LFrom, LTo));
+
+  // 26. HasEmptyRoutineBody (C++)
+  Check('HasEmptyRoutineBody(C++): live stub with blank line',
+    HasEmptyRoutineBody(
+      'void __fastcall TForm1::Button1Click(TObject *Sender)'#13#10 +
+      '{'#13#10 +
+      #13#10 +
+      '}', True));
+  Check('HasEmptyRoutineBody(C++): {} on one line',
+    HasEmptyRoutineBody('void f() {}', True));
+  Check('HasEmptyRoutineBody(C++): non-empty body -> False',
+    not HasEmptyRoutineBody('void f() { Close(); }', True));
+  Check('HasEmptyRoutineBody(C++): comment-only body',
+    HasEmptyRoutineBody('void f() { // todo'#10' /* nothing */ }', True));
+  Check('HasEmptyRoutineBody(C++): braces inside string -> False',
+    not HasEmptyRoutineBody('const char* s = "{}";', True));
+  Check('HasEmptyRoutineBody(C++): braces inside char literal -> False',
+    not HasEmptyRoutineBody('char a = ''{''; char b = ''}'';', True));
+  Check('HasEmptyRoutineBody(C++): initialiser {} -> True (harmless)',
+    HasEmptyRoutineBody('int a[] = {};', True));
+
+  // 27. HasEmptyRoutineBody (Pascal)
+  Check('HasEmptyRoutineBody(Pascal): stub',
+    HasEmptyRoutineBody(
+      'procedure TForm1.Button1Click(Sender: TObject);'#13#10 +
+      'begin'#13#10 +
+      #13#10 +
+      'end;', False));
+  Check('HasEmptyRoutineBody(Pascal): BEGIN/END upper case',
+    HasEmptyRoutineBody('BEGIN END;', False));
+  Check('HasEmptyRoutineBody(Pascal): begin Foo; end -> False',
+    not HasEmptyRoutineBody('begin Foo; end;', False));
+  Check('HasEmptyRoutineBody(Pascal): comment-only body',
+    HasEmptyRoutineBody('begin // todo'#10' { brace } (* paren *) end;', False));
+  Check('HasEmptyRoutineBody(Pascal): { } comment with real body -> False',
+    not HasEmptyRoutineBody('procedure P; { } begin Foo; end;', False));
+  Check('HasEmptyRoutineBody(Pascal): BeginUpdate/EndUpdate -> False',
+    not HasEmptyRoutineBody('begin BeginUpdate; EndUpdate; end;', False));
+  Check('HasEmptyRoutineBody(Pascal): text inside string -> False',
+    not HasEmptyRoutineBody('S := ''begin end'';', False));
+  Check('HasEmptyRoutineBody(Pascal): compiler directive counts as code -> False',
+    not HasEmptyRoutineBody('begin {$IFDEF DEBUG} {$ENDIF} end;', False));
 end;
 
 procedure Test_BuildDiagnostics;

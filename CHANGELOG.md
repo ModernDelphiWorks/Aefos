@@ -8,6 +8,10 @@ Dates are in `YYYY-MM-DD`.
 
 ## [Unreleased]
 
+### Added
+
+- FMX form offscreen PNG capture in `TFacadeShared.TryCaptureFormPng` (used by the form-changes card and `CaptureForm`), via `Aefos.MCP.OTA.FmxFormCapture`.
+
 ### Fixed
 
 - `SetComponentProperty` / `SetFormProperty`: resolve `TComponent`-descendant `tkClass` properties (e.g. `FocusControl`, `DataSource`, `PopupMenu`, `Images`, `Action`, `ActiveControl`) by component name (or `''`/`'nil'` to clear) with explicit `component-not-found` and `incompatible-component` reasons.

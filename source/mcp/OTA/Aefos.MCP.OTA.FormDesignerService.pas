@@ -1218,8 +1218,9 @@ end;
 // out) to a PNG and returns it base64-encoded, so a vision-capable model can SEE
 // what it is building and self-correct (a leftover Caption, a missing glyph, a
 // misalignment). Read intent (liDesignRead) — it never moves the view or mutates.
-// VCL only (GetFormImage is a TCustomForm method); an FMX form fails clean with
-// capture-unsupported. No RunProject needed — this is the fast look-and-fix loop.
+// Supports both VCL (TCustomForm.GetFormImage) and FMX (offscreen TBitmap
+// PaintTo via Aefos.MCP.OTA.FmxFormCapture). No RunProject needed — this is
+// the fast look-and-fix loop.
 function TMCPFormDesignerService.CaptureActiveFormPng(const AUnitName: string;
   out ABase64, APngPath, AReason: string): Boolean;
 var

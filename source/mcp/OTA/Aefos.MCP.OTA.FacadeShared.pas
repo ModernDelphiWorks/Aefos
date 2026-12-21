@@ -104,8 +104,9 @@ type
     class function TryModuleLiveDfmText(const AModule: IOTAModule;
       out AText: string): Boolean; static;
 
-    // Captures a VCL TCustomForm to PNG bytes. False + AReason on FMX,
-    // oversized form (when AMaxSide > 0), or capture failure. Main thread only.
+    // Captures a VCL TCustomForm or FMX TCommonCustomForm to PNG bytes. False +
+    // AReason on unsupported root, oversized form (when AMaxSide > 0), or capture
+    // failure. Main thread only.
     class function TryCaptureFormPng(const AForm: TComponent;
       out APngBytes: TBytes; out AReason: string;
       const AMaxSide: Integer = 0): Boolean; static;
@@ -166,7 +167,8 @@ uses
   System.IOUtils,
   Vcl.Forms,
   Vcl.Graphics,
-  Vcl.Imaging.pngimage;
+  Vcl.Imaging.pngimage,
+  Aefos.MCP.OTA.FmxFormCapture;
 
 class function TFacadeShared.TryProject(out AProject: IOTAProject): Boolean;
 var
@@ -686,9 +688,14 @@ begin
   SetLength(APngBytes, 0);
   AReason := '';
   Result := False;
+  if IsFmxDesignForm(AForm) then
+  begin
+    Result := TryCaptureFmxFormPng(AForm, APngBytes, AReason, AMaxSide);
+    Exit;
+  end;
   if not (AForm is TCustomForm) then
   begin
-    AReason := 'capture-unsupported: only VCL forms can be captured as an image';
+    AReason := 'capture-unsupported: only VCL or FMX forms can be captured as an image';
     Exit;
   end;
   LCustomForm := TCustomForm(AForm);

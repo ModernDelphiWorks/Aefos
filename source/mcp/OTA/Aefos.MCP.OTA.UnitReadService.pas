@@ -35,7 +35,8 @@ uses
   System.SysUtils,
   System.Classes,
   ToolsAPI,
-  Aefos.MCP.OTA.FacadeShared;
+  Aefos.MCP.OTA.FacadeShared,
+  Aefos.MCP.OTA.ReviewGate;
 
 type
   TMCPUnitReadService = class(TInterfacedObject, IMCPUnitReadService)
@@ -116,6 +117,8 @@ begin
       LSource: IOTASourceEditor;
     begin
       LOk := TFacadeShared.FindSourceForPath(AUnitPath, LSource, LBody);
+      if LOk and Assigned(LSource) then
+        LBody := TReviewGate.AcceptedView(LSource.FileName, LBody);
     end);
   except
     LOk := False; LBody := '';

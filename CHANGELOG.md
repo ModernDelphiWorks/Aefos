@@ -16,6 +16,7 @@ Dates are in `YYYY-MM-DD`.
 
 ### Fixed
 
+- Gutter review (`Aefos.MCP.ReviewText`, `Aefos.OTA.IDE.GutterReview`, `TReviewGate`): agent-facing reads and `base_hash` checks now see the accepted text without pending red blocks, write tools accept or re-anchor pending unit reviews safely without deleting unverified lines, and C++ modules resolve the matching `.cpp`/`.h` source editor.
 - `SetComponentProperty` / `SetFormProperty`: resolve `TComponent`-descendant `tkClass` properties (e.g. `FocusControl`, `DataSource`, `PopupMenu`, `Images`, `Action`, `ActiveControl`) by component name (or `''`/`'nil'` to clear) with explicit `component-not-found` and `incompatible-component` reasons.
 
 ### Security

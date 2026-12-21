@@ -208,6 +208,7 @@
         <DCCReference Include="..\..\source\mcp\Core\Aefos.MCP.Manual.pas"/>
         <DCCReference Include="..\..\source\mcp\Core\Aefos.MCP.Skills.pas"/>
         <DCCReference Include="..\..\source\mcp\Core\Aefos.MCP.Tools.Skills.pas"/>
+        <DCCReference Include="..\..\source\mcp\Core\Aefos.MCP.ReviewText.pas"/>
         <BuildConfiguration Include="Base">
             <Key>Base</Key>
         </BuildConfiguration>

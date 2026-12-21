@@ -109,6 +109,7 @@ contains
   Aefos.Addons.Ledger in '..\..\cli\Aefos.Addons.Ledger.pas',
   Aefos.MCP.Manual in '..\..\source\mcp\Core\Aefos.MCP.Manual.pas',
   Aefos.MCP.Skills in '..\..\source\mcp\Core\Aefos.MCP.Skills.pas',
-  Aefos.MCP.Tools.Skills in '..\..\source\mcp\Core\Aefos.MCP.Tools.Skills.pas';
+  Aefos.MCP.Tools.Skills in '..\..\source\mcp\Core\Aefos.MCP.Tools.Skills.pas',
+  Aefos.MCP.ReviewText in '..\..\source\mcp\Core\Aefos.MCP.ReviewText.pas';
 
 end.

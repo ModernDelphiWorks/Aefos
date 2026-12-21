@@ -443,6 +443,8 @@ begin
         LEditorRef := nil; // scratch-module-scoped (BR10)
         Exit;
       end;
+      if TReviewGate.ReviewPendingForUnit(LPath) then
+        TReviewGate.AcceptReviewForUnit(LPath);
       LCurrent   := TFacadeShared.ReadBytes(LEditorRef.CreateReader);
       LComputeOk := _ComputeAddToUses(LCurrent, LSection, AUnitToAdd, LNew, LChanged);
     end);
@@ -488,6 +490,8 @@ begin
         LEditorRef := nil; // scratch-module-scoped (BR10)
         Exit;
       end;
+      if TReviewGate.ReviewPendingForUnit(LPath) then
+        TReviewGate.AcceptReviewForUnit(LPath);
       LCurrent   := TFacadeShared.ReadBytes(LEditorRef.CreateReader);
       LComputeOk := _ComputeRemoveFromUses(LCurrent, AUnitToRemove, LNew, LChanged);
     end);

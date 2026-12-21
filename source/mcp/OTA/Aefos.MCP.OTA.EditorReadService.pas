@@ -44,7 +44,8 @@ uses
   System.Generics.Collections,
   ToolsAPI,
   Aefos.Harness.View,
-  Aefos.MCP.OTA.FacadeShared;
+  Aefos.MCP.OTA.FacadeShared,
+  Aefos.MCP.OTA.ReviewGate;
 
 type
   TMCPEditorReadService = class(TInterfacedObject, IMCPEditorReadService)
@@ -70,7 +71,8 @@ begin
     begin
       if not TFacadeShared.TryBuffer(LBuffer) then Exit;
       LReader := LBuffer.CreateReader;
-      LResult := TFacadeShared.ReadBytes(LReader);
+      LResult := TReviewGate.AcceptedView(LBuffer.FileName,
+        TFacadeShared.ReadBytes(LReader));
     end);
   except
     LResult := '';

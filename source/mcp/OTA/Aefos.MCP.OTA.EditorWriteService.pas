@@ -204,7 +204,9 @@ var
   LOutcome: TMCPEditOutcome;
   LError, LDiffReason: string;
   LApprover: IMCPDiffApprover;
+  LDecision: TMCPDiffDecision;
   LChanged: Boolean;
+  LAcceptedCount: Integer;
 begin
   LOutcome := eoUnitNotOpen;
   LError   := '';
@@ -216,7 +218,52 @@ begin
   LApprover := TReviewGate.GlobalDiffApprover;
   if Assigned(LApprover) then
   begin
-    case LApprover.ReviewEdit(AUnitPath, AOldText, ANewText, LDiffReason) of
+    LDecision := LApprover.ReviewEdit(AUnitPath, AOldText, ANewText, LDiffReason);
+    if LDecision = ddUnavailable then
+    begin
+      // old_text was not found in raw (e.g. split by a red block), or overlapped/
+      // crossed a red block. Accept this unit's prior review ONLY if old_text
+      // occurs exactly once (EOL-insensitive) in the accepted text; otherwise
+      // leave the review pending and return the normal error.
+      LAcceptedCount := -1;
+      TThread.Synchronize(nil, procedure
+      var
+        LEditor: IOTASourceEditor;
+        LEditorPath, LRaw, LAccepted, LNormAcc, LNormOld, LDummy: string;
+        LCount: Integer;
+      begin
+        if not TFacadeShared.FindSourceForPath(AUnitPath, LEditor, LRaw) then
+          Exit;
+        LEditorPath := LEditor.FileName;
+        if not TReviewGate.ReviewPendingForUnit(LEditorPath) then
+          Exit;
+        LAccepted := TReviewGate.AcceptedView(LEditorPath, LRaw);
+        LNormAcc := LAccepted.Replace(#13#10, #10).Replace(#13, #10);
+        LNormOld := AOldText.Replace(#13#10, #10).Replace(#13, #10);
+        if (LNormOld = '') or
+           not TContentWritePolicy.ReplaceInBuffer(LNormAcc, LNormOld, '', True, LDummy, LCount) then
+        begin
+          LAcceptedCount := 0;
+          Exit;
+        end;
+        LAcceptedCount := LCount;
+        if LAcceptedCount = 1 then
+          TReviewGate.AcceptReviewForUnit(LEditorPath);
+      end);
+      if LAcceptedCount = 1 then
+        LDecision := LApprover.ReviewEdit(AUnitPath, AOldText, ANewText, LDiffReason)
+      else if LAcceptedCount = 0 then
+      begin
+        AError := '';
+        Exit(eoAnchorNotFound);
+      end
+      else if LAcceptedCount > 1 then
+      begin
+        AError := '';
+        Exit(eoAnchorAmbiguous);
+      end;
+    end;
+    case LDecision of
       ddApplied:
         begin
           AError := '';
@@ -333,6 +380,8 @@ begin
     if not Assigned(LView) then Exit;
     THarnessView.EnsureCodeView(LEditor); // intent->view: show Code before the diff paints
     LActivePath := LEditor.FileName;
+    if TReviewGate.ReviewPendingForUnit(LActivePath) then
+      TReviewGate.AcceptReviewForUnit(LActivePath);
     LPos := LView.CursorPos;
     LRevealLine := LPos.Line;
     LCurrent := TFacadeShared.ReadBytes(LEditor.CreateReader);
@@ -452,6 +501,8 @@ begin
       if not TFacadeShared.ActiveSourceEditor(LEditor) then Exit;
       THarnessView.EnsureCodeView(LEditor); // intent->view: show Code before the diff paints
       LActivePath := LEditor.FileName;
+      if TReviewGate.ReviewPendingForUnit(LActivePath) then
+        TReviewGate.AcceptReviewForUnit(LActivePath);
       LCurrent := TFacadeShared.ReadBytes(LEditor.CreateReader);
       LWholeOld := LCurrent;
       TReviewGate.ChangedSpan(LCurrent, ASource, LOldBlock, LNewBlock);
@@ -521,6 +572,8 @@ begin
       if not TFacadeShared.ActiveSourceEditor(LEditor) then Exit;
       THarnessView.EnsureCodeView(LEditor); // intent->view: show Code before the diff paints
       LActivePath := LEditor.FileName;
+      if TReviewGate.ReviewPendingForUnit(LActivePath) then
+        TReviewGate.AcceptReviewForUnit(LActivePath);
       LCurrent := TFacadeShared.ReadBytes(LEditor.CreateReader);
       if not TContentWritePolicy.ReplaceInBuffer(LCurrent, AFind, AReplace, AAll, LNew, LMatchCount) then
         Exit;
@@ -624,6 +677,11 @@ begin
       LFound: string;
     begin
       if not TFacadeShared.FindSourceForPath(AUnitPath, LEditor, LFound) then Exit;
+      if TReviewGate.ReviewPendingForUnit(LEditor.FileName) then
+      begin
+        TReviewGate.AcceptReviewForUnit(LEditor.FileName);
+        TFacadeShared.FindSourceForPath(AUnitPath, LEditor, LFound);
+      end;
       THarnessView.EnsureCodeView(LEditor);  // intent->view: Code before the diff paints
       LBody := LFound;
     end);

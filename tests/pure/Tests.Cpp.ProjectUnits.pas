@@ -84,6 +84,10 @@ begin
   AssertEq('TMainForm', LFormClass, 'MainForm class avoids TMainFormForm');
   AssertEq('frmMain', LInstance, 'MainForm instance avoids MainForm collision');
 
+  DeriveCppFormIdentifiers('MainForm', LUnitIdent, LFormBase, LFormClass, LInstance);
+  AssertTrue((LFormClass = 'TMainForm') and (LInstance = 'MainForm'),
+    'C++ form: class is T + instance (USEFORM)');
+
   DeriveFormIdentifiers('My.Sub.Unit', LUnitIdent, LFormBase, LFormClass, LInstance);
   AssertEq('TMy_Sub_UnitForm', LFormClass, 'Dotted unit form class');
   AssertEq('My_Sub_UnitForm', LInstance, 'Dotted unit instance');

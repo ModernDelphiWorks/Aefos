@@ -55,7 +55,7 @@ begin
     ];
     Exit;
   end;
-  DeriveFormIdentifiers(AUnitName, LUnitIdent, LFormBase, LFormClass, LInstance);
+  DeriveCppFormIdentifiers(AUnitName, LUnitIdent, LFormBase, LFormClass, LInstance);
   if SameText(Trim(AFramework), 'fmx') then
   begin
     Result := [

@@ -39,6 +39,12 @@ function GenerateCppVclFormSource(const AHeaderFileName, AFormBase, AInstance: s
 function GenerateCppFmxFormHeader(const AUnitName, AFormBase, AInstance: string): string;
 function GenerateCppFmxFormSource(const AHeaderFileName, AFormBase, AInstance: string): string;
 
+// C++ form names. USEFORM in the project source declares the class as
+// 'T' + instance, so the instance must be the class name without the 'T'
+// (a C++ unit name is not an identifier: it cannot collide as in Pascal).
+procedure DeriveCppFormIdentifiers(const AUnitName: string;
+  out AUnitIdent, AFormBase, AFormClass, AInstance: string);
+
 implementation
 
 function _EndsWithText(const AStr, ASuffix: string): Boolean;
@@ -63,6 +69,13 @@ begin
   AInstance := AFormBase + 'Form';
   if SameText(AInstance, AUnitIdent) then
     AInstance := 'frm' + AFormBase;
+end;
+
+procedure DeriveCppFormIdentifiers(const AUnitName: string;
+  out AUnitIdent, AFormBase, AFormClass, AInstance: string);
+begin
+  DeriveFormIdentifiers(AUnitName, AUnitIdent, AFormBase, AFormClass, AInstance);
+  AInstance := Copy(AFormClass, 2, MaxInt);
 end;
 
 function CppIncludeGuardName(const AUnitName: string): string;

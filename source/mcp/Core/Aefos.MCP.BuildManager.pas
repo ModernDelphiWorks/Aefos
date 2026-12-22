@@ -40,11 +40,15 @@ type
     ['{8D4F1A93-6C27-4E5B-9A10-3F7E2D8B0C46}']
     function NewBuildId: string;
     procedure Register(const ABuildId: string);
+    procedure MarkStarted(const ABuildId: string);
+    function IsStarted(const ABuildId: string): Boolean;
+    function HasUnstartedBuild: Boolean;
     function GetState(const ABuildId: string;
       out AState: TMCPBuildState): Boolean;
     procedure SetState(const ABuildId: string; const AState: TMCPBuildState);
     function IsCancelled(const ABuildId: string): Boolean;
     function HasActiveBuild: Boolean;
+    procedure SyncActiveBuilds(const AState: TMCPBuildState);
   end;
 
   TMCPBuildManager = class(TInterfacedObject, IMCPBuildManager,
@@ -59,11 +63,15 @@ type
     // IMCPBuildManager
     function NewBuildId: string;
     procedure Register(const ABuildId: string);
+    procedure MarkStarted(const ABuildId: string);
+    function IsStarted(const ABuildId: string): Boolean;
+    function HasUnstartedBuild: Boolean;
     function GetState(const ABuildId: string;
       out AState: TMCPBuildState): Boolean;
     procedure SetState(const ABuildId: string; const AState: TMCPBuildState);
     function IsCancelled(const ABuildId: string): Boolean;
     function HasActiveBuild: Boolean;
+    procedure SyncActiveBuilds(const AState: TMCPBuildState);
     // IMCPCancellationSink
     procedure RequestCancel(const ABuildId: string);
   end;
@@ -89,6 +97,7 @@ type
   // A single build job: its current state plus its cancellation token.
   TBuildJob = record
     State: TMCPBuildState;
+    Started: Boolean;
     Token: IMCPCancellationToken;
   end;
 
@@ -154,10 +163,56 @@ var
   LJob: TBuildJob;
 begin
   LJob.State := bsRunning;
+  LJob.Started := False;
   LJob.Token := TMCPCancellationToken.Create;
   TCriticalSection(FLock).Enter;
   try
     TJobMap(FJobs).AddOrSetValue(ABuildId, LJob);
+  finally
+    TCriticalSection(FLock).Leave;
+  end;
+end;
+
+procedure TMCPBuildManager.MarkStarted(const ABuildId: string);
+var
+  LJob: TBuildJob;
+begin
+  TCriticalSection(FLock).Enter;
+  try
+    if TJobMap(FJobs).TryGetValue(ABuildId, LJob) then
+    begin
+      LJob.Started := True;
+      TJobMap(FJobs).AddOrSetValue(ABuildId, LJob);
+    end;
+  finally
+    TCriticalSection(FLock).Leave;
+  end;
+end;
+
+function TMCPBuildManager.IsStarted(const ABuildId: string): Boolean;
+var
+  LJob: TBuildJob;
+begin
+  Result := False;
+  TCriticalSection(FLock).Enter;
+  try
+    if TJobMap(FJobs).TryGetValue(ABuildId, LJob) then
+      Result := LJob.Started;
+  finally
+    TCriticalSection(FLock).Leave;
+  end;
+end;
+
+function TMCPBuildManager.HasUnstartedBuild: Boolean;
+var
+  LJob: TBuildJob;
+begin
+  Result := False;
+  TCriticalSection(FLock).Enter;
+  try
+    for LJob in TJobMap(FJobs).Values do
+      if (LJob.State = bsRunning) and (not LJob.Started) then
+        Exit(True);
   finally
     TCriticalSection(FLock).Leave;
   end;
@@ -225,6 +280,35 @@ begin
         Exit(True);
   finally
     TCriticalSection(FLock).Leave;
+  end;
+end;
+
+procedure TMCPBuildManager.SyncActiveBuilds(const AState: TMCPBuildState);
+var
+  LKey: string;
+  LKeys: TList<string>;
+  LJob: TBuildJob;
+begin
+  if AState = bsRunning then
+    Exit;
+  LKeys := TList<string>.Create;
+  TCriticalSection(FLock).Enter;
+  try
+    for LKey in TJobMap(FJobs).Keys do
+    begin
+      LJob := TJobMap(FJobs)[LKey];
+      if (LJob.State = bsRunning) and LJob.Started then
+        LKeys.Add(LKey);
+    end;
+    for LKey in LKeys do
+    begin
+      LJob := TJobMap(FJobs)[LKey];
+      LJob.State := AState;
+      TJobMap(FJobs).AddOrSetValue(LKey, LJob);
+    end;
+  finally
+    TCriticalSection(FLock).Leave;
+    LKeys.Free;
   end;
 end;
 

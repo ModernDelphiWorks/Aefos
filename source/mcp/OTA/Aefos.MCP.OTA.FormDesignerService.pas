@@ -177,12 +177,11 @@ begin
   Result := True;
 end;
 
-// Resolves AUnitName to the `.dfm` path of an active (scratch) project form
-// module (ADR-090-07 / BR10 — a form outside the active project does not
-// resolve, so SetDFMContent / SetFormProperty / SetComponentProperty refuse it
-// with `form-not-found`). Runs on the OTA main thread.
-function _ResolveScratchFormDfm(const AUnitName: string;
-  out ADfmPath: string): Boolean;
+// Resolves AUnitName to an active (scratch) project form module entry
+// (ADR-090-07 / BR10 — a form outside the active project does not resolve).
+// Runs on the OTA main thread.
+function _ResolveScratchFormItem(const AUnitName: string;
+  out AItem: TMCPRecordProjectForm): Boolean;
 var
   LProject: IOTAProject;
   LFor: Integer;
@@ -191,7 +190,7 @@ var
   LIsPath: Boolean;
 begin
   Result := False;
-  ADfmPath := '';
+  AItem := Default(TMCPRecordProjectForm);
   if not TFacadeShared.TryProject(LProject) then Exit;
   LIsPath := IsModulePathTarget(AUnitName);
   LBase := ChangeFileExt(ExtractFileName(AUnitName), '');
@@ -203,7 +202,7 @@ begin
         if SameNormalizedModulePath(LItem.ModulePath, AUnitName)
           or SameNormalizedModulePath(LItem.DfmPath, AUnitName) then
         begin
-          ADfmPath := LItem.DfmPath;
+          AItem := LItem;
           Exit(True);
         end;
       end
@@ -212,10 +211,26 @@ begin
         or SameText(LItem.Name + '.cpp', AUnitName)
         or SameText(ChangeFileExt(ExtractFileName(LItem.ModulePath), ''), LBase) then
       begin
-        ADfmPath := LItem.DfmPath;
+        AItem := LItem;
         Exit(True);
       end;
     end;
+end;
+
+// Resolves AUnitName to the `.dfm` path of an active (scratch) project form
+// module (ADR-090-07 / BR10 — a form outside the active project does not
+// resolve, so SetDFMContent / SetFormProperty / SetComponentProperty refuse it
+// with `form-not-found`). Runs on the OTA main thread.
+function _ResolveScratchFormDfm(const AUnitName: string;
+  out ADfmPath: string): Boolean;
+var
+  LItem: TMCPRecordProjectForm;
+begin
+  Result := _ResolveScratchFormItem(AUnitName, LItem);
+  if Result then
+    ADfmPath := LItem.DfmPath
+  else
+    ADfmPath := '';
 end;
 
 // Resolves AUnitName to its on-disk `.dfm`, materializing it first for a freshly
@@ -930,15 +945,23 @@ begin
       LFor: Integer;
       LFormEditor: IOTAFormEditor;
       LAmbiguous: TArray<string>;
+      LFormItem: TMCPRecordProjectForm;
     begin
       if not TFacadeShared.TryModuleServices(LMS) then Exit;
       if not TFacadeShared.ResolveUnitModule(AUnitName, LModule, LAmbiguous) then
       begin
         if Length(LAmbiguous) > 0 then
-          LReason := THarnessView.AmbiguousUnitReason(AUnitName, LAmbiguous)
-        else
+        begin
+          LReason := THarnessView.AmbiguousUnitReason(AUnitName, LAmbiguous);
+          Exit;
+        end;
+        if _ResolveScratchFormItem(AUnitName, LFormItem) then
+          LModule := LMS.OpenModule(LFormItem.ModulePath);
+        if not Assigned(LModule) then
+        begin
           LReason := 'form-not-found';
-        Exit;
+          Exit;
+        end;
       end;
       LReason := 'form-not-found';
       for LFor := 0 to LModule.GetModuleFileCount - 1 do

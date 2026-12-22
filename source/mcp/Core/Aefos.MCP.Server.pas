@@ -81,6 +81,7 @@ type
     FTransportFactory: TMCPTransportFactory;
     FMarshal: TMCPMainThreadMarshal;
     FStarted: Boolean;
+    FStopping: Boolean;
     FInitialized: Boolean;
     FLock: TCriticalSection;
     FServerVersion: string;
@@ -160,6 +161,7 @@ type
     // IMCPToolContext
     procedure MarshalToMainThread(const AProc: TThreadProcedure);
     function BudgetBytes: Integer;
+    function IsStopping: Boolean;
     // IMCPNotificationPublisher
     procedure NotifyResourceUpdated(const AUri: string);
     // Public helpers (used by tests; not part of the interface contract).
@@ -431,6 +433,7 @@ procedure TMCPServer.Start(const APipeName: string);
 begin
   if FStarted then
     Exit;
+  FStopping := False;
   FTransport := FTransportFactory();
   if not Assigned(FTransport) then
     raise EMCPInternalError.Create('TMCPServer.Start: transport factory returned nil');
@@ -447,6 +450,7 @@ procedure TMCPServer.Stop;
 var
   LTransport: IMCPTransport;
 begin
+  FStopping := True;
   if not FStarted then
     Exit;
   LTransport := FTransport;
@@ -479,6 +483,11 @@ end;
 function TMCPServer.BudgetBytes: Integer;
 begin
   Result := MCP_TOOL_RESULT_BUDGET;
+end;
+
+function TMCPServer.IsStopping: Boolean;
+begin
+  Result := FStopping;
 end;
 
 procedure TMCPServer._OnTransportFrame(const AFrame: string);

@@ -31,7 +31,8 @@ type
   TToolProcessOutcome = (
     poCompleted,   // the child ran to completion; see ExitCode
     poTimedOut,    // killed after ATimeoutMs elapsed
-    poSpawnError   // the process could not be started (bad path, etc.)
+    poSpawnError,  // the process could not be started (bad path, etc.)
+    poCancelled    // killed after ACancelEvent was signalled
   );
 
   TToolProcessResult = record
@@ -55,6 +56,10 @@ type
     class function Run(const AExePath, AArgs, AStdInput, AWorkDir: string;
       const ATimeoutMs: Cardinal;
       const AExtraEnv: TArray<TPair<string, string>>): TToolProcessResult; overload; static;
+    class function Run(const AExePath, AArgs, AStdInput, AWorkDir: string;
+      const ATimeoutMs: Cardinal;
+      const AExtraEnv: TArray<TPair<string, string>>;
+      const ACancelEvent: THandle): TToolProcessResult; overload; static;
   end;
 
 implementation
@@ -78,6 +83,62 @@ uses
 function GetTickCount64: UInt64; stdcall; external 'kernel32.dll' name 'GetTickCount64';
 {$IFEND}
 
+{$IF not Declared(JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)}
+const
+  JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = $00002000;
+  JobObjectExtendedLimitInformation = 9;
+{$IFEND}
+
+{$IF not Declared(TJobObjectBasicLimitInformation)}
+type
+  TJobObjectBasicLimitInformation = record
+    PerProcessUserTimeLimit: Int64;
+    PerJobUserTimeLimit: Int64;
+    LimitFlags: DWORD;
+    MinimumWorkingSetSize: NativeUInt;
+    MaximumWorkingSetSize: NativeUInt;
+    ActiveProcessLimit: DWORD;
+    Affinity: NativeUInt;
+    PriorityClass: DWORD;
+    SchedulingClass: DWORD;
+  end;
+
+  TIOCounters = record
+    ReadOperationCount: UInt64;
+    WriteOperationCount: UInt64;
+    OtherOperationCount: UInt64;
+    ReadTransferCount: UInt64;
+    WriteTransferCount: UInt64;
+    OtherTransferCount: UInt64;
+  end;
+
+  TJobObjectExtendedLimitInformation = record
+    BasicLimitInformation: TJobObjectBasicLimitInformation;
+    IoInfo: TIOCounters;
+    ProcessMemoryLimit: NativeUInt;
+    JobMemoryLimit: NativeUInt;
+    PeakProcessMemoryUsed: NativeUInt;
+    PeakJobMemoryUsed: NativeUInt;
+  end;
+{$IFEND}
+
+{$IF not Declared(CreateJobObjectW)}
+function CreateJobObjectW(lpJobAttributes: PSecurityAttributes;
+  lpName: PWideChar): THandle; stdcall; external 'kernel32.dll' name 'CreateJobObjectW';
+{$IFEND}
+
+{$IF not Declared(SetInformationJobObject)}
+function SetInformationJobObject(hJob: THandle;
+  JobObjectInformationClass: Integer; lpJobObjectInformation: Pointer;
+  cbJobObjectInformationLength: DWORD): BOOL; stdcall;
+  external 'kernel32.dll' name 'SetInformationJobObject';
+{$IFEND}
+
+{$IF not Declared(AssignProcessToJobObject)}
+function AssignProcessToJobObject(hJob, hProcess: THandle): BOOL; stdcall;
+  external 'kernel32.dll' name 'AssignProcessToJobObject';
+{$IFEND}
+
 { TToolProcessResult }
 
 function TToolProcessResult.Ok: Boolean;
@@ -91,6 +152,7 @@ begin
     poCompleted:  Result := 'completed';
     poTimedOut:   Result := 'timed-out';
     poSpawnError: Result := 'spawn-error';
+    poCancelled:  Result := 'cancelled';
   else
     Result := 'unknown';
   end;
@@ -205,9 +267,47 @@ end;
 class function TProcessRunner.Run(const AExePath, AArgs, AStdInput, AWorkDir: string;
   const ATimeoutMs: Cardinal;
   const AExtraEnv: TArray<TPair<string, string>>): TToolProcessResult;
+begin
+  Result := Run(AExePath, AArgs, AStdInput, AWorkDir, ATimeoutMs, AExtraEnv, 0);
+end;
+
+function _CreateKillOnCloseJob: THandle;
+var
+  LInfo: TJobObjectExtendedLimitInformation;
+begin
+  Result := CreateJobObjectW(nil, nil);
+  if Result = 0 then
+    Exit;
+  LInfo := Default(TJobObjectExtendedLimitInformation);
+  LInfo.BasicLimitInformation.LimitFlags := JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+  if not SetInformationJobObject(Result, JobObjectExtendedLimitInformation,
+    @LInfo, SizeOf(LInfo)) then
+  begin
+    CloseHandle(Result);
+    Result := 0;
+  end;
+end;
+
+procedure _KillProcessOrJob(var AJob: THandle; const AProcess: THandle);
+begin
+  if AJob <> 0 then
+  begin
+    CloseHandle(AJob);
+    AJob := 0;
+  end
+  else
+    TerminateProcess(AProcess, 1);
+  WaitForSingleObject(AProcess, 2000);
+end;
+
+class function TProcessRunner.Run(const AExePath, AArgs, AStdInput, AWorkDir: string;
+  const ATimeoutMs: Cardinal;
+  const AExtraEnv: TArray<TPair<string, string>>;
+  const ACancelEvent: THandle): TToolProcessResult;
 var
   LSa: TSecurityAttributes;
   LOutR, LOutW, LErrR, LErrW, LInR, LInW: THandle;
+  LJob: THandle;
   LStartup: TStartupInfo;
   LProc: TProcessInformation;
   LCmd, LWorkDir, LEnvBlock: string;
@@ -221,7 +321,10 @@ var
   LWait: DWORD;
   LExit: DWORD;
   LAlive: Boolean;
+  LHandles: array[0..1] of THandle;
 begin
+  if (ACancelEvent <> 0) and (WaitForSingleObject(ACancelEvent, 0) = WAIT_OBJECT_0) then
+    Exit(_Fail(poCancelled));
   LSa := Default(TSecurityAttributes);
   LSa.nLength := SizeOf(LSa);
   LSa.bInheritHandle := True;
@@ -267,16 +370,35 @@ begin
     LFlags := CREATE_NO_WINDOW;
   end;
 
+  LJob := 0;
+  if ACancelEvent <> 0 then
+  begin
+    LJob := _CreateKillOnCloseJob;
+    if LJob <> 0 then
+      LFlags := LFlags or CREATE_SUSPENDED;
+  end;
+
   LProc := Default(TProcessInformation);
   // UniqueString: CreateProcess may write to the command-line buffer.
   UniqueString(LCmd);
   if not CreateProcess(nil, PChar(LCmd), nil, nil, True,
     LFlags, LEnvPtr, LWorkPtr, LStartup, LProc) then
   begin
+    if LJob <> 0 then CloseHandle(LJob);
     CloseHandle(LOutR); CloseHandle(LOutW);
     CloseHandle(LErrR); CloseHandle(LErrW);
     CloseHandle(LInR); CloseHandle(LInW);
     Exit(_Fail(poSpawnError));
+  end;
+
+  if LJob <> 0 then
+  begin
+    if not AssignProcessToJobObject(LJob, LProc.hProcess) then
+    begin
+      CloseHandle(LJob);
+      LJob := 0;
+    end;
+    ResumeThread(LProc.hThread);
   end;
 
   // Parent does not need the child ends.
@@ -302,13 +424,29 @@ begin
     begin
       _DrainPipe(LOutR, LOutBuf);
       _DrainPipe(LErrR, LErrBuf);
-      LWait := WaitForSingleObject(LProc.hProcess, 25);
-      if LWait = WAIT_OBJECT_0 then
-        Break;
+      if ACancelEvent <> 0 then
+      begin
+        LHandles[0] := LProc.hProcess;
+        LHandles[1] := ACancelEvent;
+        LWait := WaitForMultipleObjects(2, @LHandles[0], False, 25);
+        if LWait = WAIT_OBJECT_0 then
+          Break;
+        if LWait = WAIT_OBJECT_0 + 1 then
+        begin
+          _KillProcessOrJob(LJob, LProc.hProcess);
+          Result.Outcome := poCancelled;
+          Break;
+        end;
+      end
+      else
+      begin
+        LWait := WaitForSingleObject(LProc.hProcess, 25);
+        if LWait = WAIT_OBJECT_0 then
+          Break;
+      end;
       if (ATimeoutMs > 0) and (GetTickCount64 - LStart > ATimeoutMs) then
       begin
-        TerminateProcess(LProc.hProcess, 1);
-        WaitForSingleObject(LProc.hProcess, 2000);
+        _KillProcessOrJob(LJob, LProc.hProcess);
         Result.Outcome := poTimedOut;
         Break;
       end;
@@ -323,6 +461,8 @@ begin
     Result.StdOut := _Decode(LOutBuf);
     Result.StdErr := _Decode(LErrBuf);
   finally
+    if LJob <> 0 then
+      CloseHandle(LJob);
     LOutBuf.Free;
     LErrBuf.Free;
     CloseHandle(LOutR);

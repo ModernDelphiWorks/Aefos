@@ -62,6 +62,7 @@ contains
   Aefos.MCP.AddonGateway in '..\..\source\mcp\Core\Aefos.MCP.AddonGateway.pas',
   Aefos.MCP.AuditLog in '..\..\source\mcp\Core\Aefos.MCP.AuditLog.pas',
   Aefos.MCP.BuildManager in '..\..\source\mcp\Core\Aefos.MCP.BuildManager.pas',
+  Aefos.MCP.BuildWait in '..\..\source\mcp\Core\Aefos.MCP.BuildWait.pas',
   Aefos.MCP.Consent in '..\..\source\mcp\Core\Aefos.MCP.Consent.pas',
   Aefos.MCP.EditTracker in '..\..\source\mcp\Core\Aefos.MCP.EditTracker.pas',
   Aefos.MCP.ReAnchor in '..\..\source\mcp\Core\Aefos.MCP.ReAnchor.pas',

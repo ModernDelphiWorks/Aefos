@@ -216,8 +216,9 @@ begin
     '- **Change code:** 1. `ReadUnit` (returns `content_hash`) -> 2. `EditUnit` with ' +
     '`base_hash`: `content_hash` -> 3. Chain the next `EditUnit` with the new ' +
     '`content_hash` returned by the previous `EditUnit`.' + #10 +
-    '- **Build-fix loop:** 1. `RunBuild` -> 2. Poll `GetBuildStatus` until ' +
-    '`succeeded`/`failed` -> 3. `GetCompilerErrors` -> 4. Fix with `EditUnit` -> 5. `RunBuild`.' + #10 +
+    '- **Build-fix loop:** 1. `RunBuild` (returns immediately; IDE stays free) -> ' +
+    '2. `GetBuildStatus` (waits up to 20 s; repeat if `running`) -> ' +
+    '3. `GetCompilerErrors` -> 4. Fix with `EditUnit` -> 5. `RunBuild`.' + #10 +
     '- **After `RenameUnit`:** Run `RunBuild` with `mode: "build"` (not `"make"`) so broken `#include`/`uses` references are caught.' + #10 +
     '- **Run and stop:** 1. `RunBuild` + empty `GetCompilerErrors` -> 2. `RunProject` ' +
     '(runs under debugger; `applied: true` confirms launch) -> 3. `StopRunningApp` ' +

@@ -108,8 +108,12 @@ type
     // unit for buffer edits. False when no source editor is active.
     class function ActiveSourceEditor(out ASource: IOTASourceEditor): Boolean; static;
 
-    // True when any of the module's editor buffers has unsaved changes. Backs the
-    // soft-write save/close paths and the build pre-save.
+    // True when AEditor is a modified edit buffer or modified IOTAFormEditor.
+    // Deliberately does NOT check IOTAEditor.Modified on project/group modules.
+    class function IsEditorModified(const AEditor: IOTAEditor): Boolean; static;
+
+    // True when any of the module's editor buffers or form editors has unsaved
+    // changes. Backs the soft-write save/close paths and the build pre-save.
     class function IsModuleModified(const AModule: IOTAModule): Boolean; static;
 
     // Serializes AModule's live (possibly unsaved) design form to text DFM via the
@@ -714,17 +718,28 @@ begin
   end;
 end;
 
+class function TFacadeShared.IsEditorModified(const AEditor: IOTAEditor): Boolean;
+var
+  LBuffer: IOTAEditBuffer;
+  LFormEditor: IOTAFormEditor;
+begin
+  Result := False;
+  if not Assigned(AEditor) then Exit;
+  if Supports(AEditor, IOTAEditBuffer, LBuffer) then
+    Exit(LBuffer.IsModified);
+  if Supports(AEditor, IOTAFormEditor, LFormEditor) then
+    Exit(AEditor.Modified);
+end;
+
 class function TFacadeShared.IsModuleModified(const AModule: IOTAModule): Boolean;
 var
   LIdx: Integer;
-  LBuffer: IOTAEditBuffer;
 begin
   Result := False;
   if not Assigned(AModule) then Exit;
   for LIdx := 0 to AModule.GetModuleFileCount - 1 do
-    if Supports(AModule.GetModuleFileEditor(LIdx), IOTAEditBuffer, LBuffer) then
-      if LBuffer.IsModified then
-        Exit(True);
+    if IsEditorModified(AModule.GetModuleFileEditor(LIdx)) then
+      Exit(True);
 end;
 
 class function TFacadeShared.TryModuleLiveDfmText(const AModule: IOTAModule;
@@ -780,14 +795,13 @@ function _ModuleHasUnsavedSibling(const AModule: IOTAModule;
 var
   LIdx: Integer;
   LEditor: IOTAEditor;
-  LBuffer: IOTAEditBuffer;
 begin
   Result := False;
   if not Assigned(AModule) then Exit;
   for LIdx := 0 to AModule.GetModuleFileCount - 1 do
   begin
     LEditor := AModule.GetModuleFileEditor(LIdx);
-    if Supports(LEditor, IOTAEditBuffer, LBuffer) and LBuffer.IsModified
+    if TFacadeShared.IsEditorModified(LEditor)
       and not SameText(LEditor.FileName, AWrittenPath) then
       Exit(True);
   end;

@@ -55,6 +55,8 @@ uses
   Aefos.Chat.Core.VisualBroadcast,
   Aefos.Chat.Core.VisualReporter,
   Aefos.Chat.Core.ToolCallLine,
+  Aefos.Chat.Core.ReResolvePlan,
+  Aefos.Compat.MainThread,
   Aefos.MCP.AuditLog,
   Aefos.MCP.Consent,
   Aefos.MCP.InspectorBridge,
@@ -189,6 +191,7 @@ var
   // closed 15:42, process still alive and still listening at 15:48.
   GHttpStopping: Boolean = False;
   GLastResolvedProjectRoot: string = '';
+  GReResolveDeferred: Boolean = False;
 
 // ADR-083/084/085: re-runnable, guarded composition of the
 // config-and-executor graph. Forward-declared so callers earlier in the unit
@@ -3139,9 +3142,27 @@ type
   // thread or the chat panel/WebView2 isn't ready, so the facade falls back to
   // the VCL modal. Each presentation thus owns its own thread model.
   THtmlConsentPresenter = class(TInterfacedObject, IMCPConsentPresenter)
+  private
+    FLastAnsweredTool: string;
+    FLastAnswer: TMCPConsentDecision;
+    FResolutionSeq: Integer;
+  public
     function TryRequestDecision(const AToolName, ASummary, ADetail: string;
       out ADecision: TMCPConsentDecision): Boolean;
   end;
+
+// ON SCREEN, not merely existing. GChatPanel is set the first time a panel is
+// created and never returns to nil, so "Assigned" was true for a user who had
+// CLOSED the chat -- and the card then rendered into a hidden window and
+// reported success. The request was never seen and the five-minute timeout
+// denied it for them. IsWindowVisible rather than the VCL Visible property:
+// a panel the dock manager has hidden still reads Visible=True (the same trap
+// the dock reconciler ran into).
+function _ChatPanelOnScreen: Boolean;
+begin
+  Result := Assigned(GChatPanel) and (not GChatPanelShuttingDown) and
+    GChatPanel.HandleAllocated and IsWindowVisible(GChatPanel.Handle);
+end;
 
 function THtmlConsentPresenter.TryRequestDecision(const AToolName, ASummary,
   ADetail: string; out ADecision: TMCPConsentDecision): Boolean;
@@ -3151,6 +3172,7 @@ var
   LDecision: TMCPConsentDecision;
   LDone: Boolean;
   LStart: UInt64;
+  LSeqBefore: Integer;
 begin
   ADecision := cdDenied;
   Result := False;
@@ -3172,19 +3194,39 @@ begin
   // A False from here still means "could not show", never "denied" -- the
   // facade then uses the VCL card, which stays as the floor for a machine with
   // no working WebView2.
-  //
-  // ON SCREEN, not merely existing. GChatPanel is set the first time a panel is
-  // created and never returns to nil, so "Assigned" was true for a user who had
-  // CLOSED the chat -- and the card then rendered into a hidden window and
-  // reported success. The request was never seen and the five-minute timeout
-  // denied it for them. IsWindowVisible rather than the VCL Visible property:
-  // a panel the dock manager has hidden still reads Visible=True (the same trap
-  // the dock reconciler ran into).
-  if TAefosConsentModel.RoutesToOwnWindow(Assigned(GChatPanel),
-       Assigned(GChatPanel) and GChatPanel.HandleAllocated and
-       IsWindowVisible(GChatPanel.Handle)) then
+  if TAefosConsentModel.RoutesToOwnWindow(Assigned(GChatPanel), _ChatPanelOnScreen) then
     Exit(TAefosConsentWebForm.TryExecute(AToolName, ASummary, ADetail,
       CTimeoutMs, ADecision));
+
+  // One card at a time: a second request waits for its turn IN the chat. It must
+  // never answer the first one, nor open a window of its own.
+  LStart := GetTickCount64;
+  if GChatPanel.PermissionPending then
+  begin
+    LSeqBefore := FResolutionSeq;
+    while _ChatPanelOnScreen and GChatPanel.PermissionPending and
+          (GetTickCount64 - LStart < CTimeoutMs) do
+    begin
+      CheckSynchronize;
+      Application.ProcessMessages;
+      Sleep(10);
+    end;
+    if GetTickCount64 - LStart >= CTimeoutMs then
+    begin
+      ADecision := cdDenied;
+      Exit(True);
+    end;
+    if TAefosConsentModel.RoutesToOwnWindow(Assigned(GChatPanel), _ChatPanelOnScreen) then
+      Exit(TAefosConsentWebForm.TryExecute(AToolName, ASummary, ADetail,
+        CTimeoutMs, ADecision));
+    if (FResolutionSeq <> LSeqBefore) and
+       QueuedConsentInherits(FLastAnsweredTool, AToolName, FLastAnswer) then
+    begin
+      ADecision := FLastAnswer;
+      Exit(True);
+    end;
+  end;
+
   LDecision := cdDenied;
   LDone := False;
   // Show the HTML modal; ShowPermission returns False if the WebView2 isn't
@@ -3192,13 +3234,15 @@ begin
   if not GChatPanel.ShowPermission(AToolName, ASummary, ADetail,
        procedure(ADec: TMCPConsentDecision)
        begin
+         FLastAnsweredTool := AToolName;
+         FLastAnswer := ADec;
+         Inc(FResolutionSeq);
          LDecision := ADec;
          LDone := True;
        end) then
     Exit;
   // PUMP the loop until the click posts perm:* (sets LDone) or the cap elapses.
   // This presenter OWNS its threading; the shared facade stays UI-agnostic.
-  LStart := GetTickCount64;
   while (not LDone) and (GetTickCount64 - LStart < CTimeoutMs) do
   begin
     CheckSynchronize;
@@ -3628,7 +3672,12 @@ var
   LDesiredKind: TExecutorKind;
   LCurrentKind: TExecutorKind;
   LHadProfile: Boolean;
+  LHasGraph: Boolean;
+  LKindChanged: Boolean;
+  LRootChanged: Boolean;
+  LTurnRunning: Boolean;
   LCurrentRoot: string;
+  LAction: TReResolveAction;
 begin
   try
     LCurrentRoot := _ResolveActiveProjectRoot;
@@ -3641,9 +3690,34 @@ begin
     LCurrentKind := ekClaude;
     if LHadProfile then
       LCurrentKind := GExecutorProfile.Kind;
-    if not TProviderRegistry.ExecutorGraphNeedsReResolve(LHadProfile, LCurrentKind, LDesiredKind) and
-       (LCurrentRoot = GLastResolvedProjectRoot) then
-      Exit;
+    LHasGraph := LHadProfile and Assigned(GCommandExecutor);
+    LKindChanged := LHadProfile and (LCurrentKind <> LDesiredKind);
+    LRootChanged := LCurrentRoot <> GLastResolvedProjectRoot;
+    LTurnRunning := Assigned(GCommandExecutor) and GCommandExecutor.IsRunning;
+    LAction := PlanReResolve(LHasGraph, LKindChanged, LRootChanged, LTurnRunning);
+    case LAction of
+      rraNone:
+        Exit;
+      rraDefer:
+        begin
+          GReResolveDeferred := True;
+          Exit;
+        end;
+      rraRootOnly:
+        begin
+          if Assigned(GCommandReplicator) then
+            try
+              GCommandReplicator.Replicate;
+            except
+              on E: Exception do
+                OutputDebugString(PChar(
+                  'Aefos: command auto-replicate skipped: ' + E.Message));
+            end;
+          GLastResolvedProjectRoot := LCurrentRoot;
+          Exit;
+        end;
+    end;
+    GReResolveDeferred := False;
     // Teardown-before-construct (BR-3): release the old executor's holders
     // (AgentSuggest captures it by-value) so its interface refcount hits
     // zero and Destroy runs before the new graph is built.
@@ -3932,6 +4006,15 @@ begin
         GVisualReporter.Broadcast.CloseLive;
       if Assigned(GFormChangesAdapter) then
         GFormChangesAdapter.FinishTurn;
+      if GReResolveDeferred then
+      begin
+        GReResolveDeferred := False;
+        TAefosMainThread.ForceQueue(
+          procedure
+          begin
+            _ResolveExecutorGraph;
+          end);
+      end;
     end;
   GChatPanel.OnMemoryLoad :=
     function: string
@@ -4425,7 +4508,7 @@ var
 begin
   LCaller := ReturnAddress;
   OutputDebugString(PChar(Format(
-    '[Aefos] AbstractErrorProc fired — return address $%p',
+    '[Aefos] AbstractErrorProc fired ' + #$2014 + ' return address $%p',
     [LCaller])));
   if Assigned(GPriorAbstractErrorProc) and (GPriorAbstractErrorProc <> @_AefosAbstractErrorHook) then
     TProcedure(GPriorAbstractErrorProc)()
@@ -4565,7 +4648,10 @@ finalization
   end);
   _GuardedShutdown('VisualReporter',  procedure begin FreeAndNil(GVisualReporter); end);
   _GuardedShutdown('CommandPalette',  procedure begin _ShutdownCommandPalette; end);
-  _GuardedShutdown('CommandExecutor',   procedure begin _ShutdownCommandExecutor; end);
+  _GuardedShutdown('CommandExecutor',   procedure begin
+    GReResolveDeferred := False;
+    _ShutdownCommandExecutor;
+  end);
   _GuardedShutdown('CommandReplicator', procedure begin _ShutdownCommandReplicator; end);
   // (ChatDesktopClass unregister now lives in the ChatPanel unit finalization, to
   // pair its initialization-time RegisterFieldAddress.)

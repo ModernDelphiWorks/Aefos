@@ -40,7 +40,7 @@ const
     '#ds-perm-backdrop { position: fixed; inset: 0; z-index: 64; ' +
     'background: rgba(6,7,10,0.66); backdrop-filter: blur(3px); ' +
     'display: grid; place-items: center; }' + sLineBreak +
-    '#ds-perm-modal { width: min(560px, 94vw); ' +
+    '#ds-perm-modal { width: min(560px, 94vw); container-type: inline-size; ' +
     'background: var(--ds-code-bg, #171a21); border: 1px solid var(--ds-border); ' +
     'border-radius: 16px; box-shadow: 0 24px 70px rgba(0,0,0,0.55); ' +
     'overflow: hidden; animation: ds-mem-pop .18s ease; }' + sLineBreak +
@@ -70,10 +70,12 @@ const
     'border: 1px solid var(--ds-border); border-radius: 10px; padding: 11px 13px; ' +
     'font-family: "Cascadia Code", Consolas, monospace; font-size: 12px; line-height: 1.5; ' +
     'color: var(--ds-fg); white-space: pre-wrap; max-height: 150px; overflow: auto; }' + sLineBreak +
-    '#ds-perm-modal .ds-perm-foot { display: flex; align-items: center; gap: 10px; ' +
-    'padding: 14px 22px 20px; }' + sLineBreak +
+    '#ds-perm-modal .ds-perm-foot { display: flex; flex-wrap: wrap; align-items: center; ' +
+    'justify-content: flex-end; gap: 10px; padding: 14px 22px 20px; }' + sLineBreak +
+    (* The hint keeps a line of its own, so the three buttons always share one
+       row whatever the session label says. *)
+    '#ds-perm-modal .ds-perm-foot .ds-perm-hint { flex: 0 0 100%; }' + sLineBreak +
     '#ds-perm-modal .ds-perm-hint { font-size: 11px; color: var(--ds-secondary); }' + sLineBreak +
-    '#ds-perm-modal .ds-perm-spacer { flex: 1; }' + sLineBreak +
     '#ds-perm-modal .ds-perm-act { padding: 9px 16px; border-radius: 10px; ' +
     'font-size: 13px; font-weight: 600; cursor: pointer; border: 1px solid var(--ds-border); ' +
     'background: #1c2029; color: var(--ds-fg); }' + sLineBreak +
@@ -82,7 +84,11 @@ const
     'box-shadow: 0 0 0 3px rgba(var(--ds-blue-rgb),0.16); }' + sLineBreak +
     '#ds-perm-modal .ds-perm-act.ds-perm-primary { border: none; color: #fff; ' +
     'background: linear-gradient(135deg, var(--ds-primary-hi), var(--ds-primary-lo)); ' +
-    'box-shadow: 0 6px 18px rgba(var(--ds-primary-rgb),0.32); }' + sLineBreak;
+    'box-shadow: 0 6px 18px rgba(var(--ds-primary-rgb),0.32); }' + sLineBreak +
+    (* Too narrow for the longest label in one row: all three stack, never a mix.
+       Asks the CARD's width, not the viewport's: the consent window resizes its
+       viewport to fit the card, and a viewport query there would feed back. *)
+    '@container (max-width: 519px) { #ds-perm-modal .ds-perm-act { flex: 0 0 100%; } }' + sLineBreak;
 
   (* The markup. Button ORDER is load-bearing: Deny -> Allow for this session ->
      Allow once. Reversing it was enough, on its own, to make the prompt read as
@@ -109,7 +115,6 @@ const
     '    </div>' + sLineBreak +
     '    <div class="ds-perm-foot">' + sLineBreak +
     '      <span class="ds-perm-hint">Safe default: <b>Deny</b>.</span>' + sLineBreak +
-    '      <span class="ds-perm-spacer"></span>' + sLineBreak +
     '      <button class="ds-perm-act ds-perm-deny" id="ds-perm-deny" type="button">Deny</button>' + sLineBreak +
     '      <button class="ds-perm-act" id="ds-perm-session" type="button">' +
     'Allow for this session</button>' + sLineBreak +
@@ -4299,7 +4304,7 @@ const
     '    var nb = document.getElementById("ds-hd-new");' + sLineBreak +
     '    if(nb){ nb.classList.add("ds-hd-accent"); }' + sLineBreak +
     '    var footer = document.getElementById("ds-footer");' + sLineBreak +
-    '    if(footer){ footer.textContent = "Aefos — ready."; footer.className = ""; }' + sLineBreak +
+    '    if(footer){ footer.textContent = "Aefos \u2014 ready."; footer.className = ""; }' + sLineBreak +
     '    var typing = document.getElementById("ds-typing");' + sLineBreak +
     '    if(typing) typing.style.display = "none";' + sLineBreak +
     '  };' + sLineBreak +
@@ -5189,9 +5194,9 @@ const
     '    var tag=document.createElement("span"); tag.className="ds-mcp-tag"+(kind==="http"?" ds-mcp-http":"")' +
     '+(kind==="lock"?" ds-mcp-lockt":""); tag.textContent=tagtxt; row.appendChild(tag);' + sLineBreak +
     '    if(idx>=0){' + sLineBreak +
-    '      var be=document.createElement("button"); be.className="ds-mcp-act"; be.textContent="✎"; ' +
+    '      var be=document.createElement("button"); be.className="ds-mcp-act"; be.textContent="\u270E"; ' +
     'be.title="Edit"; be.addEventListener("click",function(){ mcpOpenForm(idx); }); row.appendChild(be);' + sLineBreak +
-    '      var br=document.createElement("button"); br.className="ds-mcp-act"; br.textContent="×"; ' +
+    '      var br=document.createElement("button"); br.className="ds-mcp-act"; br.textContent="\u00D7"; ' +
     'br.title="Remove"; br.addEventListener("click",function(){ mcpModel.splice(idx,1); mcpRender(); }); row.appendChild(br);' + sLineBreak +
     '    }' + sLineBreak +
     '    return row;' + sLineBreak +
@@ -5390,12 +5395,12 @@ const
     '      if(a.kind === "image" && a.thumb){ var im = document.createElement("img"); ' +
     'im.src = a.thumb; im.title = a.name; card.appendChild(im); }' + sLineBreak +
     '      else { var ic = document.createElement("div"); ic.className = "ds-chip-ic"; ' +
-    'ic.textContent = "📄"; card.appendChild(ic);' + sLineBreak +
+    'ic.textContent = "\uD83D\uDCC4"; card.appendChild(ic);' + sLineBreak +
     '        var nm = document.createElement("div"); nm.className = "ds-chip-nm"; ' +
     'nm.textContent = a.name; nm.title = a.name; card.appendChild(nm); }' + sLineBreak +
     '      chip.appendChild(card);' + sLineBreak +
     '      var x = document.createElement("button"); x.className = "ds-chip-x"; ' +
-    'x.type = "button"; x.textContent = "×"; x.title = "Remove";' + sLineBreak +
+    'x.type = "button"; x.textContent = "\u00D7"; x.title = "Remove";' + sLineBreak +
     '      x.addEventListener("click", function(){ window._dsAttachments.splice(i, 1); dsRenderAttach(); });' + sLineBreak +
     '      chip.appendChild(x); bar.appendChild(chip);' + sLineBreak +
     '    });' + sLineBreak +
@@ -5619,13 +5624,13 @@ const
     'bEl.textContent = it.title || "(untitled)";' + sLineBreak +
     '      var spEl = document.createElement("span");' + sLineBreak +
     '      /* Joined from the parts that EXIST. Concatenating fixed separators' + sLineBreak +
-    '         left a row with no recorded executor starting on " · ", which' + sLineBreak +
+    '         left a row with no recorded executor starting on a middle dot, which' + sLineBreak +
     '         reads as a missing word rather than an absent field. */' + sLineBreak +
     '      var bits = [];' + sLineBreak +
     '      if (it.cli) bits.push(it.cli);' + sLineBreak +
     '      if (it.when) bits.push(it.when);' + sLineBreak +
     '      if (it.count) bits.push(it.count + " msgs");' + sLineBreak +
-    '      spEl.textContent = bits.join(" · ");' + sLineBreak +
+    '      spEl.textContent = bits.join(" \u00B7 ");' + sLineBreak +
     '      rt.appendChild(bEl); rt.appendChild(spEl);' + sLineBreak +
     '      row.appendChild(ri); row.appendChild(rt);' + sLineBreak +
     '      if(it.current){ var bdg = document.createElement("span"); ' +

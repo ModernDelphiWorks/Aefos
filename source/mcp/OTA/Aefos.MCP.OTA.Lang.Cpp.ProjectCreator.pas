@@ -20,7 +20,8 @@ uses
   System.Classes,
   System.IOUtils,
   ToolsAPI,
-  Aefos.Tools.Templates,
+
+  Aefos.Harness.View,  Aefos.Tools.Templates,
   Aefos.Tools.Files,
   Aefos.Tools.Project,
   Aefos.MCP.Tools.Scaffold;
@@ -134,7 +135,10 @@ begin
           LProjPath := LDir;
         if (LRes.MainFile <> '') and
            Supports(BorlandIDEServices, IOTAActionServices, LOpenAct) then
+        begin
+          THarnessView.NotifyBeforeModuleClose('');
           LOpenAct.OpenFile(LProjPath);
+        end;
         LApplied := True;
       except
         on E: Exception do

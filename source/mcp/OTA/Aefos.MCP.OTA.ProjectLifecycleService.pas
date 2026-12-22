@@ -53,6 +53,7 @@ uses
   Aefos.MCP.UnitGenerators,
   Aefos.MCP.OTA.Lang.Contracts,
   Aefos.MCP.OTA.Lang.Registry,
+  Aefos.Harness.View,
   Aefos.MCP.OTA.FacadeShared,
   Aefos.MCP.OTA.UnitCreatePolicy;
 
@@ -278,7 +279,10 @@ begin
     begin
       try
         if Supports(BorlandIDEServices, IOTAModuleServices, LMS) then
+        begin
+          THarnessView.NotifyBeforeModuleClose('');
           LDone := LMS.CloseAll;
+        end;
       except
         LDone := False;
       end;

@@ -23,6 +23,7 @@ uses
   System.IOUtils,
   Aefos.Compat.IO,
   ToolsAPI,
+  Aefos.Harness.View,
   Aefos.MCP.OTA.FacadeShared;
 
 type
@@ -555,6 +556,7 @@ begin
           Exit;
         LSource := _ProjSource(AName, LKind);
         TDirectory.CreateDirectory(LDir);
+        THarnessView.NotifyBeforeModuleClose('');
         LModule := LServices.CreateModule(
           TNewProjectCreator.Create(LKind, LSourcePath, LSource));
         if not Assigned(LModule) then

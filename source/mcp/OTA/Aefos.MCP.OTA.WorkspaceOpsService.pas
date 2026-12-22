@@ -242,9 +242,14 @@ begin
       procedure
       var
         LActions: IOTAActionServices;
+        LExt: string;
       begin
         if not Assigned(BorlandIDEServices) then Exit;
         if not Supports(BorlandIDEServices, IOTAActionServices, LActions) then Exit;
+        LExt := LowerCase(ExtractFileExt(APath));
+        if (LExt = '.dproj') or (LExt = '.cbproj') or
+           (LExt = '.groupproj') or (LExt = '.bdsproj') then
+          THarnessView.NotifyBeforeModuleClose('');
         LResult := LActions.OpenFile(APath);
       end);
   except
@@ -624,6 +629,7 @@ begin
       if not TFacadeShared.ResolveUnitModule(AFilePath, LModule) then Exit;
       if ASaveFirst and TFacadeShared.IsModuleModified(LModule) then
         if not LModule.Save(False, True) then Exit;
+      THarnessView.NotifyBeforeModuleClose(LModule.FileName);
       LResult := LModule.Close;
     end);
   except

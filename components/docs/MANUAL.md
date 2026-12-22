@@ -147,7 +147,7 @@ Os pacotes da suite estão localizados em `components\package\Delphi\`:
 3. **`dclAefosComponents.dpk` (Designtime)**:
    - Requer `rtl`, `vcl`, `designide` e `Aefos.Components`.
    - Registra todos os componentes na paleta da IDE na categoria **`Aefos AI`**.
-   - Para instalar: Abra o pacote no Delphi, clique com o botão direito no Project Manager e selecione **Install** (ou execute `pwsh -File scripts\build-components.ps1` após `scripts\build-packages.ps1`).
+   - Para instalar: Abra o pacote no Delphi, clique com o botão direito no Project Manager e selecione **Install**. Se preferir compilar pela linha de comando (`scripts\build-packages.ps1` e depois `scripts\build-components.ps1`), registre o `dclAefosComponents` gerado em **Component > Install Packages > Add**: o script não o registra.
 
 ### Assistente de Novo Projeto (File > New)
 

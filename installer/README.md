@@ -28,6 +28,9 @@ finds a required BPL through `PATH` and every version's `Bpl` folder is on it.
 | `Aefos.Data<sfx>.bpl` | `{app}\Bpl` | runtime (static SQLite) |
 | `Aefos.OTA.Chat<sfx>.bpl` | `{app}\Bpl` | **design-time** (registered) |
 | `Aefos.OTA.Terminal<sfx>.bpl` | `{app}\Bpl` | **design-time** (registered) |
+| `Aefos.Components<sfx>.bpl` | `{app}\Bpl` | runtime (optional `components` task) |
+| `dclAefosComponents<sfx>.bpl` | `{app}\Bpl` | **design-time** (optional `components` task, registered) |
+| `sdk\*` | `{app}\sdk` | component sources + `LICENSE` (optional `components` task) |
 | `mcp-bridge.ps1` | `{app}` | Terminal MCP relay (one fixed copy) |
 | `pytools\*` (5 default tools) | `{userappdata}\Aefos\pytools` | drop-a-folder Python MCP tools |
 
@@ -87,7 +90,9 @@ hardcoded Embarcadero path. The PowerShell helper fills `.\bpl` for you.
    pwsh -File build-installer.ps1
    ```
    It copies the 6 BPLs (default source: the RAD Studio public Bpl output) into
-   `.\bpl`, then compiles the script. Result: `Output\Aefos-Setup-<ver>.exe`.
+   `.\bpl`, validates that both component BPLs (`Aefos.Components` and
+   `dclAefosComponents`, built via `scripts\build-components.ps1`) are also
+   staged for each version, then compiles the script. Result: `Output\Aefos-Setup-<ver>.exe`.
 
    Override paths if needed:
    ```

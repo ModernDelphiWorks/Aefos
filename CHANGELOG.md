@@ -10,6 +10,7 @@ Dates are in `YYYY-MM-DD`.
 
 ### Added
 
+- The installer can also install the Aefos components (unticked by default): palette, MCP Server Project wizard, their sources and the Delphi library path, so a component dropped on a form compiles with nothing to configure.
 - `aefos-mcp` skill, from live use: when red and green appear, what a save approves, Undo/Redo between two reads. `GetPendingReviews` returns `auto_save`, and the server version carries the build time of the loaded package.
 - `aefos-mcp` skill field guide (`Aefos.MCP.Manual.RenderSkillMarkdown`): shortened the 5 operating rules and added task recipes, pending-review semantics, C++Builder support/Delphi-only table, unsaved-project behavior, `GetReviewFeedback` guidance, and a reason-codes reference table (under 150 lines).
 - Form-changes card Undo/Redo feedback (`Aefos.MCP.OTA.ReviewGate`, `Aefos.OTA.IDE.GutterReview`, `Aefos.OTA.Chat.Adapter.FormChanges`): queue `[undone]` / `[redone]` feedback lines into `GReviewFeedback` via `TReviewGate.PushReviewFeedback` / `FormatCardFeedbackLine` when `HandleAction` completes with `'done'`.

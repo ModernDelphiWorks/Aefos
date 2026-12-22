@@ -132,6 +132,8 @@ Basta declarar as units necessárias no `uses` e instanciar os componentes em c�
 
 ### 2.2 Pacotes Delphi (Win32 e Win64)
 
+> **Forma mais fácil:** marque a opção opcional **Instalar componentes Aefos** no instalador do Aefos (`Aefos-Setup-<ver>.exe`). Ele instala as BPLs dos componentes na paleta da IDE (Win32), copia os fontes necessários para `{app}\sdk`, adiciona os diretórios ao *Library Search Path* (Win32 e Win64) e preenche a pasta padrão do assistente *MCP Server Project*.
+
 O pacote runtime dos componentes compartilha as units de compatibilidade JSON com o plugin através do pacote `Aefos.Compat.dpk` (localizado em `packages\Delphi\`):
 
 1. **`Aefos.Compat.dpk` (Runtime compartilhado, compilar primeiro)**:

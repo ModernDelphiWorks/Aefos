@@ -229,6 +229,15 @@ Source: "redist\cli\gemini.exe"; DestDir: "{userappdata}\Aefos\bin"; Flags: igno
 ; under Lazarus would be a compliance gap, not just clutter.
 Source: "redist\cli\THIRD-PARTY-LICENSES.txt"; DestDir: "{userappdata}\Aefos\bin"; Flags: ignoreversion skipifsourcedoesntexist uninsneveruninstall
 
+; Optional Aefos components SDK sources (needed to compile user projects and
+; validated by the MCP Server Project wizard). Design-time wizard sources are
+; intentionally omitted.
+Source: "..\source\compat\*.pas";          DestDir: "{app}\sdk\source\compat";             Flags: ignoreversion; Check: WizardIsTaskSelected('components')
+Source: "..\components\source\mcp\*";      DestDir: "{app}\sdk\components\source\mcp";     Flags: recursesubdirs createallsubdirs ignoreversion; Check: WizardIsTaskSelected('components')
+Source: "..\components\source\ai\*";       DestDir: "{app}\sdk\components\source\ai";      Flags: recursesubdirs createallsubdirs ignoreversion; Check: WizardIsTaskSelected('components')
+Source: "..\components\source\optional\*"; DestDir: "{app}\sdk\components\source\optional"; Flags: recursesubdirs createallsubdirs ignoreversion; Check: WizardIsTaskSelected('components')
+Source: "..\LICENSE";                      DestDir: "{app}\sdk";                           Flags: ignoreversion; Check: WizardIsTaskSelected('components')
+
 ; --- Delphi 10 Seattle (BDS 17.0) payload - only if staged; installed if chosen -
 #if HaveD10S
 Source: "{#BplSrc}\{#VerD10S}\Aefos.Harness{#SufD10S}.bpl";       DestDir: "{commondocs}\Embarcadero\Studio\{#VerD10S}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD10S}')
@@ -244,6 +253,8 @@ Source: "{#BplSrc}\{#VerD10S}\sqlite3.dll";      DestDir: "{commondocs}\Embarcad
 Source: "{#BplSrc}\{#VerD10S}\Aefos.OTA.Chat{#SufD10S}.bpl";      DestDir: "{commondocs}\Embarcadero\Studio\{#VerD10S}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD10S}')
 Source: "{#BplSrc}\{#VerD10S}\Aefos.OTA.Terminal{#SufD10S}.bpl";  DestDir: "{commondocs}\Embarcadero\Studio\{#VerD10S}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD10S}')
 Source: "{#BplSrc}\{#VerD10S}\dclAefosWebView{#SufD10S}.bpl";     DestDir: "{commondocs}\Embarcadero\Studio\{#VerD10S}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD10S}')
+Source: "{#BplSrc}\{#VerD10S}\Aefos.Components{#SufD10S}.bpl";    DestDir: "{commondocs}\Embarcadero\Studio\{#VerD10S}\Bpl"; Flags: ignoreversion; Check: WantComponents('{#VerD10S}')
+Source: "{#BplSrc}\{#VerD10S}\dclAefosComponents{#SufD10S}.bpl"; DestDir: "{commondocs}\Embarcadero\Studio\{#VerD10S}\Bpl"; Flags: ignoreversion; Check: WantComponents('{#VerD10S}')
 #endif
 
 #if HaveD10B
@@ -260,6 +271,8 @@ Source: "{#BplSrc}\{#VerD10B}\sqlite3.dll";      DestDir: "{commondocs}\Embarcad
 Source: "{#BplSrc}\{#VerD10B}\Aefos.OTA.Chat{#SufD10B}.bpl";      DestDir: "{commondocs}\Embarcadero\Studio\{#VerD10B}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD10B}')
 Source: "{#BplSrc}\{#VerD10B}\Aefos.OTA.Terminal{#SufD10B}.bpl";  DestDir: "{commondocs}\Embarcadero\Studio\{#VerD10B}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD10B}')
 Source: "{#BplSrc}\{#VerD10B}\dclAefosWebView{#SufD10B}.bpl";     DestDir: "{commondocs}\Embarcadero\Studio\{#VerD10B}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD10B}')
+Source: "{#BplSrc}\{#VerD10B}\Aefos.Components{#SufD10B}.bpl";    DestDir: "{commondocs}\Embarcadero\Studio\{#VerD10B}\Bpl"; Flags: ignoreversion; Check: WantComponents('{#VerD10B}')
+Source: "{#BplSrc}\{#VerD10B}\dclAefosComponents{#SufD10B}.bpl"; DestDir: "{commondocs}\Embarcadero\Studio\{#VerD10B}\Bpl"; Flags: ignoreversion; Check: WantComponents('{#VerD10B}')
 #endif
 
 #if HaveD10T
@@ -276,6 +289,8 @@ Source: "{#BplSrc}\{#VerD10T}\sqlite3.dll";      DestDir: "{commondocs}\Embarcad
 Source: "{#BplSrc}\{#VerD10T}\Aefos.OTA.Chat{#SufD10T}.bpl";      DestDir: "{commondocs}\Embarcadero\Studio\{#VerD10T}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD10T}')
 Source: "{#BplSrc}\{#VerD10T}\Aefos.OTA.Terminal{#SufD10T}.bpl";  DestDir: "{commondocs}\Embarcadero\Studio\{#VerD10T}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD10T}')
 Source: "{#BplSrc}\{#VerD10T}\dclAefosWebView{#SufD10T}.bpl";     DestDir: "{commondocs}\Embarcadero\Studio\{#VerD10T}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD10T}')
+Source: "{#BplSrc}\{#VerD10T}\Aefos.Components{#SufD10T}.bpl";    DestDir: "{commondocs}\Embarcadero\Studio\{#VerD10T}\Bpl"; Flags: ignoreversion; Check: WantComponents('{#VerD10T}')
+Source: "{#BplSrc}\{#VerD10T}\dclAefosComponents{#SufD10T}.bpl"; DestDir: "{commondocs}\Embarcadero\Studio\{#VerD10T}\Bpl"; Flags: ignoreversion; Check: WantComponents('{#VerD10T}')
 #endif
 
 #if HaveD10R
@@ -292,6 +307,8 @@ Source: "{#BplSrc}\{#VerD10R}\sqlite3.dll";      DestDir: "{commondocs}\Embarcad
 Source: "{#BplSrc}\{#VerD10R}\Aefos.OTA.Chat{#SufD10R}.bpl";      DestDir: "{commondocs}\Embarcadero\Studio\{#VerD10R}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD10R}')
 Source: "{#BplSrc}\{#VerD10R}\Aefos.OTA.Terminal{#SufD10R}.bpl";  DestDir: "{commondocs}\Embarcadero\Studio\{#VerD10R}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD10R}')
 Source: "{#BplSrc}\{#VerD10R}\dclAefosWebView{#SufD10R}.bpl";     DestDir: "{commondocs}\Embarcadero\Studio\{#VerD10R}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD10R}')
+Source: "{#BplSrc}\{#VerD10R}\Aefos.Components{#SufD10R}.bpl";    DestDir: "{commondocs}\Embarcadero\Studio\{#VerD10R}\Bpl"; Flags: ignoreversion; Check: WantComponents('{#VerD10R}')
+Source: "{#BplSrc}\{#VerD10R}\dclAefosComponents{#SufD10R}.bpl"; DestDir: "{commondocs}\Embarcadero\Studio\{#VerD10R}\Bpl"; Flags: ignoreversion; Check: WantComponents('{#VerD10R}')
 #endif
 
 #if HaveD10Y
@@ -308,6 +325,8 @@ Source: "{#BplSrc}\{#VerD10Y}\sqlite3.dll";      DestDir: "{commondocs}\Embarcad
 Source: "{#BplSrc}\{#VerD10Y}\Aefos.OTA.Chat{#SufD10Y}.bpl";      DestDir: "{commondocs}\Embarcadero\Studio\{#VerD10Y}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD10Y}')
 Source: "{#BplSrc}\{#VerD10Y}\Aefos.OTA.Terminal{#SufD10Y}.bpl";  DestDir: "{commondocs}\Embarcadero\Studio\{#VerD10Y}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD10Y}')
 Source: "{#BplSrc}\{#VerD10Y}\dclAefosWebView{#SufD10Y}.bpl";     DestDir: "{commondocs}\Embarcadero\Studio\{#VerD10Y}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD10Y}')
+Source: "{#BplSrc}\{#VerD10Y}\Aefos.Components{#SufD10Y}.bpl";    DestDir: "{commondocs}\Embarcadero\Studio\{#VerD10Y}\Bpl"; Flags: ignoreversion; Check: WantComponents('{#VerD10Y}')
+Source: "{#BplSrc}\{#VerD10Y}\dclAefosComponents{#SufD10Y}.bpl"; DestDir: "{commondocs}\Embarcadero\Studio\{#VerD10Y}\Bpl"; Flags: ignoreversion; Check: WantComponents('{#VerD10Y}')
 #endif
 
 ; --- Delphi 11 (BDS 22.0) payload - only if staged; installed only if chosen ----
@@ -325,6 +344,8 @@ Source: "{#BplSrc}\{#VerD11}\sqlite3.dll";      DestDir: "{commondocs}\Embarcade
 Source: "{#BplSrc}\{#VerD11}\Aefos.OTA.Chat{#SufD11}.bpl";      DestDir: "{commondocs}\Embarcadero\Studio\{#VerD11}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD11}')
 Source: "{#BplSrc}\{#VerD11}\Aefos.OTA.Terminal{#SufD11}.bpl";  DestDir: "{commondocs}\Embarcadero\Studio\{#VerD11}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD11}')
 Source: "{#BplSrc}\{#VerD11}\dclAefosWebView{#SufD11}.bpl";     DestDir: "{commondocs}\Embarcadero\Studio\{#VerD11}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD11}')
+Source: "{#BplSrc}\{#VerD11}\Aefos.Components{#SufD11}.bpl";    DestDir: "{commondocs}\Embarcadero\Studio\{#VerD11}\Bpl"; Flags: ignoreversion; Check: WantComponents('{#VerD11}')
+Source: "{#BplSrc}\{#VerD11}\dclAefosComponents{#SufD11}.bpl"; DestDir: "{commondocs}\Embarcadero\Studio\{#VerD11}\Bpl"; Flags: ignoreversion; Check: WantComponents('{#VerD11}')
 #endif
 
 ; --- Delphi 12 (BDS 23.0) payload - only if staged; installed only if chosen ----
@@ -342,6 +363,8 @@ Source: "{#BplSrc}\{#VerD12}\sqlite3.dll";      DestDir: "{commondocs}\Embarcade
 Source: "{#BplSrc}\{#VerD12}\Aefos.OTA.Chat{#SufD12}.bpl";      DestDir: "{commondocs}\Embarcadero\Studio\{#VerD12}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD12}')
 Source: "{#BplSrc}\{#VerD12}\Aefos.OTA.Terminal{#SufD12}.bpl";  DestDir: "{commondocs}\Embarcadero\Studio\{#VerD12}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD12}')
 Source: "{#BplSrc}\{#VerD12}\dclAefosWebView{#SufD12}.bpl";     DestDir: "{commondocs}\Embarcadero\Studio\{#VerD12}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD12}')
+Source: "{#BplSrc}\{#VerD12}\Aefos.Components{#SufD12}.bpl";    DestDir: "{commondocs}\Embarcadero\Studio\{#VerD12}\Bpl"; Flags: ignoreversion; Check: WantComponents('{#VerD12}')
+Source: "{#BplSrc}\{#VerD12}\dclAefosComponents{#SufD12}.bpl"; DestDir: "{commondocs}\Embarcadero\Studio\{#VerD12}\Bpl"; Flags: ignoreversion; Check: WantComponents('{#VerD12}')
 #endif
 
 ; --- Delphi 13 (BDS 37.0) payload - only if staged; installed only if chosen ----
@@ -359,6 +382,8 @@ Source: "{#BplSrc}\{#VerD13}\sqlite3.dll";      DestDir: "{commondocs}\Embarcade
 Source: "{#BplSrc}\{#VerD13}\Aefos.OTA.Chat{#SufD13}.bpl";      DestDir: "{commondocs}\Embarcadero\Studio\{#VerD13}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD13}')
 Source: "{#BplSrc}\{#VerD13}\Aefos.OTA.Terminal{#SufD13}.bpl";  DestDir: "{commondocs}\Embarcadero\Studio\{#VerD13}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD13}')
 Source: "{#BplSrc}\{#VerD13}\dclAefosWebView{#SufD13}.bpl";     DestDir: "{commondocs}\Embarcadero\Studio\{#VerD13}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD13}')
+Source: "{#BplSrc}\{#VerD13}\Aefos.Components{#SufD13}.bpl";    DestDir: "{commondocs}\Embarcadero\Studio\{#VerD13}\Bpl"; Flags: ignoreversion; Check: WantComponents('{#VerD13}')
+Source: "{#BplSrc}\{#VerD13}\dclAefosComponents{#SufD13}.bpl"; DestDir: "{commondocs}\Embarcadero\Studio\{#VerD13}\Bpl"; Flags: ignoreversion; Check: WantComponents('{#VerD13}')
 #endif
 
 ; --- Delphi 13, 64-bit IDE (bin64\bds.exe) - a SEPARATE set of packages --------
@@ -409,6 +434,8 @@ Root: HKCU; Subkey: "Software\Embarcadero\BDS\{#VerD10S}\Disabled Packages"; Val
 Root: HKCU; Subkey: "Software\Embarcadero\BDS\{#VerD10S}\Known Packages"; ValueType: string; ValueName: "{commondocs}\Embarcadero\Studio\{#VerD10S}\Bpl\Aefos.OTA.Chat{#SufD10S}.bpl"; ValueData: "Aefos AI - Chat"; Flags: uninsdeletevalue; Check: WantVer('{#VerD10S}')
 Root: HKCU; Subkey: "Software\Embarcadero\BDS\{#VerD10S}\Known Packages"; ValueType: string; ValueName: "{commondocs}\Embarcadero\Studio\{#VerD10S}\Bpl\Aefos.OTA.Terminal{#SufD10S}.bpl"; ValueData: "Aefos AI - Terminal"; Flags: uninsdeletevalue; Check: WantVer('{#VerD10S}')
 Root: HKCU; Subkey: "Software\Embarcadero\BDS\{#VerD10S}\Known Packages"; ValueType: string; ValueName: "{commondocs}\Embarcadero\Studio\{#VerD10S}\Bpl\dclAefosWebView{#SufD10S}.bpl"; ValueData: "Aefos AI - WebView2 component"; Flags: uninsdeletevalue; Check: WantVer('{#VerD10S}')
+Root: HKCU; Subkey: "Software\Embarcadero\BDS\{#VerD10S}\Disabled Packages"; ValueType: none; ValueName: "{commondocs}\Embarcadero\Studio\{#VerD10S}\Bpl\dclAefosComponents{#SufD10S}.bpl"; Flags: deletevalue; Check: WantComponents('{#VerD10S}')
+Root: HKCU; Subkey: "Software\Embarcadero\BDS\{#VerD10S}\Known Packages"; ValueType: string; ValueName: "{commondocs}\Embarcadero\Studio\{#VerD10S}\Bpl\dclAefosComponents{#SufD10S}.bpl"; ValueData: "Aefos AI - Components"; Flags: uninsdeletevalue; Check: WantComponents('{#VerD10S}')
 #endif
 
 #if HaveD10B
@@ -418,6 +445,8 @@ Root: HKCU; Subkey: "Software\Embarcadero\BDS\{#VerD10B}\Disabled Packages"; Val
 Root: HKCU; Subkey: "Software\Embarcadero\BDS\{#VerD10B}\Known Packages"; ValueType: string; ValueName: "{commondocs}\Embarcadero\Studio\{#VerD10B}\Bpl\Aefos.OTA.Chat{#SufD10B}.bpl"; ValueData: "Aefos AI - Chat"; Flags: uninsdeletevalue; Check: WantVer('{#VerD10B}')
 Root: HKCU; Subkey: "Software\Embarcadero\BDS\{#VerD10B}\Known Packages"; ValueType: string; ValueName: "{commondocs}\Embarcadero\Studio\{#VerD10B}\Bpl\Aefos.OTA.Terminal{#SufD10B}.bpl"; ValueData: "Aefos AI - Terminal"; Flags: uninsdeletevalue; Check: WantVer('{#VerD10B}')
 Root: HKCU; Subkey: "Software\Embarcadero\BDS\{#VerD10B}\Known Packages"; ValueType: string; ValueName: "{commondocs}\Embarcadero\Studio\{#VerD10B}\Bpl\dclAefosWebView{#SufD10B}.bpl"; ValueData: "Aefos AI - WebView2 component"; Flags: uninsdeletevalue; Check: WantVer('{#VerD10B}')
+Root: HKCU; Subkey: "Software\Embarcadero\BDS\{#VerD10B}\Disabled Packages"; ValueType: none; ValueName: "{commondocs}\Embarcadero\Studio\{#VerD10B}\Bpl\dclAefosComponents{#SufD10B}.bpl"; Flags: deletevalue; Check: WantComponents('{#VerD10B}')
+Root: HKCU; Subkey: "Software\Embarcadero\BDS\{#VerD10B}\Known Packages"; ValueType: string; ValueName: "{commondocs}\Embarcadero\Studio\{#VerD10B}\Bpl\dclAefosComponents{#SufD10B}.bpl"; ValueData: "Aefos AI - Components"; Flags: uninsdeletevalue; Check: WantComponents('{#VerD10B}')
 #endif
 
 #if HaveD10T
@@ -427,6 +456,8 @@ Root: HKCU; Subkey: "Software\Embarcadero\BDS\{#VerD10T}\Disabled Packages"; Val
 Root: HKCU; Subkey: "Software\Embarcadero\BDS\{#VerD10T}\Known Packages"; ValueType: string; ValueName: "{commondocs}\Embarcadero\Studio\{#VerD10T}\Bpl\Aefos.OTA.Chat{#SufD10T}.bpl"; ValueData: "Aefos AI - Chat"; Flags: uninsdeletevalue; Check: WantVer('{#VerD10T}')
 Root: HKCU; Subkey: "Software\Embarcadero\BDS\{#VerD10T}\Known Packages"; ValueType: string; ValueName: "{commondocs}\Embarcadero\Studio\{#VerD10T}\Bpl\Aefos.OTA.Terminal{#SufD10T}.bpl"; ValueData: "Aefos AI - Terminal"; Flags: uninsdeletevalue; Check: WantVer('{#VerD10T}')
 Root: HKCU; Subkey: "Software\Embarcadero\BDS\{#VerD10T}\Known Packages"; ValueType: string; ValueName: "{commondocs}\Embarcadero\Studio\{#VerD10T}\Bpl\dclAefosWebView{#SufD10T}.bpl"; ValueData: "Aefos AI - WebView2 component"; Flags: uninsdeletevalue; Check: WantVer('{#VerD10T}')
+Root: HKCU; Subkey: "Software\Embarcadero\BDS\{#VerD10T}\Disabled Packages"; ValueType: none; ValueName: "{commondocs}\Embarcadero\Studio\{#VerD10T}\Bpl\dclAefosComponents{#SufD10T}.bpl"; Flags: deletevalue; Check: WantComponents('{#VerD10T}')
+Root: HKCU; Subkey: "Software\Embarcadero\BDS\{#VerD10T}\Known Packages"; ValueType: string; ValueName: "{commondocs}\Embarcadero\Studio\{#VerD10T}\Bpl\dclAefosComponents{#SufD10T}.bpl"; ValueData: "Aefos AI - Components"; Flags: uninsdeletevalue; Check: WantComponents('{#VerD10T}')
 #endif
 
 #if HaveD10R
@@ -436,6 +467,8 @@ Root: HKCU; Subkey: "Software\Embarcadero\BDS\{#VerD10R}\Disabled Packages"; Val
 Root: HKCU; Subkey: "Software\Embarcadero\BDS\{#VerD10R}\Known Packages"; ValueType: string; ValueName: "{commondocs}\Embarcadero\Studio\{#VerD10R}\Bpl\Aefos.OTA.Chat{#SufD10R}.bpl"; ValueData: "Aefos AI - Chat"; Flags: uninsdeletevalue; Check: WantVer('{#VerD10R}')
 Root: HKCU; Subkey: "Software\Embarcadero\BDS\{#VerD10R}\Known Packages"; ValueType: string; ValueName: "{commondocs}\Embarcadero\Studio\{#VerD10R}\Bpl\Aefos.OTA.Terminal{#SufD10R}.bpl"; ValueData: "Aefos AI - Terminal"; Flags: uninsdeletevalue; Check: WantVer('{#VerD10R}')
 Root: HKCU; Subkey: "Software\Embarcadero\BDS\{#VerD10R}\Known Packages"; ValueType: string; ValueName: "{commondocs}\Embarcadero\Studio\{#VerD10R}\Bpl\dclAefosWebView{#SufD10R}.bpl"; ValueData: "Aefos AI - WebView2 component"; Flags: uninsdeletevalue; Check: WantVer('{#VerD10R}')
+Root: HKCU; Subkey: "Software\Embarcadero\BDS\{#VerD10R}\Disabled Packages"; ValueType: none; ValueName: "{commondocs}\Embarcadero\Studio\{#VerD10R}\Bpl\dclAefosComponents{#SufD10R}.bpl"; Flags: deletevalue; Check: WantComponents('{#VerD10R}')
+Root: HKCU; Subkey: "Software\Embarcadero\BDS\{#VerD10R}\Known Packages"; ValueType: string; ValueName: "{commondocs}\Embarcadero\Studio\{#VerD10R}\Bpl\dclAefosComponents{#SufD10R}.bpl"; ValueData: "Aefos AI - Components"; Flags: uninsdeletevalue; Check: WantComponents('{#VerD10R}')
 #endif
 
 #if HaveD10Y
@@ -445,6 +478,8 @@ Root: HKCU; Subkey: "Software\Embarcadero\BDS\{#VerD10Y}\Disabled Packages"; Val
 Root: HKCU; Subkey: "Software\Embarcadero\BDS\{#VerD10Y}\Known Packages"; ValueType: string; ValueName: "{commondocs}\Embarcadero\Studio\{#VerD10Y}\Bpl\Aefos.OTA.Chat{#SufD10Y}.bpl"; ValueData: "Aefos AI - Chat"; Flags: uninsdeletevalue; Check: WantVer('{#VerD10Y}')
 Root: HKCU; Subkey: "Software\Embarcadero\BDS\{#VerD10Y}\Known Packages"; ValueType: string; ValueName: "{commondocs}\Embarcadero\Studio\{#VerD10Y}\Bpl\Aefos.OTA.Terminal{#SufD10Y}.bpl"; ValueData: "Aefos AI - Terminal"; Flags: uninsdeletevalue; Check: WantVer('{#VerD10Y}')
 Root: HKCU; Subkey: "Software\Embarcadero\BDS\{#VerD10Y}\Known Packages"; ValueType: string; ValueName: "{commondocs}\Embarcadero\Studio\{#VerD10Y}\Bpl\dclAefosWebView{#SufD10Y}.bpl"; ValueData: "Aefos AI - WebView2 component"; Flags: uninsdeletevalue; Check: WantVer('{#VerD10Y}')
+Root: HKCU; Subkey: "Software\Embarcadero\BDS\{#VerD10Y}\Disabled Packages"; ValueType: none; ValueName: "{commondocs}\Embarcadero\Studio\{#VerD10Y}\Bpl\dclAefosComponents{#SufD10Y}.bpl"; Flags: deletevalue; Check: WantComponents('{#VerD10Y}')
+Root: HKCU; Subkey: "Software\Embarcadero\BDS\{#VerD10Y}\Known Packages"; ValueType: string; ValueName: "{commondocs}\Embarcadero\Studio\{#VerD10Y}\Bpl\dclAefosComponents{#SufD10Y}.bpl"; ValueData: "Aefos AI - Components"; Flags: uninsdeletevalue; Check: WantComponents('{#VerD10Y}')
 #endif
 
 #if HaveD11
@@ -454,6 +489,8 @@ Root: HKCU; Subkey: "Software\Embarcadero\BDS\{#VerD11}\Disabled Packages"; Valu
 Root: HKCU; Subkey: "Software\Embarcadero\BDS\{#VerD11}\Known Packages";    ValueType: string; ValueName: "{commondocs}\Embarcadero\Studio\{#VerD11}\Bpl\Aefos.OTA.Chat{#SufD11}.bpl";     ValueData: "Aefos AI - Chat";              Flags: uninsdeletevalue; Check: WantVer('{#VerD11}')
 Root: HKCU; Subkey: "Software\Embarcadero\BDS\{#VerD11}\Known Packages";    ValueType: string; ValueName: "{commondocs}\Embarcadero\Studio\{#VerD11}\Bpl\Aefos.OTA.Terminal{#SufD11}.bpl"; ValueData: "Aefos AI - Terminal";          Flags: uninsdeletevalue; Check: WantVer('{#VerD11}')
 Root: HKCU; Subkey: "Software\Embarcadero\BDS\{#VerD11}\Known Packages";    ValueType: string; ValueName: "{commondocs}\Embarcadero\Studio\{#VerD11}\Bpl\dclAefosWebView{#SufD11}.bpl";       ValueData: "Aefos AI - WebView2 component"; Flags: uninsdeletevalue; Check: WantVer('{#VerD11}')
+Root: HKCU; Subkey: "Software\Embarcadero\BDS\{#VerD11}\Disabled Packages"; ValueType: none; ValueName: "{commondocs}\Embarcadero\Studio\{#VerD11}\Bpl\dclAefosComponents{#SufD11}.bpl"; Flags: deletevalue; Check: WantComponents('{#VerD11}')
+Root: HKCU; Subkey: "Software\Embarcadero\BDS\{#VerD11}\Known Packages";    ValueType: string; ValueName: "{commondocs}\Embarcadero\Studio\{#VerD11}\Bpl\dclAefosComponents{#SufD11}.bpl"; ValueData: "Aefos AI - Components"; Flags: uninsdeletevalue; Check: WantComponents('{#VerD11}')
 #endif
 
 #if HaveD12
@@ -463,6 +500,8 @@ Root: HKCU; Subkey: "Software\Embarcadero\BDS\{#VerD12}\Disabled Packages"; Valu
 Root: HKCU; Subkey: "Software\Embarcadero\BDS\{#VerD12}\Known Packages";    ValueType: string; ValueName: "{commondocs}\Embarcadero\Studio\{#VerD12}\Bpl\Aefos.OTA.Chat{#SufD12}.bpl";     ValueData: "Aefos AI - Chat";              Flags: uninsdeletevalue; Check: WantVer('{#VerD12}')
 Root: HKCU; Subkey: "Software\Embarcadero\BDS\{#VerD12}\Known Packages";    ValueType: string; ValueName: "{commondocs}\Embarcadero\Studio\{#VerD12}\Bpl\Aefos.OTA.Terminal{#SufD12}.bpl"; ValueData: "Aefos AI - Terminal";          Flags: uninsdeletevalue; Check: WantVer('{#VerD12}')
 Root: HKCU; Subkey: "Software\Embarcadero\BDS\{#VerD12}\Known Packages";    ValueType: string; ValueName: "{commondocs}\Embarcadero\Studio\{#VerD12}\Bpl\dclAefosWebView{#SufD12}.bpl";       ValueData: "Aefos AI - WebView2 component"; Flags: uninsdeletevalue; Check: WantVer('{#VerD12}')
+Root: HKCU; Subkey: "Software\Embarcadero\BDS\{#VerD12}\Disabled Packages"; ValueType: none; ValueName: "{commondocs}\Embarcadero\Studio\{#VerD12}\Bpl\dclAefosComponents{#SufD12}.bpl"; Flags: deletevalue; Check: WantComponents('{#VerD12}')
+Root: HKCU; Subkey: "Software\Embarcadero\BDS\{#VerD12}\Known Packages";    ValueType: string; ValueName: "{commondocs}\Embarcadero\Studio\{#VerD12}\Bpl\dclAefosComponents{#SufD12}.bpl"; ValueData: "Aefos AI - Components"; Flags: uninsdeletevalue; Check: WantComponents('{#VerD12}')
 #endif
 
 #if HaveD13
@@ -472,6 +511,8 @@ Root: HKCU; Subkey: "Software\Embarcadero\BDS\{#VerD13}\Disabled Packages"; Valu
 Root: HKCU; Subkey: "Software\Embarcadero\BDS\{#VerD13}\Known Packages";    ValueType: string; ValueName: "{commondocs}\Embarcadero\Studio\{#VerD13}\Bpl\Aefos.OTA.Chat{#SufD13}.bpl";     ValueData: "Aefos AI - Chat";              Flags: uninsdeletevalue; Check: WantVer('{#VerD13}')
 Root: HKCU; Subkey: "Software\Embarcadero\BDS\{#VerD13}\Known Packages";    ValueType: string; ValueName: "{commondocs}\Embarcadero\Studio\{#VerD13}\Bpl\Aefos.OTA.Terminal{#SufD13}.bpl"; ValueData: "Aefos AI - Terminal";          Flags: uninsdeletevalue; Check: WantVer('{#VerD13}')
 Root: HKCU; Subkey: "Software\Embarcadero\BDS\{#VerD13}\Known Packages";    ValueType: string; ValueName: "{commondocs}\Embarcadero\Studio\{#VerD13}\Bpl\dclAefosWebView{#SufD13}.bpl";       ValueData: "Aefos AI - WebView2 component"; Flags: uninsdeletevalue; Check: WantVer('{#VerD13}')
+Root: HKCU; Subkey: "Software\Embarcadero\BDS\{#VerD13}\Disabled Packages"; ValueType: none; ValueName: "{commondocs}\Embarcadero\Studio\{#VerD13}\Bpl\dclAefosComponents{#SufD13}.bpl"; Flags: deletevalue; Check: WantComponents('{#VerD13}')
+Root: HKCU; Subkey: "Software\Embarcadero\BDS\{#VerD13}\Known Packages";    ValueType: string; ValueName: "{commondocs}\Embarcadero\Studio\{#VerD13}\Bpl\dclAefosComponents{#SufD13}.bpl"; ValueData: "Aefos AI - Components"; Flags: uninsdeletevalue; Check: WantComponents('{#VerD13}')
 
 ; The 64-bit IDE reads a DIFFERENT key. Registering under "Known Packages" alone
 ; installs nothing visible in the 64-bit IDE -- it reads "Known Packages x64",
@@ -510,6 +551,7 @@ Type: files; Name: "{app}\.mcp.json"
 ; user's own machine is clean. Off by default: it needs internet, and Copilot itself
 ; needs a Copilot subscription to run.
 Name: "copilotcli"; Description: "Download GitHub Copilot CLI (official release - needs a Copilot subscription)"; Flags: unchecked
+Name: "components"; Description: "{cm:TaskComponents}"; Flags: unchecked
 
 [Code]
 // ===========================================================================
@@ -517,10 +559,14 @@ Name: "copilotcli"; Description: "Download GitHub Copilot CLI (official release 
 //  here we surface a checkbox per SHIPPED version, enable only the ones detected
 //  on this machine, and gate every [Files]/[Registry] entry on the user's pick.
 // ===========================================================================
+type
+  TStrArray = array of string;
+
 var
   PageVersions: TInputOptionWizardPage;
   GVer: array of string;   // versions offered on the checkbox page (Add order)
   DownloadPage: TDownloadWizardPage;  // integrated progress page for the optional Copilot download
+  GPrevComponentsInstalled: Boolean;
 
 const
   // Official Copilot CLI portable zip (a single copilot.exe inside). The 'latest'
@@ -572,6 +618,11 @@ begin
   Result := (Idx >= 0) and PageVersions.Values[Idx];
 end;
 
+function WantComponents(const Ver: string): Boolean;
+begin
+  Result := WizardIsTaskSelected('components') and WantVer(Ver);
+end;
+
 procedure AddVersion(const Ver: string);
 var
   N: Integer;
@@ -589,6 +640,7 @@ end;
 
 procedure InitializeWizard();
 begin
+  GPrevComponentsInstalled := GetPreviousData('ComponentsInstalled', '0') = '1';
   // Integrated download page for the optional Copilot CLI task (shown only if the
   // task is selected, when leaving the Ready page - see NextButtonClick).
   DownloadPage := CreateDownloadPage(
@@ -629,6 +681,14 @@ begin
 #if HaveD13
   AddVersion('{#VerD13}');
 #endif
+end;
+
+procedure RegisterPreviousData(PreviousDataKey: Integer);
+begin
+  if WizardIsTaskSelected('components') then
+    SetPreviousData(PreviousDataKey, 'ComponentsInstalled', '1')
+  else
+    SetPreviousData(PreviousDataKey, 'ComponentsInstalled', '0');
 end;
 
 // Block leaving the version page with nothing (installable) selected.
@@ -1120,6 +1180,266 @@ begin
     end;
 end;
 
+// ===========================================================================
+//  Aefos Components SDK: Library Search Path, Wizard folder, and clean undo
+// ===========================================================================
+const
+  CWizardRegKey         = 'Software\Aefos\Wizard';
+  CWizardRegAefosFolder = 'AefosFolder';
+
+function WinApiRegOpenKeyEx(hKey: THandle; lpSubKey: string; ulOptions: Cardinal;
+  samDesired: Cardinal; var phkResult: THandle): Longint;
+  external 'RegOpenKeyExW@advapi32.dll stdcall';
+function WinApiRegQueryValueEx(hKey: THandle; lpValueName: string; lpReserved: Cardinal;
+  var lpType: Cardinal; lpData: Cardinal; var lpcbData: Cardinal): Longint;
+  external 'RegQueryValueExW@advapi32.dll stdcall';
+function WinApiRegCloseKey(hKey: THandle): Longint;
+  external 'RegCloseKey@advapi32.dll stdcall';
+
+function IsExpandSzValue(const SubKey, ValueName: string): Boolean;
+var
+  KeyHandle: THandle;
+  ValType, DataSize: Cardinal;
+begin
+  Result := False;
+  // HKEY_CURRENT_USER = $80000001, KEY_QUERY_VALUE = $0001, REG_EXPAND_SZ = 2
+  if WinApiRegOpenKeyEx($80000001, SubKey, 0, $0001, KeyHandle) = 0 then
+  begin
+    try
+      ValType := 0;
+      DataSize := 0;
+      if WinApiRegQueryValueEx(KeyHandle, ValueName, 0, ValType, 0, DataSize) = 0 then
+        Result := ValType = 2;
+    finally
+      WinApiRegCloseKey(KeyHandle);
+    end;
+  end;
+end;
+
+function SplitSemicolonList(const S: string): TStrArray;
+var
+  Rest, Token: string;
+  P, N: Integer;
+begin
+  SetArrayLength(Result, 0);
+  Rest := S;
+  while Rest <> '' do
+  begin
+    P := Pos(';', Rest);
+    if P > 0 then
+    begin
+      Token := Copy(Rest, 1, P - 1);
+      Delete(Rest, 1, P);
+    end
+    else
+    begin
+      Token := Rest;
+      Rest := '';
+    end;
+    if Trim(Token) <> '' then
+    begin
+      N := GetArrayLength(Result);
+      SetArrayLength(Result, N + 1);
+      Result[N] := Token;
+    end;
+  end;
+end;
+
+function JoinSemicolonList(const Items: TStrArray): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to GetArrayLength(Items) - 1 do
+  begin
+    if Result <> '' then
+      Result := Result + ';';
+    Result := Result + Items[I];
+  end;
+end;
+
+function ContainsPathEntry(const Items: TStrArray; const Entry: string): Boolean;
+var
+  I: Integer;
+  Target: string;
+begin
+  Result := False;
+  Target := LowerCase(Trim(Entry));
+  for I := 0 to GetArrayLength(Items) - 1 do
+    if LowerCase(Trim(Items[I])) = Target then
+    begin
+      Result := True;
+      Exit;
+    end;
+end;
+
+// Pure list operation: appends Entries not already present (case-insensitive
+// whole-entry match), preserving existing entries and their order.
+function AddSearchPathEntries(const Current: string; const Entries: TStrArray): string;
+var
+  Items: TStrArray;
+  I, N: Integer;
+  Changed: Boolean;
+begin
+  Items := SplitSemicolonList(Current);
+  Changed := False;
+  for I := 0 to GetArrayLength(Entries) - 1 do
+  begin
+    if (Trim(Entries[I]) <> '') and (not ContainsPathEntry(Items, Entries[I])) then
+    begin
+      N := GetArrayLength(Items);
+      SetArrayLength(Items, N + 1);
+      Items[N] := Entries[I];
+      Changed := True;
+    end;
+  end;
+  if Changed then
+    Result := JoinSemicolonList(Items)
+  else
+    Result := Current;
+end;
+
+// Pure list operation: removes only exact Entries (case-insensitive whole-entry
+// match), preserving every other entry and its order.
+function RemoveSearchPathEntries(const Current: string; const Entries: TStrArray): string;
+var
+  Items, Kept: TStrArray;
+  I, N: Integer;
+  Changed: Boolean;
+begin
+  Items := SplitSemicolonList(Current);
+  SetArrayLength(Kept, 0);
+  Changed := False;
+  for I := 0 to GetArrayLength(Items) - 1 do
+  begin
+    if ContainsPathEntry(Entries, Items[I]) then
+      Changed := True
+    else
+    begin
+      N := GetArrayLength(Kept);
+      SetArrayLength(Kept, N + 1);
+      Kept[N] := Items[I];
+    end;
+  end;
+  if Changed then
+    Result := JoinSemicolonList(Kept)
+  else
+    Result := Current;
+end;
+
+function SdkSearchPathEntries(): TStrArray;
+begin
+  SetArrayLength(Result, 4);
+  Result[0] := ExpandConstant('{app}\sdk\source\compat');
+  Result[1] := ExpandConstant('{app}\sdk\components\source\mcp');
+  Result[2] := ExpandConstant('{app}\sdk\components\source\ai');
+  Result[3] := ExpandConstant('{app}\sdk\components\source\optional');
+end;
+
+procedure _UpdateLibrarySearchPath(const Ver, Platform: string; const Add: Boolean);
+var
+  SubKey, Cur, Updated: string;
+  Entries: TStrArray;
+  IsExpand: Boolean;
+begin
+  SubKey := 'Software\Embarcadero\BDS\' + Ver + '\Library\' + Platform;
+  // Only modify Search Path if it already exists; creating it would wipe IDE defaults.
+  if not RegQueryStringValue(HKCU, SubKey, 'Search Path', Cur) then
+    Exit;
+  Entries := SdkSearchPathEntries();
+  if Add then
+    Updated := AddSearchPathEntries(Cur, Entries)
+  else
+    Updated := RemoveSearchPathEntries(Cur, Entries);
+  if Updated = Cur then
+    Exit;
+  IsExpand := IsExpandSzValue(SubKey, 'Search Path');
+  if IsExpand then
+    RegWriteExpandStringValue(HKCU, SubKey, 'Search Path', Updated)
+  else
+    RegWriteStringValue(HKCU, SubKey, 'Search Path', Updated);
+end;
+
+procedure _AddSdkLibraryPaths(const Ver: string);
+begin
+  _UpdateLibrarySearchPath(Ver, 'Win32', True);
+  _UpdateLibrarySearchPath(Ver, 'Win64', True);
+end;
+
+procedure _RemoveSdkLibraryPaths(const Ver: string);
+begin
+  _UpdateLibrarySearchPath(Ver, 'Win32', False);
+  _UpdateLibrarySearchPath(Ver, 'Win64', False);
+end;
+
+procedure _SetWizardFolderIfEmptyOrMissing();
+var
+  Cur: string;
+begin
+  if (not RegQueryStringValue(HKCU, CWizardRegKey, CWizardRegAefosFolder, Cur)) or
+     (Trim(Cur) = '') or (not DirExists(Cur)) then
+    RegWriteStringValue(HKCU, CWizardRegKey, CWizardRegAefosFolder,
+      ExpandConstant('{app}\sdk'));
+end;
+
+procedure _ClearWizardFolderIfOurs();
+var
+  Cur, Ours: string;
+begin
+  if not RegQueryStringValue(HKCU, CWizardRegKey, CWizardRegAefosFolder, Cur) then
+    Exit;
+  Ours := RemoveBackslashUnlessRoot(ExpandConstant('{app}\sdk'));
+  if LowerCase(RemoveBackslashUnlessRoot(Trim(Cur))) = LowerCase(Ours) then
+  begin
+    RegDeleteValue(HKCU, CWizardRegKey, CWizardRegAefosFolder);
+    RegDeleteKeyIfEmpty(HKCU, CWizardRegKey);
+  end;
+end;
+
+procedure _UndoComponentsForVer(const Ver, Suf: string);
+var
+  BplDir, DesignBpl, RuntimeBpl, Key: string;
+begin
+  BplDir := ExpandConstant('{commondocs}\Embarcadero\Studio\' + Ver + '\Bpl\');
+  RuntimeBpl := BplDir + 'Aefos.Components' + Suf + '.bpl';
+  DesignBpl  := BplDir + 'dclAefosComponents' + Suf + '.bpl';
+  Key := 'Software\Embarcadero\BDS\' + Ver + '\Known Packages';
+  RegDeleteValue(HKCU, Key, DesignBpl);
+  DeleteFile(RuntimeBpl);
+  DeleteFile(DesignBpl);
+  _RemoveSdkLibraryPaths(Ver);
+end;
+
+procedure _UndoAllComponents();
+begin
+  _UndoComponentsForVer('{#VerD10S}', '{#SufD10S}');
+  _UndoComponentsForVer('{#VerD10B}', '{#SufD10B}');
+  _UndoComponentsForVer('{#VerD10T}', '{#SufD10T}');
+  _UndoComponentsForVer('{#VerD10R}', '{#SufD10R}');
+  _UndoComponentsForVer('{#VerD10Y}', '{#SufD10Y}');
+  _UndoComponentsForVer('{#VerD11}',  '{#SufD11}');
+  _UndoComponentsForVer('{#VerD12}',  '{#SufD12}');
+  _UndoComponentsForVer('{#VerD13}',  '{#SufD13}');
+  _ClearWizardFolderIfOurs();
+  DelTree(ExpandConstant('{app}\sdk'), True, True, True);
+end;
+
+procedure _ApplyComponentsTask();
+var
+  I: Integer;
+begin
+  if WizardIsTaskSelected('components') then
+  begin
+    for I := 0 to GetArrayLength(GVer) - 1 do
+      if WantVer(GVer[I]) then
+        _AddSdkLibraryPaths(GVer[I]);
+    _SetWizardFolderIfEmptyOrMissing();
+  end
+  else if GPrevComponentsInstalled then
+    // Previous install had components ticked, now unticked: undo what we installed.
+    _UndoAllComponents();
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   Msg: string;
@@ -1133,6 +1453,7 @@ begin
     exit;
 
   PrepareSelectedVersions();
+  _ApplyComponentsTask();
   WriteMcpJson();
   _ExtractCopilotZip();
 
@@ -1227,6 +1548,15 @@ begin
   _UnpinBplSearchPath('{#VerD11}');
   _UnpinBplSearchPath('{#VerD12}');
   _UnpinBplSearchPath('{#VerD13}');
+  _RemoveSdkLibraryPaths('{#VerD10S}');
+  _RemoveSdkLibraryPaths('{#VerD10B}');
+  _RemoveSdkLibraryPaths('{#VerD10T}');
+  _RemoveSdkLibraryPaths('{#VerD10R}');
+  _RemoveSdkLibraryPaths('{#VerD10Y}');
+  _RemoveSdkLibraryPaths('{#VerD11}');
+  _RemoveSdkLibraryPaths('{#VerD12}');
+  _RemoveSdkLibraryPaths('{#VerD13}');
+  _ClearWizardFolderIfOurs();
 end;
 
 [CustomMessages]
@@ -1235,3 +1565,5 @@ end;
 ; start. Everything Aefos says is English (CLAUDE.md); the pt-BR entry in
 ; [Languages] only translates Inno's own buttons and boilerplate.
 NoVersionSelected=Select at least one RAD Studio version to install into.
+en.TaskComponents=Install Aefos components (palette and MCP Server Project wizard) for use in your own applications
+ptbr.TaskComponents=Instalar componentes Aefos (paleta e assistente MCP Server Project) para uso em suas próprias aplicações

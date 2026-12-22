@@ -44,6 +44,7 @@ uses
   FireDAC.Comp.Client,
   Aefos.MCP.Types in '..\..\source\mcp\Core\Aefos.MCP.Types.pas',
   Aefos.MCP.IntentGuard in '..\..\source\mcp\Core\Aefos.MCP.IntentGuard.pas',
+  Aefos.MCP.ReadOnlyTools in '..\..\source\mcp\Core\Aefos.MCP.ReadOnlyTools.pas',
   Aefos.MCP.FlowGuide in '..\..\source\mcp\Core\Aefos.MCP.FlowGuide.pas',
   Aefos.MCP.InspectorBridge in '..\..\source\mcp\Core\Aefos.MCP.InspectorBridge.pas',
   Aefos.MCP.Server in '..\..\source\mcp\Core\Aefos.MCP.Server.pas',

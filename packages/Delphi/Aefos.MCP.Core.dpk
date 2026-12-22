@@ -104,6 +104,7 @@ contains
   Aefos.MCP.Cpp.Includes in '..\..\source\mcp\Core\Aefos.MCP.Cpp.Includes.pas',
   Aefos.MCP.Cpp.Methods in '..\..\source\mcp\Core\Aefos.MCP.Cpp.Methods.pas',
   Aefos.MCP.IntentGuard in '..\..\source\mcp\Core\Aefos.MCP.IntentGuard.pas',
+  Aefos.MCP.ReadOnlyTools in '..\..\source\mcp\Core\Aefos.MCP.ReadOnlyTools.pas',
   Aefos.MCP.FlowGuide in '..\..\source\mcp\Core\Aefos.MCP.FlowGuide.pas',
   Aefos.MCP.InspectorBridge in '..\..\source\mcp\Core\Aefos.MCP.InspectorBridge.pas',
   Aefos.MCP.Tools.PyTools in '..\..\source\mcp\Core\Aefos.MCP.Tools.PyTools.pas',

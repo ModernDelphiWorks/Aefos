@@ -30,6 +30,7 @@ uses
   Aefos.Compat.IO,
   Aefos.MCP.PasParser,
   Aefos.MCP.IntentGuard,
+  Aefos.MCP.ReadOnlyTools,
   Aefos.MCP.FlowGuide,
   Aefos.Provider.Types,
   Aefos.Executor.Models;

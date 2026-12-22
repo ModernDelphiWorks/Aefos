@@ -8,6 +8,10 @@ Dates are in `YYYY-MM-DD`.
 
 ## [Unreleased]
 
+### Added
+
+- `tools/list` now emits `"annotations":{"readOnlyHint":true}` for verified read-only tools (`Aefos.MCP.ReadOnlyTools`, `TMCPServer._BuildToolDescriptorJson`) so MCP clients can run them concurrently without waiting behind slow calls like `GetBuildStatus`.
+
 ### Fixed
 
 - `RunBuild` no longer freezes the IDE or chat: `msbuild` runs on a background thread (`TMCPBuildJob`), `GetBuildStatus`/`GetCompilerErrors` wait up to 20 s without blocking the main thread (exiting on server stop or `notifications/cancelled`), `TProcessRunner` kills the full process tree on cancel/timeout via a Job Object, and `CleanProject`/`RunProject`/`RunWithoutDebugger` refuse with `build-in-progress` during an active build.

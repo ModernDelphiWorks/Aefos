@@ -63,6 +63,7 @@ $units = @(
   'Aefos.MCP.DPRParser',
   'Aefos.MCP.DFMParser',
   'Aefos.MCP.IntentGuard',
+  'Aefos.MCP.ReadOnlyTools',
   'Aefos.MCP.FlowGuide',
   'Aefos.MCP.Consent',
   'Aefos.MCP.EditTracker',

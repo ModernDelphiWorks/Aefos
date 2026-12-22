@@ -234,6 +234,7 @@ Source: "redist\cli\THIRD-PARTY-LICENSES.txt"; DestDir: "{userappdata}\Aefos\bin
 Source: "{#BplSrc}\{#VerD10S}\Aefos.Harness{#SufD10S}.bpl";       DestDir: "{commondocs}\Embarcadero\Studio\{#VerD10S}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD10S}')
 Source: "{#BplSrc}\{#VerD10S}\Aefos.Providers{#SufD10S}.bpl";     DestDir: "{commondocs}\Embarcadero\Studio\{#VerD10S}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD10S}')
 Source: "{#BplSrc}\{#VerD10S}\Aefos.Tools{#SufD10S}.bpl";         DestDir: "{commondocs}\Embarcadero\Studio\{#VerD10S}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD10S}')
+Source: "{#BplSrc}\{#VerD10S}\Aefos.Compat{#SufD10S}.bpl";        DestDir: "{commondocs}\Embarcadero\Studio\{#VerD10S}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD10S}')
 Source: "{#BplSrc}\{#VerD10S}\Aefos.MCP.Core{#SufD10S}.bpl";      DestDir: "{commondocs}\Embarcadero\Studio\{#VerD10S}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD10S}')
 Source: "{#BplSrc}\{#VerD10S}\Aefos.MCP.Tools.OTA{#SufD10S}.bpl"; DestDir: "{commondocs}\Embarcadero\Studio\{#VerD10S}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD10S}')
 Source: "{#BplSrc}\{#VerD10S}\Aefos.Data{#SufD10S}.bpl";          DestDir: "{commondocs}\Embarcadero\Studio\{#VerD10S}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD10S}')
@@ -249,6 +250,7 @@ Source: "{#BplSrc}\{#VerD10S}\dclAefosWebView{#SufD10S}.bpl";     DestDir: "{com
 Source: "{#BplSrc}\{#VerD10B}\Aefos.Harness{#SufD10B}.bpl";       DestDir: "{commondocs}\Embarcadero\Studio\{#VerD10B}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD10B}')
 Source: "{#BplSrc}\{#VerD10B}\Aefos.Providers{#SufD10B}.bpl";     DestDir: "{commondocs}\Embarcadero\Studio\{#VerD10B}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD10B}')
 Source: "{#BplSrc}\{#VerD10B}\Aefos.Tools{#SufD10B}.bpl";         DestDir: "{commondocs}\Embarcadero\Studio\{#VerD10B}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD10B}')
+Source: "{#BplSrc}\{#VerD10B}\Aefos.Compat{#SufD10B}.bpl";        DestDir: "{commondocs}\Embarcadero\Studio\{#VerD10B}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD10B}')
 Source: "{#BplSrc}\{#VerD10B}\Aefos.MCP.Core{#SufD10B}.bpl";      DestDir: "{commondocs}\Embarcadero\Studio\{#VerD10B}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD10B}')
 Source: "{#BplSrc}\{#VerD10B}\Aefos.MCP.Tools.OTA{#SufD10B}.bpl"; DestDir: "{commondocs}\Embarcadero\Studio\{#VerD10B}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD10B}')
 Source: "{#BplSrc}\{#VerD10B}\Aefos.Data{#SufD10B}.bpl";          DestDir: "{commondocs}\Embarcadero\Studio\{#VerD10B}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD10B}')
@@ -264,6 +266,7 @@ Source: "{#BplSrc}\{#VerD10B}\dclAefosWebView{#SufD10B}.bpl";     DestDir: "{com
 Source: "{#BplSrc}\{#VerD10T}\Aefos.Harness{#SufD10T}.bpl";       DestDir: "{commondocs}\Embarcadero\Studio\{#VerD10T}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD10T}')
 Source: "{#BplSrc}\{#VerD10T}\Aefos.Providers{#SufD10T}.bpl";     DestDir: "{commondocs}\Embarcadero\Studio\{#VerD10T}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD10T}')
 Source: "{#BplSrc}\{#VerD10T}\Aefos.Tools{#SufD10T}.bpl";         DestDir: "{commondocs}\Embarcadero\Studio\{#VerD10T}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD10T}')
+Source: "{#BplSrc}\{#VerD10T}\Aefos.Compat{#SufD10T}.bpl";        DestDir: "{commondocs}\Embarcadero\Studio\{#VerD10T}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD10T}')
 Source: "{#BplSrc}\{#VerD10T}\Aefos.MCP.Core{#SufD10T}.bpl";      DestDir: "{commondocs}\Embarcadero\Studio\{#VerD10T}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD10T}')
 Source: "{#BplSrc}\{#VerD10T}\Aefos.MCP.Tools.OTA{#SufD10T}.bpl"; DestDir: "{commondocs}\Embarcadero\Studio\{#VerD10T}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD10T}')
 Source: "{#BplSrc}\{#VerD10T}\Aefos.Data{#SufD10T}.bpl";          DestDir: "{commondocs}\Embarcadero\Studio\{#VerD10T}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD10T}')
@@ -279,6 +282,7 @@ Source: "{#BplSrc}\{#VerD10T}\dclAefosWebView{#SufD10T}.bpl";     DestDir: "{com
 Source: "{#BplSrc}\{#VerD10R}\Aefos.Harness{#SufD10R}.bpl";       DestDir: "{commondocs}\Embarcadero\Studio\{#VerD10R}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD10R}')
 Source: "{#BplSrc}\{#VerD10R}\Aefos.Providers{#SufD10R}.bpl";     DestDir: "{commondocs}\Embarcadero\Studio\{#VerD10R}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD10R}')
 Source: "{#BplSrc}\{#VerD10R}\Aefos.Tools{#SufD10R}.bpl";         DestDir: "{commondocs}\Embarcadero\Studio\{#VerD10R}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD10R}')
+Source: "{#BplSrc}\{#VerD10R}\Aefos.Compat{#SufD10R}.bpl";        DestDir: "{commondocs}\Embarcadero\Studio\{#VerD10R}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD10R}')
 Source: "{#BplSrc}\{#VerD10R}\Aefos.MCP.Core{#SufD10R}.bpl";      DestDir: "{commondocs}\Embarcadero\Studio\{#VerD10R}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD10R}')
 Source: "{#BplSrc}\{#VerD10R}\Aefos.MCP.Tools.OTA{#SufD10R}.bpl"; DestDir: "{commondocs}\Embarcadero\Studio\{#VerD10R}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD10R}')
 Source: "{#BplSrc}\{#VerD10R}\Aefos.Data{#SufD10R}.bpl";          DestDir: "{commondocs}\Embarcadero\Studio\{#VerD10R}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD10R}')
@@ -294,6 +298,7 @@ Source: "{#BplSrc}\{#VerD10R}\dclAefosWebView{#SufD10R}.bpl";     DestDir: "{com
 Source: "{#BplSrc}\{#VerD10Y}\Aefos.Harness{#SufD10Y}.bpl";       DestDir: "{commondocs}\Embarcadero\Studio\{#VerD10Y}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD10Y}')
 Source: "{#BplSrc}\{#VerD10Y}\Aefos.Providers{#SufD10Y}.bpl";     DestDir: "{commondocs}\Embarcadero\Studio\{#VerD10Y}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD10Y}')
 Source: "{#BplSrc}\{#VerD10Y}\Aefos.Tools{#SufD10Y}.bpl";         DestDir: "{commondocs}\Embarcadero\Studio\{#VerD10Y}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD10Y}')
+Source: "{#BplSrc}\{#VerD10Y}\Aefos.Compat{#SufD10Y}.bpl";        DestDir: "{commondocs}\Embarcadero\Studio\{#VerD10Y}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD10Y}')
 Source: "{#BplSrc}\{#VerD10Y}\Aefos.MCP.Core{#SufD10Y}.bpl";      DestDir: "{commondocs}\Embarcadero\Studio\{#VerD10Y}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD10Y}')
 Source: "{#BplSrc}\{#VerD10Y}\Aefos.MCP.Tools.OTA{#SufD10Y}.bpl"; DestDir: "{commondocs}\Embarcadero\Studio\{#VerD10Y}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD10Y}')
 Source: "{#BplSrc}\{#VerD10Y}\Aefos.Data{#SufD10Y}.bpl";          DestDir: "{commondocs}\Embarcadero\Studio\{#VerD10Y}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD10Y}')
@@ -310,6 +315,7 @@ Source: "{#BplSrc}\{#VerD10Y}\dclAefosWebView{#SufD10Y}.bpl";     DestDir: "{com
 Source: "{#BplSrc}\{#VerD11}\Aefos.Harness{#SufD11}.bpl";       DestDir: "{commondocs}\Embarcadero\Studio\{#VerD11}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD11}')
 Source: "{#BplSrc}\{#VerD11}\Aefos.Providers{#SufD11}.bpl";     DestDir: "{commondocs}\Embarcadero\Studio\{#VerD11}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD11}')
 Source: "{#BplSrc}\{#VerD11}\Aefos.Tools{#SufD11}.bpl";         DestDir: "{commondocs}\Embarcadero\Studio\{#VerD11}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD11}')
+Source: "{#BplSrc}\{#VerD11}\Aefos.Compat{#SufD11}.bpl";        DestDir: "{commondocs}\Embarcadero\Studio\{#VerD11}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD11}')
 Source: "{#BplSrc}\{#VerD11}\Aefos.MCP.Core{#SufD11}.bpl";      DestDir: "{commondocs}\Embarcadero\Studio\{#VerD11}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD11}')
 Source: "{#BplSrc}\{#VerD11}\Aefos.MCP.Tools.OTA{#SufD11}.bpl"; DestDir: "{commondocs}\Embarcadero\Studio\{#VerD11}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD11}')
 Source: "{#BplSrc}\{#VerD11}\Aefos.Data{#SufD11}.bpl";          DestDir: "{commondocs}\Embarcadero\Studio\{#VerD11}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD11}')
@@ -326,6 +332,7 @@ Source: "{#BplSrc}\{#VerD11}\dclAefosWebView{#SufD11}.bpl";     DestDir: "{commo
 Source: "{#BplSrc}\{#VerD12}\Aefos.Harness{#SufD12}.bpl";       DestDir: "{commondocs}\Embarcadero\Studio\{#VerD12}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD12}')
 Source: "{#BplSrc}\{#VerD12}\Aefos.Providers{#SufD12}.bpl";     DestDir: "{commondocs}\Embarcadero\Studio\{#VerD12}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD12}')
 Source: "{#BplSrc}\{#VerD12}\Aefos.Tools{#SufD12}.bpl";         DestDir: "{commondocs}\Embarcadero\Studio\{#VerD12}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD12}')
+Source: "{#BplSrc}\{#VerD12}\Aefos.Compat{#SufD12}.bpl";        DestDir: "{commondocs}\Embarcadero\Studio\{#VerD12}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD12}')
 Source: "{#BplSrc}\{#VerD12}\Aefos.MCP.Core{#SufD12}.bpl";      DestDir: "{commondocs}\Embarcadero\Studio\{#VerD12}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD12}')
 Source: "{#BplSrc}\{#VerD12}\Aefos.MCP.Tools.OTA{#SufD12}.bpl"; DestDir: "{commondocs}\Embarcadero\Studio\{#VerD12}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD12}')
 Source: "{#BplSrc}\{#VerD12}\Aefos.Data{#SufD12}.bpl";          DestDir: "{commondocs}\Embarcadero\Studio\{#VerD12}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD12}')
@@ -342,6 +349,7 @@ Source: "{#BplSrc}\{#VerD12}\dclAefosWebView{#SufD12}.bpl";     DestDir: "{commo
 Source: "{#BplSrc}\{#VerD13}\Aefos.Harness{#SufD13}.bpl";       DestDir: "{commondocs}\Embarcadero\Studio\{#VerD13}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD13}')
 Source: "{#BplSrc}\{#VerD13}\Aefos.Providers{#SufD13}.bpl";     DestDir: "{commondocs}\Embarcadero\Studio\{#VerD13}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD13}')
 Source: "{#BplSrc}\{#VerD13}\Aefos.Tools{#SufD13}.bpl";         DestDir: "{commondocs}\Embarcadero\Studio\{#VerD13}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD13}')
+Source: "{#BplSrc}\{#VerD13}\Aefos.Compat{#SufD13}.bpl";        DestDir: "{commondocs}\Embarcadero\Studio\{#VerD13}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD13}')
 Source: "{#BplSrc}\{#VerD13}\Aefos.MCP.Core{#SufD13}.bpl";      DestDir: "{commondocs}\Embarcadero\Studio\{#VerD13}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD13}')
 Source: "{#BplSrc}\{#VerD13}\Aefos.MCP.Tools.OTA{#SufD13}.bpl"; DestDir: "{commondocs}\Embarcadero\Studio\{#VerD13}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD13}')
 Source: "{#BplSrc}\{#VerD13}\Aefos.Data{#SufD13}.bpl";          DestDir: "{commondocs}\Embarcadero\Studio\{#VerD13}\Bpl"; Flags: ignoreversion; Check: WantVer('{#VerD13}')
@@ -367,6 +375,7 @@ Source: "{#BplSrc}\{#VerD13}\dclAefosWebView{#SufD13}.bpl";     DestDir: "{commo
 Source: "{#BplSrc}\{#VerD13}\Win64\Aefos.Harness{#SufD13}.bpl";       DestDir: "{commondocs}\Embarcadero\Studio\{#VerD13}\Bpl\Win64"; Flags: ignoreversion; Check: WantVer('{#VerD13}')
 Source: "{#BplSrc}\{#VerD13}\Win64\Aefos.Providers{#SufD13}.bpl";     DestDir: "{commondocs}\Embarcadero\Studio\{#VerD13}\Bpl\Win64"; Flags: ignoreversion; Check: WantVer('{#VerD13}')
 Source: "{#BplSrc}\{#VerD13}\Win64\Aefos.Tools{#SufD13}.bpl";         DestDir: "{commondocs}\Embarcadero\Studio\{#VerD13}\Bpl\Win64"; Flags: ignoreversion; Check: WantVer('{#VerD13}')
+Source: "{#BplSrc}\{#VerD13}\Win64\Aefos.Compat{#SufD13}.bpl";        DestDir: "{commondocs}\Embarcadero\Studio\{#VerD13}\Bpl\Win64"; Flags: ignoreversion; Check: WantVer('{#VerD13}')
 Source: "{#BplSrc}\{#VerD13}\Win64\Aefos.MCP.Core{#SufD13}.bpl";      DestDir: "{commondocs}\Embarcadero\Studio\{#VerD13}\Bpl\Win64"; Flags: ignoreversion; Check: WantVer('{#VerD13}')
 Source: "{#BplSrc}\{#VerD13}\Win64\Aefos.MCP.Tools.OTA{#SufD13}.bpl"; DestDir: "{commondocs}\Embarcadero\Studio\{#VerD13}\Bpl\Win64"; Flags: ignoreversion; Check: WantVer('{#VerD13}')
 Source: "{#BplSrc}\{#VerD13}\Win64\Aefos.Data{#SufD13}.bpl";          DestDir: "{commondocs}\Embarcadero\Studio\{#VerD13}\Bpl\Win64"; Flags: ignoreversion; Check: WantVer('{#VerD13}')
@@ -1066,7 +1075,7 @@ end;
 procedure _RemoveLegacyUnsuffixedInstall(const Ver: string);
 var
   Dir, KeyBase, F: string;
-  Names: array[0..9] of string;
+  Names: array[0..10] of string;
   I: Integer;
 begin
   Dir := ExpandConstant('{commondocs}\Embarcadero\Studio\' + Ver + '\Bpl\');
@@ -1075,13 +1084,14 @@ begin
   Names[1] := 'Aefos.Providers';
   Names[2] := 'Aefos.WebView';
   Names[3] := 'Aefos.Tools';
-  Names[4] := 'Aefos.MCP.Core';
-  Names[5] := 'Aefos.MCP.Tools.OTA';
-  Names[6] := 'Aefos.Data';
-  Names[7] := 'Aefos.OTA.Chat';
-  Names[8] := 'Aefos.OTA.Terminal';
-  Names[9] := 'dclAefosWebView';
-  for I := 0 to 9 do
+  Names[4] := 'Aefos.Compat';
+  Names[5] := 'Aefos.MCP.Core';
+  Names[6] := 'Aefos.MCP.Tools.OTA';
+  Names[7] := 'Aefos.Data';
+  Names[8] := 'Aefos.OTA.Chat';
+  Names[9] := 'Aefos.OTA.Terminal';
+  Names[10] := 'dclAefosWebView';
+  for I := 0 to 10 do
   begin
     F := Dir + Names[I] + '.bpl';
     RegDeleteValue(HKCU, KeyBase + 'Known Packages', F);

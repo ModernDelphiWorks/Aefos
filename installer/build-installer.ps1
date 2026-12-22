@@ -39,7 +39,7 @@ $Supported = $script:AefosIdeSupported
 # on one machine can no longer answer for each other's packages.
 $BplNames = @(
   'Aefos.Harness', 'Aefos.Providers',
-  'Aefos.WebView', 'Aefos.Tools', 'Aefos.MCP.Core',
+  'Aefos.WebView', 'Aefos.Tools', 'Aefos.Compat', 'Aefos.MCP.Core',
   'Aefos.MCP.Tools.OTA', 'Aefos.Data', 'Aefos.OTA.Chat',
   'Aefos.OTA.Terminal', 'dclAefosWebView'
 )

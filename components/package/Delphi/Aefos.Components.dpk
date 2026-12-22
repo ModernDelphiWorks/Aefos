@@ -30,14 +30,13 @@
 
 requires
   rtl,
+  Aefos.Compat,
   // dbrtl: for the two DataSet adapters below. They live in units of their
   // own so the CORE never touches DB; the PACKAGE ships them because an ERP
   // always has a dataset, and FromDataSet must be there once installed.
   dbrtl;
 
 contains
-  Aefos.Compat.Json in '..\..\..\source\compat\Aefos.Compat.Json.pas',
-  Aefos.Compat.JsonFormat in '..\..\..\source\compat\Aefos.Compat.JsonFormat.pas',
   Aefos.Comp.MCP.Types in '..\..\source\mcp\Aefos.Comp.MCP.Types.pas',
   Aefos.Comp.MCP.Tls in '..\..\source\mcp\Aefos.Comp.MCP.Tls.pas',
   Aefos.Comp.MCP.Tls.Schannel in '..\..\source\mcp\Aefos.Comp.MCP.Tls.Schannel.pas',

@@ -40,6 +40,7 @@ requires
   FireDACCommonDriver,
   FireDACSqliteDriver,
   Aefos.Data,
+  Aefos.Compat,
   Aefos.MCP.Core,
   Aefos.MCP.Tools.OTA,
   Aefos.Providers,

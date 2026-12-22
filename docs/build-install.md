@@ -37,6 +37,7 @@ The product builds from `packages/Delphi/AefosGroup.groupproj` (eleven packages)
    → Aefos.Harness
    → Aefos.Providers
    → Aefos.Tools
+   → Aefos.Compat
    → Aefos.MCP.Core
    → Aefos.MCP.Tools.OTA
    → Aefos.Data
@@ -61,10 +62,13 @@ undefined (Release), the shipped BPL links **zero** test units.
 ### Headless build (partial)
 
 The headless build script is `scripts/build-packages.ps1` (`-Version 23.0|37.0|all`),
-which builds the full package group. Treat the IDE groupproj build above as the
-reference path until
-a monorepo-wide build script lands. Each package's Release/Win32 build auto-stages its
-`.bpl` into `installer/bpl` via a post-build target.
+which builds the full package group (including `Aefos.Compat`). To build the
+components packages (`Aefos.Components` and `dclAefosComponents`) afterwards, run
+`scripts/build-components.ps1` (`-Version 23.0|37.0|all`), which requires
+`Aefos.Compat.dcp` from the plugin build. Treat the IDE groupproj build above as
+the reference path until a monorepo-wide build script lands. Each package's
+Release/Win32 build auto-stages its `.bpl` into `installer/bpl` via a post-build
+target.
 
 ## Install into the IDE
 
@@ -76,8 +80,8 @@ a monorepo-wide build script lands. Each package's Release/Win32 build auto-stag
    `C:\Aefos\bpl`) and add it to the Windows **PATH**, or to the IDE library
    path under **Tools → Options → Language → Delphi → Library → Library path**
    (Win32). This ensures the runtime BPLs (`Aefos.WebView`, `Aefos.Harness`,
-   `Aefos.Providers`, `Aefos.Tools`, `Aefos.MCP.Core`, `Aefos.MCP.Tools.OTA`,
-   `Aefos.Data`) are found at load time.
+   `Aefos.Providers`, `Aefos.Tools`, `Aefos.Compat`, `Aefos.MCP.Core`,
+   `Aefos.MCP.Tools.OTA`, `Aefos.Data`) are found at load time.
 
    > **Every file name carries the IDE's package suffix** — the same one
    > Embarcadero puts on theirs: `Aefos.MCP.Core230.bpl` on 10 Seattle, `...270`

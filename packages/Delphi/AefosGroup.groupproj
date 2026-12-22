@@ -18,6 +18,9 @@
         <Projects Include="Aefos.Tools.dproj">
             <Dependencies/>
         </Projects>
+        <Projects Include="Aefos.Compat.dproj">
+            <Dependencies/>
+        </Projects>
         <Projects Include="Aefos.MCP.Core.dproj">
             <Dependencies/>
         </Projects>
@@ -86,6 +89,15 @@
     <Target Name="Aefos_Tools:Make">
         <MSBuild Projects="Aefos.Tools.dproj" Targets="Make"/>
     </Target>
+    <Target Name="Aefos_Compat">
+        <MSBuild Projects="Aefos.Compat.dproj"/>
+    </Target>
+    <Target Name="Aefos_Compat:Clean">
+        <MSBuild Projects="Aefos.Compat.dproj" Targets="Clean"/>
+    </Target>
+    <Target Name="Aefos_Compat:Make">
+        <MSBuild Projects="Aefos.Compat.dproj" Targets="Make"/>
+    </Target>
     <Target Name="Aefos_MCP_Core">
         <MSBuild Projects="Aefos.MCP.Core.dproj"/>
     </Target>
@@ -132,13 +144,13 @@
         <MSBuild Projects="Aefos.OTA.Terminal.dproj" Targets="Make"/>
     </Target>
     <Target Name="Build">
-        <CallTarget Targets="Aefos_WebView;dclAefosWebView;Aefos_Harness;Aefos_Providers;Aefos_Tools;Aefos_MCP_Core;Aefos_MCP_Tools_OTA;Aefos_Data;Aefos_OTA_Chat;Aefos_OTA_Terminal"/>
+        <CallTarget Targets="Aefos_WebView;dclAefosWebView;Aefos_Harness;Aefos_Providers;Aefos_Tools;Aefos_Compat;Aefos_MCP_Core;Aefos_MCP_Tools_OTA;Aefos_Data;Aefos_OTA_Chat;Aefos_OTA_Terminal"/>
     </Target>
     <Target Name="Clean">
-        <CallTarget Targets="Aefos_WebView:Clean;dclAefosWebView:Clean;Aefos_Harness:Clean;Aefos_Providers:Clean;Aefos_Tools:Clean;Aefos_MCP_Core:Clean;Aefos_MCP_Tools_OTA:Clean;Aefos_Data:Clean;Aefos_OTA_Chat:Clean;Aefos_OTA_Terminal:Clean"/>
+        <CallTarget Targets="Aefos_WebView:Clean;dclAefosWebView:Clean;Aefos_Harness:Clean;Aefos_Providers:Clean;Aefos_Tools:Clean;Aefos_Compat:Clean;Aefos_MCP_Core:Clean;Aefos_MCP_Tools_OTA:Clean;Aefos_Data:Clean;Aefos_OTA_Chat:Clean;Aefos_OTA_Terminal:Clean"/>
     </Target>
     <Target Name="Make">
-        <CallTarget Targets="Aefos_WebView:Make;dclAefosWebView:Make;Aefos_Harness:Make;Aefos_Providers:Make;Aefos_Tools:Make;Aefos_MCP_Core:Make;Aefos_MCP_Tools_OTA:Make;Aefos_Data:Make;Aefos_OTA_Chat:Make;Aefos_OTA_Terminal:Make"/>
+        <CallTarget Targets="Aefos_WebView:Make;dclAefosWebView:Make;Aefos_Harness:Make;Aefos_Providers:Make;Aefos_Tools:Make;Aefos_Compat:Make;Aefos_MCP_Core:Make;Aefos_MCP_Tools_OTA:Make;Aefos_Data:Make;Aefos_OTA_Chat:Make;Aefos_OTA_Terminal:Make"/>
     </Target>
     <Import Project="$(BDS)\Bin\CodeGear.Group.Targets" Condition="Exists('$(BDS)\Bin\CodeGear.Group.Targets')"/>
 </Project>

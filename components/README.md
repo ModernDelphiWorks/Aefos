@@ -142,9 +142,11 @@ end;
 
 ### Delphi (10 Seattle até Delphi 13)
 
-Abra os pacotes localizados em `package\Delphi\`:
-1. Compile o runtime: `Aefos.Components.dpk`
-2. Instale o pacote de design: `dclAefosComponents.dpk`
+1. Compile antes o pacote runtime compartilhado em `packages\Delphi\Aefos.Compat.dpk` (ele contém `Aefos.Compat.Json` e `Aefos.Compat.JsonFormat`, compartilhados com o plugin para evitar conflito de unit duplicada na mesma IDE). Se você já compilou o grupo do plugin (`scripts\build-packages.ps1`), esse pacote já está pronto.
+2. Em `package\Delphi\`, compile o runtime: `Aefos.Components.dpk`
+3. Instale o pacote de design: `dclAefosComponents.dpk`
+
+Via linha de comando (após `scripts\build-packages.ps1`): `pwsh -File scripts\build-components.ps1`
 
 ### Lazarus / Free Pascal (FPC 3.2.2+)
 

@@ -76,7 +76,7 @@ if ($drift.Count -gt 0) {
 # Aefos.MCP.Core230.bpl and Athens Aefos.MCP.Core290.bpl.
 $BplNames = @(
   'Aefos.Harness', 'Aefos.Providers',
-  'Aefos.WebView', 'Aefos.Tools', 'Aefos.MCP.Core',
+  'Aefos.WebView', 'Aefos.Tools', 'Aefos.Compat', 'Aefos.MCP.Core',
   'Aefos.MCP.Tools.OTA', 'Aefos.Data', 'Aefos.OTA.Chat',
   'Aefos.OTA.Terminal', 'dclAefosWebView'
 )

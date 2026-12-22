@@ -8,7 +8,8 @@
   can depend on it as a module instead of by ad-hoc source inclusion.
 
   Hard invariants (enforced by Tests.MCPCorePackage + Tests.MCPPackageBoundary):
-    - requires rtl ONLY — never vcl/vclie/designide. Core links into headless
+    - requires rtl ONLY (plus Aefos.Tools and Aefos.Compat, which are rtl-only
+      themselves) — never vcl/vclie/designide. Core links into headless
       hosts; widening requires is a defect, not a fix (ESP C-2).
     - no `uses ToolsAPI` and no Vcl./FMX. anywhere in src/MCP/.
     - runtime-only (RUNONLY) — no IDE registration; the host plugin
@@ -51,11 +52,10 @@
 
 requires
   rtl,
+  Aefos.Compat,
   Aefos.Tools;
 
 contains
-  Aefos.Compat.Json in '..\..\source\compat\Aefos.Compat.Json.pas',
-  Aefos.Compat.JsonFormat in '..\..\source\compat\Aefos.Compat.JsonFormat.pas',
   Aefos.Compat.MainThread in '..\..\source\compat\Aefos.Compat.MainThread.pas',
   Aefos.Compat.Sha256 in '..\..\source\compat\Aefos.Compat.Sha256.pas',
   Aefos.MCP.Server in '..\..\source\mcp\Core\Aefos.MCP.Server.pas',

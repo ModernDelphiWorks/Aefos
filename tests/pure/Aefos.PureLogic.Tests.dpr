@@ -27,6 +27,7 @@ uses
   Aefos.MCP.Consent,
   Aefos.MCP.Tools.Common,
   Aefos.MCP.IntentGuard,
+  Aefos.MCP.ReadOnlyTools,
   Aefos.MCP.FlowGuide,
   Aefos.MCP.OTA.FormUsesWritePolicy,
   Aefos.MCP.OTA.ReviewGate,
@@ -134,6 +135,7 @@ uses
   Tests.Cpp.NewProject in 'Tests.Cpp.NewProject.pas',
   Tests.Cpp.LiveFixes in 'Tests.Cpp.LiveFixes.pas',
   Tests.Build.Background in 'Tests.Build.Background.pas',
+  Tests.MCP.ReadOnlyTools in 'Tests.MCP.ReadOnlyTools.pas',
   Tests.MCP.Skills in 'Tests.MCP.Skills.pas';
 
 var
@@ -8031,6 +8033,7 @@ begin
     RunCppNewProjectTests(Check);
     RunCppLiveFixesTests(Check);
     RunBuildBackgroundTests(Check);
+    RunReadOnlyToolsTests(Check);
     Writeln('');
     Writeln(Format('=== %d passed, %d failed ===', [GPass, GFail]));
     if GFail > 0 then

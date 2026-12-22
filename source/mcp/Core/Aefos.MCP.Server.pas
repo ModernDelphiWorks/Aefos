@@ -33,6 +33,7 @@ uses
   Generics.Collections,
   Aefos.MCP.Types,
   Aefos.MCP.IntentGuard,
+  Aefos.MCP.ReadOnlyTools,
   Aefos.MCP.FlowGuide,
   Aefos.MCP.Manual,
   Aefos.MCP.InspectorBridge;
@@ -784,6 +785,8 @@ end;
 
 function TMCPServer._BuildToolDescriptorJson(
   const ATool: TMCPToolDescriptor): TJSONObject;
+var
+  LAnnotations: TJSONObject;
 begin
   Result := TJSONObject.Create;
   Result.AddPair('name', ATool.Name);
@@ -795,6 +798,12 @@ begin
     Result.AddPair('inputSchema', _CloneJson(ATool.InputSchema));
   if Assigned(ATool.OutputSchema) then
     Result.AddPair('outputSchema', _CloneJson(ATool.OutputSchema));
+  if TMCPReadOnlyTools.IsReadOnly(ATool.Name) then
+  begin
+    LAnnotations := TJSONObject.Create;
+    LAnnotations.AddPair('readOnlyHint', TJSONBool.Create(True));
+    Result.AddPair('annotations', LAnnotations);
+  end;
 end;
 
 procedure TMCPServer._HandleToolsList(const ARequest: TMCPRequest);

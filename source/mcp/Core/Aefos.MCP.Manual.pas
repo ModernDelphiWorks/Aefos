@@ -247,14 +247,15 @@ begin
     '`.pas`, then `.cpp`).' + #10 +
     '- `AddEventHandler` works on C++ forms: the IDE declares the handler in `.h` and ' +
     'creates the definition in `.cpp`, then splices `Body` into `.cpp` via review.' + #10 +
+    '- `InsertMethod` declares in `.h` (`private:`/`protected:`/`public:`, default `public:`, ' +
+    'never `__published:`) and defines `Class::Method` in `.cpp` via review.' + #10 +
+    '- `GetUnitUses`, `AddToUses`, `RemoveFromUses` manage `#include`s (`interface` -> `.h`, ' +
+    '`implementation` -> `.cpp`; refuses unit `.h`/`<vcl.h>`/`<fmx.h>` with `required-include`).' + #10 +
+    '- `GetSymbolsInUnit`, `GetClassMembers`, `GetMethodBody`, `GetInheritanceChain` parse ' +
+    '`.h`/`.cpp` declarations, members (including overloads), method bodies, and base classes.' + #10 +
     '- **Delphi-only today** (use `EditUnit` on `.cpp`/`.h` instead):' + #10 +
-    '  - `InsertMethod` -> `class-not-found`/`malformed-unit` -> `EditUnit` on `.h` and `.cpp`.' + #10 +
-    '  - `AddToUses`, `RemoveFromUses`, `GetUnitUses` -> `applied: false` / `[]` -> ' +
-    '`EditUnit` on `#include`.' + #10 +
     '  - `CreateNewProject`, `CreateProjectVCL`, `CreateProjectFMX`, `CreateNewUnit`, ' +
-    '`AddUnit` -> Delphi `.dproj`/`.dpr`/`.pas` only -> create/add C++ files in IDE, then `EditUnit`.' + #10 +
-    '  - `GetSymbolsInUnit`, `GetClassMembers`, `GetMethodBody`, `GetInheritanceChain` ' +
-    '-> `[]`/`""` -> `ReadUnit` on `.h`/`.cpp`.' + #10 + #10 +
+    '`AddUnit` -> Delphi `.dproj`/`.dpr`/`.pas` only -> create/add C++ files in IDE, then `EditUnit`.' + #10 + #10 +
     '## Unsaved Projects' + #10 + #10 +
     '- Brand-new unsaved units/forms exist only in memory, not on disk. ' +
     '`GetOpenEditorFiles` reports `modified: true` for any dirty buffer or file not yet on disk.' + #10 +

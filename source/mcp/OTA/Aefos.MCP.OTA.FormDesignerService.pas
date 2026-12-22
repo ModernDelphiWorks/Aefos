@@ -98,7 +98,7 @@ uses
   ToolsAPI,
   Aefos.MCP.DFMParser,
   Aefos.MCP.SourceLanguage,
-  Aefos.MCP.CppSource,
+  Aefos.MCP.Cpp.Methods,
   Aefos.Harness.View,
   Aefos.MCP.FlowGuide, // TFlowGuide.DanglingHandlerReason (SaveAllFiles guard V2)
   Aefos.MCP.OTA.FacadeShared,

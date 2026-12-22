@@ -137,6 +137,15 @@ type
     function UndoEditorEx(out AChanged: Boolean; out AReason: string): Boolean;
   end;
 
+  // Extended uses-write seam on the facade (kept separate from frozen
+  // IMCPWorkspaceFacade): surfaces machine-actionable reasons such as
+  // 'required-include' on C++ RemoveFromUses refusals.
+  IMCPUsesWriteEx = interface
+    ['{A4D7E2B1-8C53-4F90-B123-6E8A9C4D5F02}']
+    function RemoveFromUsesEx(const ATargetUnit, AUnitToRemove: string;
+      out AChanged: Boolean; out AReason: string): Boolean;
+  end;
+
   // One replacement of a byte range in a source buffer.
   //
   // A RANGE, not an insertion. The first producer of these only ever inserts,

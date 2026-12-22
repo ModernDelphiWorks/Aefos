@@ -659,7 +659,8 @@ begin
   Result := TMCPToolDescriptor.Create(
     'GetUnitUses',
     'Get unit uses',
-    'Returns the uses clause (interface and implementation) of a unit',
+    'Returns the uses clause (interface and implementation) of a unit. ' +
+    'On C++ units, returns #include names from .cpp (or .h when asked by .h) without <> or "".',
     _OneStringParamSchema('UnitName',
       'Unit name whose uses clause is read.'),
     _UsesResultSchema,
@@ -785,7 +786,8 @@ begin
   Result := TMCPToolDescriptor.Create(
     'AddToUses',
     'Add to uses clause',
-    'Adds a unit to the uses clause',
+    'Adds a unit to the uses clause. ' +
+    'On C++ units, inserts #include into .h (interface) or .cpp (implementation) after hdrstop/inside the include guard.',
     _AddToUsesInputSchema,
     _AppliedSchema,
     function(const AParams: TJSONObject;
@@ -804,7 +806,8 @@ begin
   Result := TMCPToolDescriptor.Create(
     'RemoveFromUses',
     'Remove from uses clause',
-    'Removes a unit from the uses clause',
+    'Removes a unit from the uses clause. ' +
+    'On C++ units, removes the matching #include line while refusing required headers (unit .h, <vcl.h>, <fmx.h>).',
     _RemoveFromUsesInputSchema,
     _AppliedSchema,
     function(const AParams: TJSONObject;
@@ -1100,9 +1103,10 @@ function TMCPUnitsToolsRegistrar._HandleRemoveFromUses(
   const AParams: TJSONObject;
   const AContext: IMCPToolContext): TMCPToolResult;
 var
-  LTarget, LUnitToRemove, LPath, LArgs: string;
+  LTarget, LUnitToRemove, LPath, LArgs, LReason: string;
   LDecision: TMCPConsentDecision;
   LApplied, LChanged: Boolean;
+  LUsesEx: IMCPUsesWriteEx;
 begin
   LTarget := _ReadString(AParams, 'TargetUnit');
   LUnitToRemove := _ReadString(AParams, 'UnitToRemove');
@@ -1125,15 +1129,21 @@ begin
   end;
   LApplied := False;
   LChanged := False;
+  LReason := '';
   AContext.MarshalToMainThread(
     procedure
     begin
-      LApplied := FFacade.RemoveFromUses(LTarget, LUnitToRemove, LChanged);
+      if Supports(FFacade, IMCPUsesWriteEx, LUsesEx) then
+        LApplied := LUsesEx.RemoveFromUsesEx(LTarget, LUnitToRemove, LChanged, LReason)
+      else
+        LApplied := FFacade.RemoveFromUses(LTarget, LUnitToRemove, LChanged);
     end);
   if LApplied then
     _AuditApplied('RemoveFromUses', LArgs, LDecision, LChanged)
   else
     _AuditFailed('RemoveFromUses', LArgs, LDecision);
+  if (not LApplied) and (LReason <> '') then
+    _DenyWithStructuredDetail('RemoveFromUses', LUnitToRemove, LReason);
   Result := _BoolResult(LApplied, LChanged, True);
 end;
 

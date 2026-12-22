@@ -1,22 +1,9 @@
 unit Aefos.MCP.OTA.CodeIntelReadService;
 
 {
-  Code-intelligence reads, extracted from the TMCPWorkspaceFacade god-object as a
-  focused service of the SOLID split (audit S6 / facade split).
-
-  Owns the read-only source-analysis queries — GetSymbolsInUnit, GetClassMembers,
-  FindSymbolUsages, GetMethodBody and GetInheritanceChain (+ the _LookupParentClass
-  helper). All parsing is the pure Aefos.MCP.PasParser seam (TPasParser.Tokenize +
-  TPasParser.FindUnitSymbols / TPasParser.FindClassMembers / TPasParser.EnumerateIdentifierUsages / TPasParser.FindMethodBody /
-  TPasParser.FindParentClassName + the *ToString mappers); the only OTA touch is resolving the
-  unit path and reading the LIVE editor buffer (so unsaved edits + pending
-  review-gutter diffs are seen) before falling back to the on-disk file. No mutation,
-  no facade state (no FAudit), no public-method delegation.
-
-  Bodies moved VERBATIM (only the class qualifier changes on the methods). Every
-  dependency is drawn from an already-shared unit: FacadeShared (FindUnitPath /
-  FindSourceForPath / EnumProjectUnitPaths), PasParser, and Aefos.MCP.Types. The
-  facade delegates the five frozen methods to a refcounted FCodeIntel field.
+  Code-intelligence read service: resolves the target unit path, selects the
+  language strategy via TLangRegistry, and delegates GetSymbolsInUnit,
+  GetClassMembers, GetMethodBody, and GetInheritanceChain parent lookup.
 }
 
 interface
@@ -47,13 +34,12 @@ implementation
 uses
   System.SysUtils,
   System.Classes,
-  System.IOUtils,
   Aefos.Compat.IO,
   System.Generics.Collections,
-  ToolsAPI,
   Aefos.MCP.PasParser,
+  Aefos.MCP.SourceLanguage,
   Aefos.MCP.OTA.FacadeShared,
-  Aefos.MCP.OTA.ReviewGate;
+  Aefos.MCP.OTA.Lang.Registry;
 
 type
   TMCPCodeIntelReadService = class(TInterfacedObject, IMCPCodeIntelReadService)
@@ -70,104 +56,46 @@ type
       out AChain: TArray<string>): Boolean;
   end;
 
-function TMCPCodeIntelReadService.GetSymbolsInUnit(const AUnitName: string;
-  out ASymbols: TArray<TMCPRecordUnitSymbol>): Boolean;
+function _ResolveUnitPath(const AUnitName: string): string;
 var
-  LFilePath, LSource: string;
-  LTokens: TArray<TPasToken>;
-  LRefs: TArray<TPasSymbolRef>;
-  LFor: Integer;
+  LPath: string;
 begin
-  ASymbols := [];
-  Result := False;
-  LFilePath := '';
+  LPath := '';
   try
     TThread.Synchronize(nil, procedure
     begin
-      LFilePath := TFacadeShared.FindUnitPath(AUnitName);
+      LPath := TFacadeShared.FindUnitPath(AUnitName);
     end);
   except
-    LFilePath := '';
+    LPath := '';
   end;
-  if LFilePath = '' then Exit;
-  try
-    LSource := TAefosText.ReadAllUtf8(LFilePath);
-  except
-    LSource := '';
-  end;
-  if LSource = '' then Exit;
-  try
-    LTokens := TPasParser.Tokenize(LSource);
-    LRefs := TPasParser.FindUnitSymbols(LTokens);
-    SetLength(ASymbols, Length(LRefs));
-    for LFor := 0 to High(LRefs) do
-    begin
-      ASymbols[LFor].Name := LRefs[LFor].Name;
-      ASymbols[LFor].Kind := TPasParser.SymbolKindToString(LRefs[LFor].Kind);
-      ASymbols[LFor].Line := LRefs[LFor].Line;
-    end;
-    Result := True;
-  except
-    ASymbols := [];
-    Result := False;
-  end;
+  Result := LPath;
+end;
+
+function TMCPCodeIntelReadService.GetSymbolsInUnit(const AUnitName: string;
+  out ASymbols: TArray<TMCPRecordUnitSymbol>): Boolean;
+var
+  LFilePath: string;
+begin
+  ASymbols := [];
+  LFilePath := _ResolveUnitPath(AUnitName);
+  if LFilePath = '' then
+    Exit(False);
+  Result := TLangRegistry.CodeIntelReaderFor(LanguageOfFile(LFilePath)).GetSymbolsInUnit(
+    AUnitName, ASymbols);
 end;
 
 function TMCPCodeIntelReadService.GetClassMembers(const AUnitName,
   AClassName: string; out AMembers: TArray<TMCPRecordClassMember>): Boolean;
 var
-  LFilePath, LSource: string;
-  LTokens: TArray<TPasToken>;
-  LRefs: TArray<TPasMemberRef>;
-  LFor: Integer;
+  LFilePath: string;
 begin
   AMembers := [];
-  Result := False;
-  LFilePath := '';
-  LSource := '';
-  try
-    TThread.Synchronize(nil, procedure
-    var
-      LSrcEd: IOTASourceEditor;
-      LLive: string;
-    begin
-      LFilePath := TFacadeShared.FindUnitPath(AUnitName);
-      // Prefer the LIVE editor buffer: unsaved edits and pending review-gutter
-      // diffs (e.g. an AddEventHandler body not yet approved) live in the buffer,
-      // not on disk. Mirrors ReadUnit/GetDFMContent reading live state. Falls back
-      // to disk below when the unit is not open in the editor.
-      if (LFilePath <> '') and TFacadeShared.FindSourceForPath(LFilePath, LSrcEd, LLive)
-         and (LLive <> '') then
-        LSource := TReviewGate.AcceptedView(LSrcEd.FileName, LLive);
-    end);
-  except
-    LFilePath := '';
-    LSource := '';
-  end;
-  if LFilePath = '' then Exit;
-  if LSource = '' then
-    try
-      LSource := TAefosText.ReadAllUtf8(LFilePath);
-    except
-      LSource := '';
-    end;
-  if LSource = '' then Exit;
-  try
-    LTokens := TPasParser.Tokenize(LSource);
-    LRefs := TPasParser.FindClassMembers(LTokens, AClassName);
-    SetLength(AMembers, Length(LRefs));
-    for LFor := 0 to High(LRefs) do
-    begin
-      AMembers[LFor].Name       := LRefs[LFor].Name;
-      AMembers[LFor].Kind       := TPasParser.MemberKindToString(LRefs[LFor].Kind);
-      AMembers[LFor].Visibility := TPasParser.VisibilityToString(LRefs[LFor].Visibility);
-      AMembers[LFor].Line       := LRefs[LFor].Line;
-    end;
-    Result := Length(AMembers) > 0;
-  except
-    AMembers := [];
-    Result := False;
-  end;
+  LFilePath := _ResolveUnitPath(AUnitName);
+  if LFilePath = '' then
+    Exit(False);
+  Result := TLangRegistry.CodeIntelReaderFor(LanguageOfFile(LFilePath)).GetClassMembers(
+    AUnitName, AClassName, AMembers);
 end;
 
 function TMCPCodeIntelReadService.FindSymbolUsages(const ASymbol: string;
@@ -225,70 +153,28 @@ end;
 function TMCPCodeIntelReadService.GetMethodBody(const AUnitName,
   AMethodName: string; out ABody: string): Boolean;
 var
-  LFilePath, LSource: string;
-  LTokens: TArray<TPasToken>;
+  LFilePath: string;
 begin
   ABody := '';
-  Result := False;
-  LFilePath := '';
-  LSource := '';
-  try
-    TThread.Synchronize(nil, procedure
-    var
-      LSrcEd: IOTASourceEditor;
-      LLive: string;
-    begin
-      LFilePath := TFacadeShared.FindUnitPath(AUnitName);
-      // Prefer the LIVE editor buffer: unsaved edits and pending review-gutter
-      // diffs (e.g. an AddEventHandler body not yet approved) live in the buffer,
-      // not on disk. Mirrors ReadUnit/GetDFMContent reading live state. Falls back
-      // to disk below when the unit is not open in the editor.
-      if (LFilePath <> '') and TFacadeShared.FindSourceForPath(LFilePath, LSrcEd, LLive)
-         and (LLive <> '') then
-        LSource := TReviewGate.AcceptedView(LSrcEd.FileName, LLive);
-    end);
-  except
-    LFilePath := '';
-    LSource := '';
-  end;
-  if LFilePath = '' then Exit;
-  if LSource = '' then
-    try
-      LSource := TAefosText.ReadAllUtf8(LFilePath);
-    except
-      LSource := '';
-    end;
-  if LSource = '' then Exit;
-  try
-    LTokens := TPasParser.Tokenize(LSource);
-    ABody := TPasParser.FindMethodBody(LSource, LTokens, AMethodName);
-    Result := ABody <> '';
-  except
-    ABody := '';
-    Result := False;
-  end;
+  LFilePath := _ResolveUnitPath(AUnitName);
+  if LFilePath = '' then
+    Exit(False);
+  Result := TLangRegistry.CodeIntelReaderFor(LanguageOfFile(LFilePath)).GetMethodBody(
+    AUnitName, AMethodName, ABody);
 end;
 
-// Scans the project unit paths for AClassName's declared parent class name;
-// returns '' when none is found in the corpus.
 function _LookupParentClass(const APaths: TArray<string>;
   const AClassName: string): string;
 var
   LFor: Integer;
-  LSource: string;
-  LTokens: TArray<TPasToken>;
 begin
   Result := '';
   for LFor := 0 to High(APaths) do
   begin
-    try
-      LSource := TAefosText.ReadAllUtf8(APaths[LFor]);
-    except
-      Continue;
-    end;
-    LTokens := TPasParser.Tokenize(LSource);
-    Result := TPasParser.FindParentClassName(LTokens, AClassName);
-    if Result <> '' then Exit;
+    Result := TLangRegistry.CodeIntelReaderFor(LanguageOfFile(APaths[LFor]))
+      .LookupParentClass(APaths[LFor], AClassName);
+    if Result <> '' then
+      Exit;
   end;
 end;
 

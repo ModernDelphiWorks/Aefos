@@ -1,0 +1,45 @@
+package Aefos.Compat;
+
+{
+  A unit may live in only one loaded package; both the Aefos plugin
+  (Aefos.MCP.Core) and the components suite (Aefos.Components) need these
+  JSON compatibility shims, so they live here and both packages require this one.
+}
+
+{$IFDEF IMPLICITBUILDING This IFDEF should not be used by users}
+{$ALIGN 8}
+{$ASSERTIONS ON}
+{$BOOLEVAL OFF}
+{$DEBUGINFO OFF}
+{$EXTENDEDSYNTAX ON}
+{$IMPORTEDDATA ON}
+{$IOCHECKS ON}
+{$LOCALSYMBOLS ON}
+{$LONGSTRINGS ON}
+{$OPENSTRINGS ON}
+{$OPTIMIZATION OFF}
+{$OVERFLOWCHECKS ON}
+{$RANGECHECKS ON}
+{$REFERENCEINFO ON}
+{$SAFEDIVIDE OFF}
+{$STACKFRAMES ON}
+{$TYPEDADDRESS OFF}
+{$VARSTRINGCHECKS ON}
+{$WRITEABLECONST OFF}
+{$MINENUMSIZE 1}
+{$IMAGEBASE $400000}
+{$DEFINE DEBUG}
+{$ENDIF IMPLICITBUILDING}
+{$DESCRIPTION 'Aefos Compat - JSON shims shared by the plugin and the components'}
+{$RUNONLY}
+{$IMPLICITBUILD ON}
+{$I Aefos.LibSuffix.inc}   // one BPL name per IDE version - see the file
+
+requires
+  rtl;
+
+contains
+  Aefos.Compat.Json in '..\..\source\compat\Aefos.Compat.Json.pas',
+  Aefos.Compat.JsonFormat in '..\..\source\compat\Aefos.Compat.JsonFormat.pas';
+
+end.

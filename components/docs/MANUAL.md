@@ -132,16 +132,22 @@ Basta declarar as units necessárias no `uses` e instanciar os componentes em c�
 
 ### 2.2 Pacotes Delphi (Win32 e Win64)
 
-Os pacotes estão localizados em `components\package\Delphi\`:
+O pacote runtime dos componentes compartilha as units de compatibilidade JSON com o plugin através do pacote `Aefos.Compat.dpk` (localizado em `packages\Delphi\`):
 
-1. **`Aefos.Components.dpk` (Runtime)**:
+1. **`Aefos.Compat.dpk` (Runtime compartilhado, compilar primeiro)**:
+   - Contém `Aefos.Compat.Json` e `Aefos.Compat.JsonFormat` para que o plugin e os componentes possam coexistir na mesma IDE Delphi sem conflito de unit duplicada.
+   - Requer apenas `rtl`. (Já é compilado automaticamente por `scripts\build-packages.ps1`.)
+
+Os pacotes da suite estão localizados em `components\package\Delphi\`:
+
+2. **`Aefos.Components.dpk` (Runtime)**:
    - Contém a engine MCP, transporte HTTP, registro fluente de tools, gerenciador de guardiões e o cliente de IA com todos os links.
-   - Requer apenas a unit `rtl`.
-   - Adicione este pacote ao grupo de projetos do seu sistema.
-2. **`dclAefosComponents.dpk` (Designtime)**:
-   - Requer `rtl` e `Aefos.Components`.
+   - Requer `rtl`, `dbrtl` e `Aefos.Compat`.
+   - Adicione este pacote (junto com `Aefos.Compat`) ao grupo de projetos do seu sistema.
+3. **`dclAefosComponents.dpk` (Designtime)**:
+   - Requer `rtl`, `vcl`, `designide` e `Aefos.Components`.
    - Registra todos os componentes na paleta da IDE na categoria **`Aefos AI`**.
-   - Para instalar: Abra o pacote no Delphi, clique com o botão direito no Project Manager e selecione **Install**.
+   - Para instalar: Abra o pacote no Delphi, clique com o botão direito no Project Manager e selecione **Install** (ou execute `pwsh -File scripts\build-components.ps1` após `scripts\build-packages.ps1`).
 
 ### Assistente de Novo Projeto (File > New)
 

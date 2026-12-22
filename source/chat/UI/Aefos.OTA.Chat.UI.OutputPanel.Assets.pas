@@ -40,7 +40,7 @@ const
     '#ds-perm-backdrop { position: fixed; inset: 0; z-index: 64; ' +
     'background: rgba(6,7,10,0.66); backdrop-filter: blur(3px); ' +
     'display: grid; place-items: center; }' + sLineBreak +
-    '#ds-perm-modal { width: min(560px, 94vw); ' +
+    '#ds-perm-modal { width: min(560px, 94vw); container-type: inline-size; ' +
     'background: var(--ds-code-bg, #171a21); border: 1px solid var(--ds-border); ' +
     'border-radius: 16px; box-shadow: 0 24px 70px rgba(0,0,0,0.55); ' +
     'overflow: hidden; animation: ds-mem-pop .18s ease; }' + sLineBreak +
@@ -70,10 +70,12 @@ const
     'border: 1px solid var(--ds-border); border-radius: 10px; padding: 11px 13px; ' +
     'font-family: "Cascadia Code", Consolas, monospace; font-size: 12px; line-height: 1.5; ' +
     'color: var(--ds-fg); white-space: pre-wrap; max-height: 150px; overflow: auto; }' + sLineBreak +
-    '#ds-perm-modal .ds-perm-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; ' +
-    'padding: 14px 22px 20px; }' + sLineBreak +
+    '#ds-perm-modal .ds-perm-foot { display: flex; flex-wrap: wrap; align-items: center; ' +
+    'justify-content: flex-end; gap: 10px; padding: 14px 22px 20px; }' + sLineBreak +
+    (* The hint keeps a line of its own, so the three buttons always share one
+       row whatever the session label says. *)
+    '#ds-perm-modal .ds-perm-foot .ds-perm-hint { flex: 0 0 100%; }' + sLineBreak +
     '#ds-perm-modal .ds-perm-hint { font-size: 11px; color: var(--ds-secondary); }' + sLineBreak +
-    '#ds-perm-modal .ds-perm-spacer { flex: 1; }' + sLineBreak +
     '#ds-perm-modal .ds-perm-act { padding: 9px 16px; border-radius: 10px; ' +
     'font-size: 13px; font-weight: 600; cursor: pointer; border: 1px solid var(--ds-border); ' +
     'background: #1c2029; color: var(--ds-fg); }' + sLineBreak +
@@ -82,7 +84,11 @@ const
     'box-shadow: 0 0 0 3px rgba(var(--ds-blue-rgb),0.16); }' + sLineBreak +
     '#ds-perm-modal .ds-perm-act.ds-perm-primary { border: none; color: #fff; ' +
     'background: linear-gradient(135deg, var(--ds-primary-hi), var(--ds-primary-lo)); ' +
-    'box-shadow: 0 6px 18px rgba(var(--ds-primary-rgb),0.32); }' + sLineBreak;
+    'box-shadow: 0 6px 18px rgba(var(--ds-primary-rgb),0.32); }' + sLineBreak +
+    (* Too narrow for the longest label in one row: all three stack, never a mix.
+       Asks the CARD's width, not the viewport's: the consent window resizes its
+       viewport to fit the card, and a viewport query there would feed back. *)
+    '@container (max-width: 519px) { #ds-perm-modal .ds-perm-act { flex: 0 0 100%; } }' + sLineBreak;
 
   (* The markup. Button ORDER is load-bearing: Deny -> Allow for this session ->
      Allow once. Reversing it was enough, on its own, to make the prompt read as
@@ -109,7 +115,6 @@ const
     '    </div>' + sLineBreak +
     '    <div class="ds-perm-foot">' + sLineBreak +
     '      <span class="ds-perm-hint">Safe default: <b>Deny</b>.</span>' + sLineBreak +
-    '      <span class="ds-perm-spacer"></span>' + sLineBreak +
     '      <button class="ds-perm-act ds-perm-deny" id="ds-perm-deny" type="button">Deny</button>' + sLineBreak +
     '      <button class="ds-perm-act" id="ds-perm-session" type="button">' +
     'Allow for this session</button>' + sLineBreak +

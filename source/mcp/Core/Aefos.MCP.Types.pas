@@ -272,6 +272,7 @@ type
     ['{7C8D4A19-2F31-4E5D-B710-3F9E1B6C2A85}']
     procedure MarshalToMainThread(const AProc: TThreadProcedure);
     function BudgetBytes: Integer;
+    function IsStopping: Boolean;
   end;
 
 {$IFNDEF FPC}

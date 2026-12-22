@@ -162,6 +162,7 @@
         <DCCReference Include="..\..\source\mcp\Core\Aefos.MCP.Server.pas"/>
         <DCCReference Include="..\..\source\mcp\Core\Aefos.MCP.AuditLog.pas"/>
         <DCCReference Include="..\..\source\mcp\Core\Aefos.MCP.BuildManager.pas"/>
+        <DCCReference Include="..\..\source\mcp\Core\Aefos.MCP.BuildWait.pas"/>
         <DCCReference Include="..\..\source\mcp\Core\Aefos.MCP.Consent.pas"/>
         <DCCReference Include="..\..\source\mcp\Core\Aefos.MCP.EditTracker.pas"/>
         <DCCReference Include="..\..\source\mcp\Core\Aefos.MCP.ReAnchor.pas"/>

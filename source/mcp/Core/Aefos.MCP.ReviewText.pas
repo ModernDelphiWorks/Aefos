@@ -44,6 +44,9 @@ function ExpandToLines(const ABuffer, AOldText, ANewText: string;
 function HasEmptyRoutineBody(const AText: string;
   const AIsCpp: Boolean): Boolean;
 
+function PureInsertionAddedRange(const AOldLines, ANewLines: string;
+  out AAddedFrom, AAddedTo: Integer): Boolean;
+
 implementation
 
 type
@@ -714,6 +717,53 @@ begin
       Exit(True);
     LPrev := LTok;
   end;
+end;
+
+function _SplitExactLines(const AText: string): TStringArray;
+var
+  LSpans: TLineSpanArray;
+  LCount, LI: Integer;
+begin
+  SetLength(Result, 0);
+  LSpans := _SplitLineSpans(AText);
+  LCount := Length(LSpans);
+  if (LCount > 0) and
+     (LSpans[LCount - 1].TextEndIdx = LSpans[LCount - 1].StartIdx) then
+    Dec(LCount);
+  if LCount <= 0 then
+    Exit;
+  SetLength(Result, LCount);
+  for LI := 0 to LCount - 1 do
+    Result[LI] := Copy(AText, LSpans[LI].StartIdx,
+      LSpans[LI].TextEndIdx - LSpans[LI].StartIdx);
+end;
+
+function PureInsertionAddedRange(const AOldLines, ANewLines: string;
+  out AAddedFrom, AAddedTo: Integer): Boolean;
+var
+  LOld, LNew: TStringArray;
+  LM, LN, LP, LS: Integer;
+begin
+  AAddedFrom := 0;
+  AAddedTo := 0;
+  Result := False;
+  LOld := _SplitExactLines(AOldLines);
+  LNew := _SplitExactLines(ANewLines);
+  LM := Length(LOld);
+  LN := Length(LNew);
+  if LN <= LM then
+    Exit;
+  LP := 0;
+  while (LP < LM) and (LOld[LP] = LNew[LP]) do
+    Inc(LP);
+  LS := 0;
+  while (LS < LM - LP) and (LOld[LM - 1 - LS] = LNew[LN - 1 - LS]) do
+    Inc(LS);
+  if LP + LS <> LM then
+    Exit;
+  AAddedFrom := LP + 1;
+  AAddedTo := LN - LS;
+  Result := AAddedFrom <= AAddedTo;
 end;
 
 end.

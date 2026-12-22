@@ -133,6 +133,7 @@ uses
   Tests.Cpp.ProjectUnits in 'Tests.Cpp.ProjectUnits.pas',
   Tests.Cpp.NewProject in 'Tests.Cpp.NewProject.pas',
   Tests.Cpp.LiveFixes in 'Tests.Cpp.LiveFixes.pas',
+  Tests.Build.Background in 'Tests.Build.Background.pas',
   Tests.MCP.Skills in 'Tests.MCP.Skills.pas';
 
 var
@@ -8029,6 +8030,7 @@ begin
     RunCppProjectUnitsTests(Check);
     RunCppNewProjectTests(Check);
     RunCppLiveFixesTests(Check);
+    RunBuildBackgroundTests(Check);
     Writeln('');
     Writeln(Format('=== %d passed, %d failed ===', [GPass, GFail]));
     if GFail > 0 then

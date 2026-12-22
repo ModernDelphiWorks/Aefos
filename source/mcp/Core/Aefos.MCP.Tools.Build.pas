@@ -153,7 +153,8 @@ type
       const ADecision: TMCPConsentDecision);
     function _RunLifecycle(const AContext: IMCPToolContext;
       const AToolName, ASummary: string;
-      const AInvoke: TFunc<Boolean>): TMCPToolResult;
+      const AInvoke: TFunc<Boolean>;
+      const ARefuseWhileBuilding: Boolean = True): TMCPToolResult;
     // IMCPBuildToolsRegistrar dispatch maps.
     function IMCPBuildToolsRegistrar.HandleGetSearchPath = _HandleGetSearchPath;
     function IMCPBuildToolsRegistrar.HandleSetSearchPath = _HandleSetSearchPath;
@@ -415,11 +416,14 @@ end;
 function TMCPBuildToolsRegistrar._RunLifecycle(
   const AContext: IMCPToolContext;
   const AToolName, ASummary: string;
-  const AInvoke: TFunc<Boolean>): TMCPToolResult;
+  const AInvoke: TFunc<Boolean>;
+  const ARefuseWhileBuilding: Boolean): TMCPToolResult;
 var
   LDecision: TMCPConsentDecision;
   LApplied: Boolean;
 begin
+  if ARefuseWhileBuilding and (FFacade.QueryBuildResult = bsRunning) then
+    raise EMCPBuildInProgress.Create(AToolName + ': build-in-progress');
   LDecision := _RequestGate(AContext, AToolName, ASummary, '');
   if LDecision = cdDenied then
   begin
@@ -1036,7 +1040,8 @@ begin
     function: Boolean
     begin
       Result := LFacade.StopProject;
-    end);
+    end,
+    False);
 end;
 
 // ── Public registration entries ───────────────────────────────────────

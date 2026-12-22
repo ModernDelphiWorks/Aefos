@@ -128,6 +128,8 @@ type
     NewText: string;
     OldFrom, OldTo: Integer; // struck-out RED block (original text), kept in the buffer
     NewFrom, NewTo: Integer; // GREEN block (new text), sitting right below the old block
+    PaintPrefixCount: Integer; // unchanged anchor lines at top of NewFrom..NewTo (pure insertion)
+    PaintSuffixCount: Integer; // unchanged anchor lines at bottom of NewFrom..NewTo (pure insertion)
     HadRemoval: Boolean;
     Note: string; // user's annotation; delivered to the agent on approve OR reject
     function NewLineCount: Integer;
@@ -229,11 +231,13 @@ begin
 end;
 
 // The change's TOP line — where the gutter controls sit. The old (red) block is on top
-// when present (the usual case); otherwise the new (green) block.
+// when present (the usual case); otherwise the first added green line.
 function TReviewChange.MarkerLine: Integer;
 begin
   if OldLineCount > 0 then
     Result := OldFrom
+  else if PaintPrefixCount + PaintSuffixCount < NewLineCount then
+    Result := NewFrom + PaintPrefixCount
   else
     Result := NewFrom;
 end;
@@ -760,7 +764,9 @@ begin
       Continue;
     if (LChange.OldLineCount > 0) and (LineNumber >= LChange.OldFrom) and (LineNumber <= LChange.OldTo) then
       LInOld := True;
-    if (LChange.NewLineCount > 0) and (LineNumber >= LChange.NewFrom) and (LineNumber <= LChange.NewTo) then
+    if (LChange.NewLineCount > 0) and
+       (LineNumber >= LChange.NewFrom + LChange.PaintPrefixCount) and
+       (LineNumber <= LChange.NewTo - LChange.PaintSuffixCount) then
       LInNew := True;
     if LineNumber = LChange.MarkerLine then
       LMarker := LChange;
@@ -1209,7 +1215,9 @@ begin
           Inc(LRed, LOther.OldLineCount);
       if LChange.NewTo >= LChange.NewFrom then
         LList.Add(Format('%s:%d-%d  pending (applied to buffer, awaiting approve/reject)',
-          [LChange.UnitPath, LChange.NewFrom - LRed, LChange.NewTo - LRed]))
+          [LChange.UnitPath,
+           LChange.NewFrom + LChange.PaintPrefixCount - LRed,
+           LChange.NewTo - LChange.PaintSuffixCount - LRed]))
       else
         LList.Add(Format('%s:%d  pending deletion (awaiting approve/reject)',
           [LChange.UnitPath, LChange.NewFrom - LRed]));
@@ -1418,7 +1426,7 @@ end;
 function _AccumulateEdit(const AUnitPath, AOldText, ANewText: string): Boolean;
 var
   LView: IOTAEditView;
-  LFrom, LTo, LNewFrom, LNewTo, LDelta: Integer;
+  LFrom, LTo, LNewFrom, LNewTo, LDelta, LAddedFrom, LAddedTo: Integer;
   LChange, LHit: TReviewChange;
   LBuf, LOldLines, LGreen, LUnitPath: string;
 begin
@@ -1484,8 +1492,16 @@ begin
   GChanges.Add(LChange);
 
   // Never keep an empty routine stub as a red block in the buffer (IDE save sweeps
-  // empty event handlers and drops the declaration/DFM link). Keep it green-only.
-  if HasEmptyRoutineBody(LOldLines, LanguageOfFile(LUnitPath) = slCpp) then
+  // empty event handlers and drops the declaration/DFM link), and never show red
+  // for a pure insertion. Compute the added range in both cases so pure insertions
+  // paint only the newly added lines.
+  if PureInsertionAddedRange(LOldLines, LGreen, LAddedFrom, LAddedTo) then
+  begin
+    LChange.PaintPrefixCount := LAddedFrom - 1;
+    LChange.PaintSuffixCount := LChange.NewLineCount - LAddedTo;
+    _StripOneOldBlock(LView, LChange);
+  end
+  else if HasEmptyRoutineBody(LOldLines, LanguageOfFile(LUnitPath) = slCpp) then
     _StripOneOldBlock(LView, LChange);
 
   _EnsureViewNotifier(LUnitPath, LView); // per-unit paint notifier (never disturbs another unit)

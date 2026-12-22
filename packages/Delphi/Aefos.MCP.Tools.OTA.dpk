@@ -75,6 +75,7 @@ contains
   Aefos.MCP.OTA.EditorReadService in '..\..\source\mcp\OTA\Aefos.MCP.OTA.EditorReadService.pas',
   Aefos.MCP.OTA.UnitReadService in '..\..\source\mcp\OTA\Aefos.MCP.OTA.UnitReadService.pas',
   Aefos.MCP.OTA.BuildService in '..\..\source\mcp\OTA\Aefos.MCP.OTA.BuildService.pas',
+  Aefos.MCP.OTA.BuildJob in '..\..\source\mcp\OTA\Aefos.MCP.OTA.BuildJob.pas',
   Aefos.MCP.OTA.ConsentService in '..\..\source\mcp\OTA\Aefos.MCP.OTA.ConsentService.pas',
   Aefos.MCP.OTA.EditorWriteService in '..\..\source\mcp\OTA\Aefos.MCP.OTA.EditorWriteService.pas',
   Aefos.MCP.OTA.PairedWrite in '..\..\source\mcp\OTA\Aefos.MCP.OTA.PairedWrite.pas',

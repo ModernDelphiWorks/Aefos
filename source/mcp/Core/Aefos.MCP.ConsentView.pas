@@ -128,8 +128,6 @@ begin
   LKind := MCPConsentKind(AToolName);
   if LKind = CONSENT_KIND_ROUTINE then
     Result.AllowSession := 'Allow routine actions for this session'
-  else if LKind = CONSENT_KIND_FORM_DESIGN then
-    Result.AllowSession := 'Allow form design for this session'
   else if LKind = CONSENT_KIND_CODE_EDIT then
     Result.AllowSession := 'Allow code edits for this session'
   else

@@ -30,9 +30,8 @@ unit Aefos.MCP.Consent;
 interface
 
 const
-  CONSENT_KIND_ROUTINE     = 'routine';
-  CONSENT_KIND_FORM_DESIGN = 'form-design';
-  CONSENT_KIND_CODE_EDIT   = 'code-edit';
+  CONSENT_KIND_ROUTINE   = 'routine';
+  CONSENT_KIND_CODE_EDIT = 'code-edit';
 
 // Maps a tool name to its session-consent kind:
 //   - 'routine'    for allowlisted routine IDE actions

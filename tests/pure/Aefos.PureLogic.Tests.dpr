@@ -5913,8 +5913,8 @@ procedure Test_ConsentKinds;
 var
   LReg: IMCPConsentRegistry;
   LFormTools: array[0..5] of string;
-  LCodeTools: array[0..9] of string;
-  LExactTools: array[0..14] of string;
+  LCodeTools: array[0..8] of string;
+  LExactTools: array[0..11] of string;
   LI: Integer;
 begin
   Writeln('-- TMCPConsentRegistry (consent kinds + remembered tokens) --');
@@ -5930,12 +5930,11 @@ begin
   LCodeTools[1] := 'EditUnit';
   LCodeTools[2] := 'ApplyTextEdits';
   LCodeTools[3] := 'ReplaceInEditor';
-  LCodeTools[4] := 'SetEditorFullContent';
   LCodeTools[5] := 'InsertCodeAtCursor';
   LCodeTools[6] := 'AddToUses';
   LCodeTools[7] := 'RemoveFromUses';
   LCodeTools[8] := 'ReplaceEditorSelection';
-  LCodeTools[9] := 'UndoEditor';
+  LCodeTools[4] := 'UndoEditor';
 
   LExactTools[0] := 'OverwriteFile';
   LExactTools[1] := 'DeleteUnit';
@@ -5947,19 +5946,16 @@ begin
   LExactTools[7] := 'RenameProject';
   LExactTools[8] := 'RenameUnit';
   LExactTools[9] := 'MoveUnitToFolder';
-  LExactTools[10] := 'SaveActiveFile';
-  LExactTools[11] := 'SaveAllFiles';
-  LExactTools[12] := 'CloseFile';
-  LExactTools[13] := 'RunExternalTool';
-  LExactTools[14] := 'EvalChatPanelScript';
+  LExactTools[10] := 'RunExternalTool';
+  LExactTools[11] := 'EvalChatPanelScript';
 
   for LI := Low(LFormTools) to High(LFormTools) do
-    Check('kind(form-design): ' + LFormTools[LI],
-      MCPConsentKind(LFormTools[LI]) = CONSENT_KIND_FORM_DESIGN);
+    Check('kind(routine): ' + LFormTools[LI],
+      MCPConsentKind(LFormTools[LI]) = CONSENT_KIND_ROUTINE);
 
   for LI := Low(LCodeTools) to High(LCodeTools) do
-    Check('kind(code-edit): ' + LCodeTools[LI],
-      MCPConsentKind(LCodeTools[LI]) = CONSENT_KIND_CODE_EDIT);
+    Check('kind(routine): ' + LCodeTools[LI],
+      MCPConsentKind(LCodeTools[LI]) = CONSENT_KIND_ROUTINE);
 
   for LI := Low(LExactTools) to High(LExactTools) do
     Check('kind(exact): ' + LExactTools[LI],
@@ -5975,8 +5971,8 @@ begin
     LReg.IsSessionAllowed('AddEventHandler'));
   Check('grant AddComponent allows RemoveComponent',
     LReg.IsSessionAllowed('RemoveComponent'));
-  Check('grant AddComponent does NOT allow InsertMethod',
-    not LReg.IsSessionAllowed('InsertMethod'));
+  Check('grant AddComponent allows InsertMethod',
+    LReg.IsSessionAllowed('InsertMethod'));
   Check('grant AddComponent does NOT allow SetDFMContent',
     not LReg.IsSessionAllowed('SetDFMContent'));
   Check('grant AddComponent does NOT allow OverwriteFile',
@@ -5989,8 +5985,8 @@ begin
     LReg.IsSessionAllowed('EditUnit'));
   Check('grant InsertMethod allows ReplaceInEditor',
     LReg.IsSessionAllowed('ReplaceInEditor'));
-  Check('grant InsertMethod allows SetEditorFullContent',
-    LReg.IsSessionAllowed('SetEditorFullContent'));
+  Check('grant InsertMethod does NOT allow SetEditorFullContent',
+    not LReg.IsSessionAllowed('SetEditorFullContent'));
   Check('grant InsertMethod allows InsertCodeAtCursor',
     LReg.IsSessionAllowed('InsertCodeAtCursor'));
   Check('grant InsertMethod allows AddToUses',
@@ -6003,7 +5999,7 @@ begin
     not LReg.IsSessionAllowed('DeleteUnit'));
 
   LReg.Revoke('AddComponent');
-  Check('revoke AddComponent revokes form-design kind',
+  Check('revoke AddComponent revokes the routine kind',
     not LReg.IsSessionAllowed('SetComponentProperty'));
 
   LReg.GrantSession('DeleteUnit');
@@ -6021,12 +6017,12 @@ begin
   Check('token: denied -> "denied"',
     TMCPConsentToken.Token(cdDenied) = 'denied');
 
-  Check('dialog text: form-design',
+  Check('dialog text: routine (design)',
     TAefosConsentModel.ForTool('AddComponent', 's').AllowSession =
-    'Allow form design for this session');
-  Check('dialog text: code-edit',
+    'Allow routine actions for this session');
+  Check('dialog text: routine (code)',
     TAefosConsentModel.ForTool('InsertMethod', 's').AllowSession =
-    'Allow code edits for this session');
+    'Allow routine actions for this session');
   Check('dialog text: ungrouped tool',
     TAefosConsentModel.ForTool('OverwriteFile', 's').AllowSession =
     'Allow for this session');

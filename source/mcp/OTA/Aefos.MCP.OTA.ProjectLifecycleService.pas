@@ -48,6 +48,7 @@ uses
   System.IOUtils,
   Aefos.Compat.IO,
   ToolsAPI,
+  Aefos.Harness.View,
   Aefos.MCP.OTA.FacadeShared,
   Aefos.MCP.OTA.UnitCreatePolicy;
 

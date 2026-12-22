@@ -5619,7 +5619,7 @@ const
     'bEl.textContent = it.title || "(untitled)";' + sLineBreak +
     '      var spEl = document.createElement("span");' + sLineBreak +
     '      /* Joined from the parts that EXIST. Concatenating fixed separators' + sLineBreak +
-    '         left a row with no recorded executor starting on " · ", which' + sLineBreak +
+    '         left a row with no recorded executor starting on a middle dot, which' + sLineBreak +
     '         reads as a missing word rather than an absent field. */' + sLineBreak +
     '      var bits = [];' + sLineBreak +
     '      if (it.cli) bits.push(it.cli);' + sLineBreak +

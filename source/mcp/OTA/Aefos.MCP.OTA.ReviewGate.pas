@@ -277,18 +277,46 @@ begin
     end;
 end;
 
+function _DetectEol(const AText: string): string;
+var
+  LP: Integer;
+begin
+  LP := Pos(#10, AText);
+  if (LP > 1) and (AText[LP - 1] = #13) then
+    Result := #13#10
+  else if LP > 0 then
+    Result := #10
+  else
+    Result := #13#10;
+end;
+
+function _OccursMoreThanOnce(const AHaystack, ANeedle: string): Boolean;
+var
+  LFirst: Integer;
+begin
+  Result := False;
+  if ANeedle = '' then
+    Exit;
+  LFirst := Pos(ANeedle, AHaystack);
+  if LFirst = 0 then
+    Exit;
+  Result := Pos(ANeedle, AHaystack, LFirst + 1) > 0;
+end;
+
 class function TReviewGate.ChangedSpan(const AOld, ANew: string;
   out AOldSpan, ANewSpan: string): Boolean;
 var
   LOld, LNew: TArray<string>;
   LTop, LBotOld, LBotNew: Integer;
   LAncTop, LAncBot, LNewEnd: Integer;
+  LEol: string;
 begin
   AOldSpan := '';
   ANewSpan := '';
   Result := False;
   if AOld = ANew then
     Exit;
+  LEol := _DetectEol(AOld);
   LOld := AOld.Replace(#13#10, #10).Replace(#13, #10).Split([#10]);
   LNew := ANew.Replace(#13#10, #10).Replace(#13, #10).Split([#10]);
   LTop := 0;                                   // skip equal leading lines
@@ -329,15 +357,27 @@ begin
     end;
     if (LAncTop >= 0) and (LAncBot >= LAncTop) and (LNewEnd >= LAncTop) then
     begin
-      AOldSpan := string.Join(#13#10, LOld, LAncTop, LAncBot - LAncTop + 1);
-      ANewSpan := string.Join(#13#10, LNew, LAncTop, LNewEnd - LAncTop + 1);
+      AOldSpan := string.Join(LEol, LOld, LAncTop, LAncBot - LAncTop + 1);
+      // A lone "}" or "end;" repeats all over a unit and cannot be located: take
+      // equal lines above it until the block is unique.
+      while (LAncTop > 0) and _OccursMoreThanOnce(AOld, AOldSpan) do
+      begin
+        Dec(LAncTop);
+        AOldSpan := string.Join(LEol, LOld, LAncTop, LAncBot - LAncTop + 1);
+      end;
+      ANewSpan := string.Join(LEol, LNew, LAncTop, LNewEnd - LAncTop + 1);
       Result := True;
     end;
     Exit;
   end;
-  AOldSpan := string.Join(#13#10, LOld, LTop, LBotOld - LTop + 1);
+  AOldSpan := string.Join(LEol, LOld, LTop, LBotOld - LTop + 1);
+  while (LTop > 0) and _OccursMoreThanOnce(AOld, AOldSpan) do
+  begin
+    Dec(LTop);
+    AOldSpan := string.Join(LEol, LOld, LTop, LBotOld - LTop + 1);
+  end;
   if LBotNew >= LTop then
-    ANewSpan := string.Join(#13#10, LNew, LTop, LBotNew - LTop + 1);
+    ANewSpan := string.Join(LEol, LNew, LTop, LBotNew - LTop + 1);
   Result := True;
 end;
 
@@ -354,7 +394,8 @@ begin
   LApprover := GlobalDiffApprover;
   if not Assigned(LApprover) then
     Exit;
-  if ChangedSpan(AOld, ANew, LOldBlock, LNewBlock) and (Trim(LOldBlock) <> '') then
+  if ChangedSpan(AOld, ANew, LOldBlock, LNewBlock) and (Trim(LOldBlock) <> '') and
+     (not _OccursMoreThanOnce(AOld, LOldBlock)) then
     Result := LApprover.ReviewEdit(AUnitPath, LOldBlock, LNewBlock, AReason)
   else
     Result := LApprover.ReviewEdit(AUnitPath, AOld, ANew, AReason);

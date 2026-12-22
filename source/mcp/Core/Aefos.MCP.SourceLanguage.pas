@@ -29,6 +29,8 @@ type
 
 function LanguageOfFile(const APath: string): TSourceLanguage;
 function LanguageOfProject(const APersonality, AProjectFile: string): TSourceLanguage;
+function TryParseLanguageName(const AValue: string;
+  out ALang: TSourceLanguage): Boolean;
 function SourceLanguageToken(const ALang: TSourceLanguage): string;
 function NormalizeProjectFramework(const AFrameworkType: string): string;
 function ComposeProjectType(const AApplicationType, AFrameworkType,
@@ -91,6 +93,29 @@ begin
     Result := slPascal
   else
     Result := slUnknown;
+end;
+
+function TryParseLanguageName(const AValue: string;
+  out ALang: TSourceLanguage): Boolean;
+var
+  LToken: string;
+begin
+  LToken := LowerCase(Trim(AValue));
+  if (LToken = '') or (LToken = 'delphi') then
+  begin
+    ALang := slPascal;
+    Result := True;
+  end
+  else if (LToken = 'cpp') or (LToken = 'c++') or (LToken = 'cppbuilder') then
+  begin
+    ALang := slCpp;
+    Result := True;
+  end
+  else
+  begin
+    ALang := slUnknown;
+    Result := False;
+  end;
 end;
 
 function SourceLanguageToken(const ALang: TSourceLanguage): string;

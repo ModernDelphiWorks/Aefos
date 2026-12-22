@@ -147,6 +147,9 @@ var
   LRejected, LRollbackOk: Boolean;
   LSecondReason: string;
 begin
+  // Both files go through TReviewGate.ReviewBufferChange so both register
+  // pending reviews. GutterReview tracks pending changes per UnitPath in
+  // GChanges, so the .h and the .cpp stay pending together.
   AReason := '';
   if not _ApplyFirstFile(AFirstPath, AFirstCurrent, AFirstNew, AReason) then
     Exit(False);

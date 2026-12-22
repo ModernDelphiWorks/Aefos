@@ -748,7 +748,7 @@ begin
   // Project scaffolding (drop-a-folder templates): ListProjectTemplates +
   // CreateProjectFromTemplate, wrapping the rtl-pure engine; consent + audit.
   RegisterScaffoldTools(AServer, AFacade, AConsent, AAudit,
-    TPath.Combine(TPath.Combine(TPath.GetHomePath, 'Aefos'), 'templates'));
+    DefaultProjectTemplatesRoot);
   // Skills catalogue tools (Issue #424): ListSkills (metadata only) + ReadSkill
   // (ledger/manifest SHA-256 verified, origin-tagged, untrusted-data framed).
   RegisterSkillsTools(AServer);

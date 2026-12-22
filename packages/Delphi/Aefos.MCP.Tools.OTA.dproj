@@ -169,7 +169,10 @@
         <DCCReference Include="..\..\source\mcp\OTA\Aefos.MCP.OTA.ConsentService.pas"/>
         <DCCReference Include="..\..\source\mcp\OTA\Aefos.MCP.OTA.EditorWriteService.pas"/>
         <DCCReference Include="..\..\source\mcp\OTA\Aefos.MCP.OTA.PairedWrite.pas"/>
+        <DCCReference Include="..\..\source\mcp\OTA\Aefos.MCP.OTA.NewProjectPolicy.pas"/>
         <DCCReference Include="..\..\source\mcp\OTA\Aefos.MCP.OTA.CppRenamePolicy.pas"/>
+        <DCCReference Include="..\..\source\mcp\OTA\Aefos.MCP.OTA.ModulePickPolicy.pas"/>
+        <DCCReference Include="..\..\source\mcp\OTA\Aefos.MCP.OTA.CppBuildEnvironment.pas"/>
         <DCCReference Include="..\..\source\mcp\OTA\Aefos.MCP.OTA.ReviewedReplace.pas"/>
         <DCCReference Include="..\..\source\mcp\OTA\Aefos.MCP.OTA.Lang.Contracts.pas"/>
         <DCCReference Include="..\..\source\mcp\OTA\Aefos.MCP.OTA.Lang.Pascal.MethodInserter.pas"/>
@@ -178,12 +181,14 @@
         <DCCReference Include="..\..\source\mcp\OTA\Aefos.MCP.OTA.Lang.Pascal.EventHandlerWriter.pas"/>
         <DCCReference Include="..\..\source\mcp\OTA\Aefos.MCP.OTA.Lang.Pascal.UnitFactory.pas"/>
         <DCCReference Include="..\..\source\mcp\OTA\Aefos.MCP.OTA.Lang.Pascal.UnitFileSet.pas"/>
+        <DCCReference Include="..\..\source\mcp\OTA\Aefos.MCP.OTA.Lang.Pascal.ProjectCreator.pas"/>
         <DCCReference Include="..\..\source\mcp\OTA\Aefos.MCP.OTA.Lang.Cpp.MethodInserter.pas"/>
         <DCCReference Include="..\..\source\mcp\OTA\Aefos.MCP.OTA.Lang.Cpp.UsesEditor.pas"/>
         <DCCReference Include="..\..\source\mcp\OTA\Aefos.MCP.OTA.Lang.Cpp.CodeIntelReader.pas"/>
         <DCCReference Include="..\..\source\mcp\OTA\Aefos.MCP.OTA.Lang.Cpp.EventHandlerWriter.pas"/>
         <DCCReference Include="..\..\source\mcp\OTA\Aefos.MCP.OTA.Lang.Cpp.UnitFactory.pas"/>
         <DCCReference Include="..\..\source\mcp\OTA\Aefos.MCP.OTA.Lang.Cpp.UnitFileSet.pas"/>
+        <DCCReference Include="..\..\source\mcp\OTA\Aefos.MCP.OTA.Lang.Cpp.ProjectCreator.pas"/>
         <DCCReference Include="..\..\source\mcp\OTA\Aefos.MCP.OTA.Lang.Registry.pas"/>
         <DCCReference Include="..\..\source\mcp\OTA\Aefos.MCP.OTA.CodeInsightWriteService.pas"/>
         <DCCReference Include="..\..\source\mcp\OTA\Aefos.MCP.OTA.FormDesignerService.pas"/>

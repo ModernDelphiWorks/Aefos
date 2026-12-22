@@ -56,16 +56,12 @@ begin
   try
     TThread.Synchronize(nil, procedure
     var
-      LMS: IOTAModuleServices;
       LModule: IOTAModule;
       LIdx: Integer;
       LEditor: IOTAEditor;
       LSource: IOTASourceEditor;
     begin
-      if not Assigned(BorlandIDEServices) then Exit;
-      if not Supports(BorlandIDEServices, IOTAModuleServices, LMS) then Exit;
-      LModule := LMS.FindModule(AUnitName);
-      if not Assigned(LModule) then Exit;
+      if not TFacadeShared.ResolveUnitModule(AUnitName, LModule) then Exit;
       for LIdx := 0 to LModule.GetModuleFileCount - 1 do
       begin
         LEditor := LModule.GetModuleFileEditor(LIdx);
@@ -91,13 +87,9 @@ begin
   try
     TThread.Synchronize(nil, procedure
     var
-      LMS: IOTAModuleServices;
       LModule: IOTAModule;
     begin
-      if not Assigned(BorlandIDEServices) then Exit;
-      if not Supports(BorlandIDEServices, IOTAModuleServices, LMS) then Exit;
-      LModule := LMS.FindModule(AUnitName);
-      if Assigned(LModule) then
+      if TFacadeShared.ResolveUnitModule(AUnitName, LModule) then
         LResult := LModule.FileName;
     end);
   except

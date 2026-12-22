@@ -43,14 +43,18 @@ uses
   System.SysUtils,
   System.Classes,
   System.IOUtils,
+  System.Win.Registry,
   System.Generics.Collections,
   System.RegularExpressions,
+  Winapi.Windows,
   ToolsAPI,
   StructureViewAPI,
   Aefos.Tools.Process,
+  Aefos.MCP.SourceLanguage,
   Aefos.MCP.BuildDiagnostics,
   Aefos.MCP.OTA.FacadeShared,
-  Aefos.MCP.OTA.BuildRunPolicy;
+  Aefos.MCP.OTA.BuildRunPolicy,
+  Aefos.MCP.OTA.CppBuildEnvironment;
 
 type
   TMCPBuildService = class(TInterfacedObject, IMCPBuildService)
@@ -149,14 +153,47 @@ begin
   FBuildState := bsCancelled;
 end;
 
+function _ReadCppIdePathsFromRegistry(const ABaseRegKey,
+  APlatform: string): TCppIdePaths;
+var
+  LReg: TRegistry;
+  LKey: string;
+begin
+  Result := Default(TCppIdePaths);
+  if (Trim(ABaseRegKey) = '') or (Trim(APlatform) = '') then
+    Exit;
+  LKey := ExcludeTrailingPathDelimiter(ABaseRegKey);
+  if (LKey <> '') and (LKey[1] = '\') then
+    Delete(LKey, 1, 1);
+  LKey := LKey + '\C++\Paths\' + Trim(APlatform);
+  LReg := TRegistry.Create(KEY_READ);
+  try
+    LReg.RootKey := HKEY_CURRENT_USER;
+    if not LReg.OpenKeyReadOnly(LKey) then
+      Exit;
+    if LReg.ValueExists('IncludePath') then
+      Result.IncludePath := LReg.ReadString('IncludePath');
+    if LReg.ValueExists('LibraryPath') then
+      Result.LibraryPath := LReg.ReadString('LibraryPath');
+    if LReg.ValueExists('IncludePath_Clang32') then
+      Result.Clang32IncludePath := LReg.ReadString('IncludePath_Clang32');
+    if LReg.ValueExists('LibraryPath_Clang32') then
+      Result.Clang32LibraryPath := LReg.ReadString('LibraryPath_Clang32');
+  finally
+    LReg.Free;
+  end;
+end;
+
 function TMCPBuildService.StartBuild(const AMode: string;
   out AError: string): Boolean;
 const
   CBuildTimeoutMs = 300000; // 5 min hard cap (child is killed past this)
 var
-  LFullBuild: Boolean;
+  LFullBuild, LIsCpp: Boolean;
   LReason, LDProj, LConfig, LPlatform, LRoot, LLog, LComSpec, LArgs,
-    LTarget, LDir: string;
+    LTarget, LDir, LBaseRegKey, LFramework, LCommonDir: string;
+  LCppPaths: TCppIdePaths;
+  LExtraEnv: TArray<TPair<string, string>>;
   LProc: TToolProcessResult;
 begin
   FBuildErrorLog := '';
@@ -173,6 +210,7 @@ begin
   // IOTAProjectBuilder compiled the in-memory buffers). Sentinel-degrade on any
   // failure (BR3).
   LDProj := ''; LConfig := ''; LPlatform := ''; LRoot := '';
+  LIsCpp := False; LBaseRegKey := ''; LFramework := '';
   try
     TThread.Synchronize(nil, procedure
     var
@@ -191,12 +229,17 @@ begin
         end;
       if TFacadeShared.TryProject(LProject) then
       begin
-        LDProj    := LProject.FileName;
-        LConfig   := LProject.CurrentConfiguration;
-        LPlatform := LProject.CurrentPlatform;
+        LDProj     := LProject.FileName;
+        LConfig    := LProject.CurrentConfiguration;
+        LPlatform  := LProject.CurrentPlatform;
+        LIsCpp     := TFacadeShared.ProjectLanguage(LProject) = slCpp;
+        LFramework := TFacadeShared.ProjectFramework(LProject);
       end;
       if Supports(BorlandIDEServices, IOTAServices, LServices) then
-        LRoot := LServices.GetRootDirectory;
+      begin
+        LRoot       := LServices.GetRootDirectory;
+        LBaseRegKey := LServices.GetBaseRegistryKey;
+      end;
     end);
   except
     LDProj := '';
@@ -229,7 +272,17 @@ begin
     '/flp:LogFile="%s";Verbosity=normal"',
     [LRoot, LDProj, LTarget, LConfig, LPlatform, LLog]);
 
-  LProc := TProcessRunner.Run(LComSpec, LArgs, '', LDir, CBuildTimeoutMs);
+  if LIsCpp then
+  begin
+    LCppPaths := _ReadCppIdePathsFromRegistry(LBaseRegKey, LPlatform);
+    LCommonDir := GetEnvironmentVariable('BDSCOMMONDIR');
+    LExtraEnv := BuildCppEnvironment(LPlatform, LConfig, LRoot, LCommonDir,
+      LFramework, LCppPaths);
+    LProc := TProcessRunner.Run(LComSpec, LArgs, '', LDir, CBuildTimeoutMs,
+      LExtraEnv);
+  end
+  else
+    LProc := TProcessRunner.Run(LComSpec, LArgs, '', LDir, CBuildTimeoutMs);
 
   if LProc.Outcome = poSpawnError then
   begin

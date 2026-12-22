@@ -158,7 +158,8 @@ type
     function CreateNewUnit(const AUnitName: string; AWithForm: Boolean;
       out AFilePath: string): Boolean;
     function CreateNewProject(const AName, AProjectType, ADirectory: string;
-      out ADProjPath: string; out AReason: string): Boolean;
+      out ADProjPath: string; out AReason: string;
+      const ALanguage: string = ''): Boolean;
     function CloseAllProjects: Boolean;
     function AddToUses(const ATargetUnit, AUnitToAdd, ASection: string;
       out AChanged: Boolean): Boolean;
@@ -673,10 +674,10 @@ end;
 
 function TMCPWorkspaceFacade.CreateNewProject(const AName,
   AProjectType, ADirectory: string; out ADProjPath: string;
-  out AReason: string): Boolean;
+  out AReason: string; const ALanguage: string): Boolean;
 begin
   Result := FProjectLifecycle.CreateNewProject(
-    AName, AProjectType, ADirectory, ADProjPath, AReason);
+    AName, AProjectType, ADirectory, ADProjPath, AReason, ALanguage);
 end;
 
 function TMCPWorkspaceFacade.CloseAllProjects: Boolean;

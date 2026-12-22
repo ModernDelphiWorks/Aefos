@@ -1,0 +1,9 @@
+{
+  "name": "C++ Console Application",
+  "category": "Console",
+  "language": "cpp",
+  "description": "A console application in C++Builder.",
+  "vars": [
+    { "name": "Name", "label": "Project name", "description": "C++ identifier, no extension.", "default": "MyConsoleApp" }
+  ]
+}

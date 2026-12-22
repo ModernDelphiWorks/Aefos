@@ -65,17 +65,20 @@ begin
   AFormBase := AUnitIdent;
   if _EndsWithText(AFormBase, 'Form') and (Length(AFormBase) > 4) then
     AFormBase := Copy(AFormBase, 1, Length(AFormBase) - 4);
-  AFormClass := 'T' + AFormBase + 'Form';
   AInstance := AFormBase + 'Form';
   if SameText(AInstance, AUnitIdent) then
     AInstance := 'frm' + AFormBase;
+  // The Form Designer renames a form whose class is not 'T' + its name, and
+  // then the form no longer matches its variable.
+  AFormClass := 'T' + AInstance;
 end;
 
 procedure DeriveCppFormIdentifiers(const AUnitName: string;
   out AUnitIdent, AFormBase, AFormClass, AInstance: string);
 begin
   DeriveFormIdentifiers(AUnitName, AUnitIdent, AFormBase, AFormClass, AInstance);
-  AInstance := Copy(AFormClass, 2, MaxInt);
+  AInstance := AFormBase + 'Form';
+  AFormClass := 'T' + AInstance;
 end;
 
 function CppIncludeGuardName(const AUnitName: string): string;
@@ -101,14 +104,14 @@ begin
     '  Winapi.Windows, Winapi.Messages, System.SysUtils, System.Variants,' + sLineBreak +
     '  System.Classes, Vcl.Graphics, Vcl.Controls, Vcl.Forms, Vcl.Dialogs;' + sLineBreak + sLineBreak +
     'type' + sLineBreak +
-    '  T' + AFormBase + 'Form = class(TForm)' + sLineBreak +
+    '  T' + AInstance + ' = class(TForm)' + sLineBreak +
     '  private' + sLineBreak +
     '    { Private declarations }' + sLineBreak +
     '  public' + sLineBreak +
     '    { Public declarations }' + sLineBreak +
     '  end;' + sLineBreak + sLineBreak +
     'var' + sLineBreak +
-    '  ' + AInstance + ': T' + AFormBase + 'Form;' + sLineBreak + sLineBreak +
+    '  ' + AInstance + ': T' + AInstance + ';' + sLineBreak + sLineBreak +
     'implementation' + sLineBreak + sLineBreak +
     '{$R *.dfm}' + sLineBreak + sLineBreak +
     'end.' + sLineBreak;
@@ -117,7 +120,7 @@ end;
 function GeneratePascalVclFormDfm(const AFormBase, AInstance: string): string;
 begin
   Result :=
-    'object ' + AInstance + ': T' + AFormBase + 'Form' + sLineBreak +
+    'object ' + AInstance + ': T' + AInstance + sLineBreak +
     '  Left = 0' + sLineBreak +
     '  Top = 0' + sLineBreak +
     '  Caption = ''' + AFormBase + '''' + sLineBreak +
@@ -143,14 +146,14 @@ begin
     '  System.Variants, FMX.Types, FMX.Controls, FMX.Forms, FMX.Graphics,' + sLineBreak +
     '  FMX.Dialogs, FMX.Controls.Presentation, FMX.StdCtrls;' + sLineBreak + sLineBreak +
     'type' + sLineBreak +
-    '  T' + AFormBase + 'Form = class(TForm)' + sLineBreak +
+    '  T' + AInstance + ' = class(TForm)' + sLineBreak +
     '  private' + sLineBreak +
     '    { Private declarations }' + sLineBreak +
     '  public' + sLineBreak +
     '    { Public declarations }' + sLineBreak +
     '  end;' + sLineBreak + sLineBreak +
     'var' + sLineBreak +
-    '  ' + AInstance + ': T' + AFormBase + 'Form;' + sLineBreak + sLineBreak +
+    '  ' + AInstance + ': T' + AInstance + ';' + sLineBreak + sLineBreak +
     'implementation' + sLineBreak + sLineBreak +
     '{$R *.fmx}' + sLineBreak + sLineBreak +
     'end.' + sLineBreak;
@@ -159,7 +162,7 @@ end;
 function GeneratePascalFmxFormFmx(const AFormBase, AInstance: string): string;
 begin
   Result :=
-    'object ' + AInstance + ': T' + AFormBase + 'Form' + sLineBreak +
+    'object ' + AInstance + ': T' + AInstance + sLineBreak +
     '  Left = 0' + sLineBreak +
     '  Top = 0' + sLineBreak +
     '  Caption = ''' + AFormBase + '''' + sLineBreak +

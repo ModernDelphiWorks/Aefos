@@ -29,6 +29,9 @@ type
       const ALang: TSourceLanguage): IUnitFactory; static;
     class function UnitFileSetFor(
       const ALang: TSourceLanguage): IUnitFileSet; static;
+    class function ProjectCreatorFor(
+      const ALang: TSourceLanguage;
+      const ACreateUnitEx: TCreateNewUnitExProc): IProjectCreator; static;
   end;
 
 implementation
@@ -40,12 +43,14 @@ uses
   Aefos.MCP.OTA.Lang.Pascal.EventHandlerWriter,
   Aefos.MCP.OTA.Lang.Pascal.UnitFactory,
   Aefos.MCP.OTA.Lang.Pascal.UnitFileSet,
+  Aefos.MCP.OTA.Lang.Pascal.ProjectCreator,
   Aefos.MCP.OTA.Lang.Cpp.MethodInserter,
   Aefos.MCP.OTA.Lang.Cpp.UsesEditor,
   Aefos.MCP.OTA.Lang.Cpp.CodeIntelReader,
   Aefos.MCP.OTA.Lang.Cpp.EventHandlerWriter,
   Aefos.MCP.OTA.Lang.Cpp.UnitFactory,
-  Aefos.MCP.OTA.Lang.Cpp.UnitFileSet;
+  Aefos.MCP.OTA.Lang.Cpp.UnitFileSet,
+  Aefos.MCP.OTA.Lang.Cpp.ProjectCreator;
 
 class function TLangRegistry.MethodInserterFor(
   const ALang: TSourceLanguage): IMethodInserter;
@@ -104,6 +109,17 @@ begin
     slCpp: Result := NewCppUnitFileSet;
   else
     Result := NewPascalUnitFileSet;
+  end;
+end;
+
+class function TLangRegistry.ProjectCreatorFor(
+  const ALang: TSourceLanguage;
+  const ACreateUnitEx: TCreateNewUnitExProc): IProjectCreator;
+begin
+  case ALang of
+    slCpp: Result := NewCppProjectCreator;
+  else
+    Result := NewPascalProjectCreator(ACreateUnitEx);
   end;
 end;
 

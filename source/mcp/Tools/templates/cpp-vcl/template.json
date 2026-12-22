@@ -1,0 +1,9 @@
+{
+  "name": "C++ VCL Forms Application",
+  "category": "VCL",
+  "language": "cpp",
+  "description": "A Windows VCL application in C++Builder with an empty main form.",
+  "vars": [
+    { "name": "Name", "label": "Project name", "description": "C++ identifier, no extension.", "default": "MyVclApp" }
+  ]
+}

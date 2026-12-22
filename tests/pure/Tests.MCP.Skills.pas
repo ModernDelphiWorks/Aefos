@@ -1903,14 +1903,15 @@ end;
 
 function _IsKnownRegisteredToolName(const AName: string): Boolean;
 const
-  CKnownTools: array[0..47] of string = (
+  CKnownTools: array[0..51] of string = (
     'ListSkills', 'ReadSkill',
     'ReadUnit', 'EditUnit', 'ApplyTextEdits', 'AddUnit', 'RunBuild',
     'GetBuildStatus', 'GetCompilerErrors',
     'CreateNewUnit', 'AddToUses', 'RemoveFromUses', 'GetUnitUses',
     'OpenUnitInEditor', 'CreateProjectVCL',
     'RenameUnit', 'MoveUnitToFolder', 'DeleteUnit',
-    'CreateProjectFMX',
+    'CreateProjectFMX', 'CreateProjectConsole', 'CreateProjectPackage',
+    'CreateProjectLibrary', 'CreateProjectDUnitX',
     'ReplaceInEditor', 'SetEditorFullContent', 'InsertCodeAtCursor',
     'SaveActiveFile', 'SaveAllFiles', 'UndoEditor', 'GetOpenEditorFiles',
     'GetEditorFullContent',

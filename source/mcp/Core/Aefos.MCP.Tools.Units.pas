@@ -401,8 +401,8 @@ end;
 // no ProjectType param for an agent to guess wrong.
 function _CreateProjectTypedInputSchema: TJSONObject;
 var
-  LProps, LName, LDir: TJSONObject;
-  LRequired: TJSONArray;
+  LProps, LName, LDir, LLang: TJSONObject;
+  LEnum, LRequired: TJSONArray;
 begin
   Result := TJSONObject.Create;
   Result.AddPair('type', 'object');
@@ -410,7 +410,7 @@ begin
   LName := TJSONObject.Create;
   LName.AddPair('type', 'string');
   LName.AddPair('description',
-    'Project name — single Pascal identifier, no extension (e.g. "MyApp").');
+    'Project name — single identifier, no extension (e.g. "MyApp").');
   LProps.AddPair('Name', LName);
   LDir := TJSONObject.Create;
   LDir.AddPair('type', 'string');
@@ -418,6 +418,15 @@ begin
     'Optional sub-directory under the scratch root. ' +
     'Empty or omitted: project goes to scratch/<Name>.');
   LProps.AddPair('Directory', LDir);
+  LLang := TJSONObject.Create;
+  LLang.AddPair('type', 'string');
+  LLang.AddPair('description',
+    'Optional target language: "delphi" (default) or "cpp".');
+  LEnum := TJSONArray.Create;
+  LEnum.Add('delphi');
+  LEnum.Add('cpp');
+  LLang.AddPair('enum', LEnum);
+  LProps.AddPair('Language', LLang);
   Result.AddPair('properties', LProps);
   LRequired := TJSONArray.Create;
   LRequired.Add('Name');
@@ -474,32 +483,37 @@ begin
   // the agent never guesses a ProjectType string). The shared worker stays.
   AServer.RegisterTool(_BuildCreateProjectTyped('CreateProjectVCL',
     'Create new VCL application',
-    'Creates a new VCL (classic Windows-only, Vcl.Forms) Delphi application in ' +
+    'Creates a new VCL (classic Windows-only, Vcl.Forms) application in ' +
     'the scratch root (Temp\Aefos\<Name>) with a MainForm, and leaves the IDE ' +
-    'in Design mode with the form active — ready for AddComponent. Use for a ' +
-    'Windows desktop GUI.', 'vcl'));
+    'in Design mode with the form active — ready for AddComponent. Optional ' +
+    'Language: "delphi" (default) or "cpp". Use for a Windows desktop GUI.', 'vcl'));
   AServer.RegisterTool(_BuildCreateProjectTyped('CreateProjectFMX',
     'Create new FMX (FireMonkey) application',
     'Creates a new FireMonkey (FMX, cross-platform: Windows/macOS/iOS/Android) ' +
-    'Delphi application in the scratch root (Temp\Aefos\<Name>) with a MainForm ' +
+    'application in the scratch root (Temp\Aefos\<Name>) with a MainForm ' +
     '(.fmx), and leaves the IDE in Design mode with the form active — ready for ' +
-    'AddComponent. Use for a cross-platform GUI.', 'fmx'));
+    'AddComponent. Optional Language: "delphi" (default) or "cpp". Use for a ' +
+    'cross-platform GUI.', 'fmx'));
   AServer.RegisterTool(_BuildCreateProjectTyped('CreateProjectConsole',
     'Create new console application',
-    'Creates a new console application (.dpr, {$APPTYPE CONSOLE}) in the scratch ' +
-    'root (Temp\Aefos\<Name>). No form is created.', 'console'));
+    'Creates a new console application in the scratch root (Temp\Aefos\<Name>). ' +
+    'Optional Language: "delphi" (default, .dpr) or "cpp" (.cbproj). No form ' +
+    'is created.', 'console'));
   AServer.RegisterTool(_BuildCreateProjectTyped('CreateProjectPackage',
     'Create new package (BPL)',
     'Creates a new Delphi package (.dpk, requires rtl) in the scratch root ' +
-    '(Temp\Aefos\<Name>). No form is created.', 'package'));
+    '(Temp\Aefos\<Name>). Optional Language: "delphi" (default) or "cpp" ' +
+    '(returns cpp-not-supported-yet). No form is created.', 'package'));
   AServer.RegisterTool(_BuildCreateProjectTyped('CreateProjectLibrary',
     'Create new library (DLL)',
     'Creates a new library/DLL (.dpr, library) in the scratch root ' +
-    '(Temp\Aefos\<Name>). No form is created.', 'library'));
+    '(Temp\Aefos\<Name>). Optional Language: "delphi" (default) or "cpp" ' +
+    '(returns cpp-not-supported-yet). No form is created.', 'library'));
   AServer.RegisterTool(_BuildCreateProjectTyped('CreateProjectDUnitX',
     'Create new DUnitX test project',
     'Creates a new DUnitX test project (console test runner) in the scratch ' +
-    'root (Temp\Aefos\<Name>). No form is created.', 'dunitx'));
+    'root (Temp\Aefos\<Name>). Optional Language: "delphi" (default) or "cpp" ' +
+    '(returns cpp-not-supported-yet). No form is created.', 'dunitx'));
   AServer.RegisterTool(_BuildCloseAllProjects);
 end;
 
@@ -1246,20 +1260,27 @@ function TMCPUnitsToolsRegistrar._HandleCreateProjectKind(
   const AParams: TJSONObject;
   const AContext: IMCPToolContext): TMCPToolResult;
 var
-  LName, LDirectory, LDProjPath, LReason, LArgs: string;
+  LName, LDirectory, LLanguage, LDProjPath, LReason, LArgs: string;
   LVal: TJSONValue;
   LApplied: Boolean;
   LDecision: TMCPConsentDecision;
 begin
   LName      := _ReadString(AParams, 'Name');
   LDirectory := '';
+  LLanguage  := '';
   if Assigned(AParams) then
   begin
     LVal := AParams.GetValue('Directory');
     if Assigned(LVal) then
       LDirectory := LVal.Value;
+    LVal := AParams.GetValue('Language');
+    if Assigned(LVal) then
+      LLanguage := LVal.Value;
   end;
-  LArgs := Format('%s (%s)', [LName, AKind]);
+  if LLanguage <> '' then
+    LArgs := Format('%s (%s, %s)', [LName, AKind, LLanguage])
+  else
+    LArgs := Format('%s (%s)', [LName, AKind]);
   LDecision := _RequestGate(AContext, AToolName, 'Create new project:', LArgs);
   if LDecision = cdDenied then
   begin
@@ -1273,22 +1294,26 @@ begin
     procedure
     begin
       LApplied := FFacade.CreateNewProject(LName, AKind, LDirectory,
-        LDProjPath, LReason);
+        LDProjPath, LReason, LLanguage);
     end);
   if LApplied then
     _AuditApplied(AToolName, LArgs, LDecision, True)
   else
     _AuditFailed(AToolName, LArgs, LDecision);
-  // A name collision (project already on disk) is a distinct, recoverable
-  // condition — surface it as a clear structured error with the colliding path
-  // instead of an opaque applied:false the agent cannot tell from a real
-  // failure. data.detail is inlined in the message (the server forwards it
-  // verbatim), mirroring _DenyWithStructuredDetail.
-  if (not LApplied) and SameText(LReason, 'project-already-exists') then
-    raise EMCPInvalidParams.Create(Format(
-      '%s: project "%s" already exists; '
-      + 'data.detail={"reason":"project-already-exists","existing":"%s"}',
-      [AToolName, LName, LDProjPath]));
+  // Surface structured reason codes as EMCPInvalidParams with data.detail so
+  // the agent can distinguish recoverable/explicit refusals from opaque failure.
+  if (not LApplied) and (LReason <> '') then
+  begin
+    if SameText(LReason, 'project-already-exists') then
+      raise EMCPInvalidParams.Create(Format(
+        '%s: project "%s" already exists; '
+        + 'data.detail={"reason":"project-already-exists","existing":"%s"}',
+        [AToolName, LName, LDProjPath]))
+    else
+      raise EMCPInvalidParams.Create(Format(
+        '%s: %s; data.detail={"reason":"%s"}',
+        [AToolName, LReason, LReason]));
+  end;
   Result := _PathResult(LDProjPath);
 end;
 

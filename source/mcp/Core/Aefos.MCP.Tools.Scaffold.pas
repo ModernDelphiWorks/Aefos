@@ -36,6 +36,9 @@ uses
   Aefos.MCP.Consent,
   Aefos.MCP.AuditLog;
 
+// Returns the default root directory holding project template subfolders.
+function DefaultProjectTemplatesRoot: string;
+
 // Registers ListProjectTemplates + CreateProjectFromTemplate on AServer.
 // ATemplatesRoot is the folder holding the template subfolders. AConsent may be
 // nil (the Chat host relies on the facade's consent modal).
@@ -220,6 +223,7 @@ begin
           LItem.AddPair('id', TPath.GetFileName(LDir));
           LItem.AddPair('name', _StrDef(LJson, 'name', TPath.GetFileName(LDir)));
           LItem.AddPair('category', _Str(LJson, 'category'));
+          LItem.AddPair('language', _StrDef(LJson, 'language', 'delphi'));
           LItem.AddPair('description', _Str(LJson, 'description'));
           LVars := LJson.GetValue('vars');
           if LVars <> nil then
@@ -330,7 +334,7 @@ begin
 
   // Open the freshly materialised project/group in the IDE (default true). The
   // facade routes to IOTAActionServices.OpenFile; main_file is the .groupproj/
-  // .dproj/.dpr to open.
+  // .dproj/.cbproj/.dpr/.dpk to open.
   if LRes.MainFile <> '' then
     LProjectPath := TPath.Combine(LTargetDir, LRes.MainFile)
   else
@@ -379,12 +383,21 @@ begin
     'List project templates',
     'Lists the project templates available in the file-based template library ' +
     '(a folder per template, each with a template.json manifest). Returns an ' +
-    'array of {id, name, category, description, vars}, where category groups ' +
-    'them (e.g. VCL / FMX / Package / Console) and vars lists the variables ' +
+    'array of {id, name, category, language, description, vars}, where category ' +
+    'groups them (e.g. VCL / FMX / Package / Console), language is "delphi" ' +
+    '(default when omitted) or "cpp", and vars lists the variables ' +
     'CreateProjectFromTemplate expects. Read-only; call it first to discover ' +
     'what exists before creating a project.',
     TJSONObject.ParseJSONValue('{"type":"object"}') as TJSONObject,
-    TJSONObject.ParseJSONValue('{"type":"object"}') as TJSONObject,
+    TJSONObject.ParseJSONValue(
+    '{"type":"object","properties":{"templates":{"type":"array","items":{' +
+    '"type":"object","properties":{' +
+    '"id":{"type":"string"},' +
+    '"name":{"type":"string"},' +
+    '"category":{"type":"string"},' +
+    '"language":{"type":"string","description":"delphi or cpp"},' +
+    '"description":{"type":"string"},' +
+    '"vars":{"type":"array"}}}}}}') as TJSONObject,
     function(const AParams: TJSONObject;
       const AContext: IMCPToolContext): TMCPToolResult
     begin
@@ -434,6 +447,11 @@ procedure TMCPScaffoldRegistrar.RegisterAll(const AServer: IMCPServer);
 begin
   AServer.RegisterTool(_BuildListDescriptor);
   AServer.RegisterTool(_BuildCreateDescriptor);
+end;
+
+function DefaultProjectTemplatesRoot: string;
+begin
+  Result := TPath.Combine(TPath.Combine(TPath.GetHomePath, 'Aefos'), 'templates');
 end;
 
 procedure RegisterScaffoldTools(const AServer: IMCPServer;

@@ -2753,7 +2753,7 @@ end;
 // next to the other Aefos user data. Empty/missing registers no templates.
 function _TemplatesRoot: string;
 begin
-  Result := TPath.Combine(TPath.Combine(TPath.GetHomePath, 'Aefos'), 'templates');
+  Result := DefaultProjectTemplatesRoot;
 end;
 
 // Resolves the shipped Agent CLI (AefosAgent.exe) that drives local models

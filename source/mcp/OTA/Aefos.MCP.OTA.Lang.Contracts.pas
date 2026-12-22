@@ -83,6 +83,16 @@ type
       const AOldBase: string): TArray<string>;
   end;
 
+  TCreateNewUnitExProc = reference to function(const AUnitName: string;
+    AWithForm: Boolean; const AFrameworkOverride: string;
+    out AFilePath: string): Boolean;
+
+  IProjectCreator = interface
+    ['{8A3E4C10-1F6B-4D2B-9E55-2C4B7A8D1007}']
+    function CreateProject(const AName, AProjectType, ADirectory: string;
+      out AProjectPath, AReason: string): Boolean;
+  end;
+
 implementation
 
 end.

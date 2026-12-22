@@ -254,8 +254,7 @@ begin
     '- `GetSymbolsInUnit`, `GetClassMembers`, `GetMethodBody`, `GetInheritanceChain` parse ' +
     '`.h`/`.cpp` declarations, members (including overloads), method bodies, and base classes.' + #10 +
     '- The active project (`.dproj` or `.cbproj`) decides the language of a new unit (`CreateNewUnit` creates `.cpp` + `.h` + `.dfm`/`.fmx` in `.cbproj`; `AddUnit` accepts `.cpp`/`.h`/`.pas`; `RenameUnit`/`MoveUnitToFolder`/`DeleteUnit` act on the full `.cpp` + `.h`/`.hpp` + `.dfm`/`.fmx` set).' + #10 +
-    '- **Delphi-only today** (use `EditUnit` on `.cpp`/`.h` instead):' + #10 +
-    '  - `CreateProjectVCL`, `CreateProjectFMX` -> Delphi `.dproj`/`.dpr` only -> create C++ projects in IDE, then use unit tools.' + #10 + #10 +
+    '- `CreateProjectVCL`, `CreateProjectFMX`, `CreateProjectConsole` accept `Language: "cpp"` (creates `.cbproj`; `CreateProjectPackage`, `CreateProjectLibrary`, `CreateProjectDUnitX` return `cpp-not-supported-yet`).' + #10 + #10 +
     '## Unsaved Projects' + #10 + #10 +
     '- Brand-new unsaved units/forms exist only in memory, not on disk. ' +
     '`GetOpenEditorFiles` reports `modified: true` for any dirty buffer or file not yet on disk.' + #10 +
@@ -289,6 +288,9 @@ begin
     '| `unit-not-resolved` / `form-not-found` | Unit is not an open form | Open form or omit `UnitName` |' + #10 +
     '| `cpp-needs-cbproj` | `.cpp`/`.h` unit added to a `.dproj` | Open a `.cbproj` or pass `.pas` |' + #10 +
     '| `unsupported-extension` | `AddUnit` given an extension other than `.pas`/`.cpp`/`.h` | Pass a supported unit extension |' + #10 +
+    '| `cpp-not-supported-yet` | `Language: "cpp"` on Package/Library/DUnitX | Use Delphi or create in IDE |' + #10 +
+    '| `invalid-language` | Unknown language value | Pass `"delphi"` or `"cpp"` |' + #10 +
+    '| `template-missing` | C++ project template folder missing | Check `%APPDATA%\Aefos\templates` |' + #10 +
     '| `-32004` | `RunBuild` while build is running | Poll `GetBuildStatus` |' + #10 + #10 +
     '## Supporting Tool Catalogue' + #10 + #10 +
     'Full tool descriptions and JSON schemas live in `references/tools.md` ' +

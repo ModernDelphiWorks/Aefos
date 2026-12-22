@@ -5,7 +5,7 @@ unit Aefos.MCP.ReadOnlyTools;
   Explicit allowlist of read-only MCP tool names.
 
   Used by TMCPServer._BuildToolDescriptorJson to emit
-  "annotations":{"readOnlyHint":true} in tools/list so MCP clients can run
+  annotations.readOnlyHint = true in tools/list so MCP clients can run
   read-only calls concurrently instead of serializing them. Any name not
   present in this list is treated as non-read-only (safe default). Pure RTL,
   Delphi + FPC 3.2.2.

@@ -540,7 +540,7 @@ var
   LForm: IOTAFormEditor;
   LSrc: IOTASourceEditor;
   LI, LE: Integer;
-  LDfm, LPas, LReason, LUnitName: string;
+  LDfm, LPas, LReason: string;
   LIsBinary: Boolean;
 begin
   Result := '';
@@ -563,8 +563,9 @@ begin
       Continue;
     LPas := TReviewGate.AcceptedView(LSrc.FileName,
       TFacadeShared.ReadBytes(LSrc.CreateReader));
-    LUnitName := ChangeFileExt(ExtractFileName(LModule.FileName), '');
-    if (not GetDFMContent(LUnitName, LDfm, LIsBinary)) or LIsBinary then
+    // By full path, never by unit name: two open projects can both own a MainForm,
+    // and a name would pair one project's form with the other's code.
+    if (not GetDFMContent(LModule.FileName, LDfm, LIsBinary)) or LIsBinary then
       Continue;
     LReason := TFlowGuide.DanglingHandlerReason(LDfm, LPas);
     if LReason <> '' then

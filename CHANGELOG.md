@@ -10,6 +10,7 @@ Dates are in `YYYY-MM-DD`.
 
 ### Fixed
 
+- `SaveAllFiles` no longer refuses to save when two open projects have a form unit with the same name: each form is now checked against its own code.
 - `RunBuild` no longer freezes the IDE or chat: `msbuild` runs on a background thread (`TMCPBuildJob`), `GetBuildStatus`/`GetCompilerErrors` wait up to 20 s without blocking the main thread (exiting on server stop or `notifications/cancelled`), `TProcessRunner` kills the full process tree on cancel/timeout via a Job Object, and `CleanProject`/`RunProject`/`RunWithoutDebugger` refuse with `build-in-progress` during an active build.
 - `SaveAllFiles` and `SaveActiveFile` now treat forms modified in the Form Designer (`IOTAFormEditor`) as modified, flushing `.dfm`/`.fmx` changes to disk before `RunBuild`.
 - `OpenFormDesigner` now reopens a closed form belonging to the active project instead of returning `form-not-found`.

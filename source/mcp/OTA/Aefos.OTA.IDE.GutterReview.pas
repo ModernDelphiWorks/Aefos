@@ -362,6 +362,22 @@ begin
   LBlock.Delete;
 end;
 
+function _BufferText(const ABuffer: IOTAEditBuffer): string; forward;
+
+// Detects the line ending already used in AText (#13#10 or #10, defaulting to sLineBreak).
+function _DetectBufferEol(const AText: string): string;
+var
+  LP: Integer;
+begin
+  LP := Pos(#10, AText);
+  if (LP > 1) and (AText[LP - 1] = #13) then
+    Result := #13#10
+  else if LP > 0 then
+    Result := #10
+  else
+    Result := sLineBreak;
+end;
+
 // Inserts AText's lines AFTER line AAfterLine (1-based, always >= 1 here) and returns
 // how many lines were inserted. Auto-indent is cleared per line.
 function _InsertBlockAfter(const AView: IOTAEditView; AAfterLine: Integer;
@@ -370,10 +386,12 @@ var
   LPos: IOTAEditPosition;
   LLines: TStringList;
   LIndex, LCol: Integer;
+  LEol: string;
 begin
   Result := 0;
   if (AView = nil) or (AAfterLine < 1) then
     Exit;
+  LEol := _DetectBufferEol(_BufferText(AView.Buffer));
   LPos := AView.Buffer.EditPosition;
   LLines := TStringList.Create;
   try
@@ -388,7 +406,7 @@ begin
     LPos.MoveEOL;
     for LIndex := 0 to LLines.Count - 1 do
     begin
-      LPos.InsertText(sLineBreak);
+      LPos.InsertText(LEol);
       LPos.MoveEOL;
       LCol := LPos.Column;
       LPos.MoveBOL;
@@ -407,10 +425,12 @@ var
   LPos: IOTAEditPosition;
   LLines: TStringList;
   LIndex, LCol: Integer;
+  LEol: string;
 begin
   Result := 0;
   if AView = nil then
     Exit;
+  LEol := _DetectBufferEol(_BufferText(AView.Buffer));
   LPos := AView.Buffer.EditPosition;
   LLines := TStringList.Create;
   try
@@ -423,14 +443,14 @@ begin
     AView.Block.Reset;
     LPos.GotoLine(1);
     LPos.MoveBOL;
-    LPos.InsertText(sLineBreak);
+    LPos.InsertText(LEol);
     LPos.GotoLine(1);
     LPos.MoveBOL;
     LPos.InsertText(LLines[0]);
     for LIndex := 1 to LLines.Count - 1 do
     begin
       LPos.MoveEOL;
-      LPos.InsertText(sLineBreak);
+      LPos.InsertText(LEol);
       LPos.MoveEOL;
       LCol := LPos.Column;
       LPos.MoveBOL;

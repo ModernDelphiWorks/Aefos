@@ -8,6 +8,14 @@ Dates are in `YYYY-MM-DD`.
 
 ## [Unreleased]
 
+### Fixed
+
+- With two projects open, a tool that received a bare unit name could edit the form of the other project. The active project now decides, a full path matches only that file, and an undecided name is refused as `ambiguous-unit` with the candidate paths.
+- `RunBuild` on a C++ project did not link: the compiler now receives the C++ paths the IDE keeps (Win32, Win64 and Win64x). Delphi builds are unchanged.
+- `InsertMethod` in C++ shows both the `.h` and the `.cpp` for review, and keeps the line endings of the file.
+- `RenameUnit` and the skill say to run `RunBuild` with mode `build` after a rename: `make` can miss a broken `#include`.
+- New Delphi projects: the main form is `frmMain: TfrmMain` in the form file, the unit and the project, so the designer no longer renames it.
+
 ### Added
 
 - C++Builder phase 4b (`Aefos.Tools.Project.PickProjectMainFile`, `Aefos.MCP.SourceLanguage.TryParseLanguageName`, `Aefos.MCP.Tools.Scaffold`, `Aefos.MCP.OTA.Lang.Contracts.IProjectCreator`, `Aefos.MCP.OTA.Lang.Pascal.ProjectCreator`, `Aefos.MCP.OTA.Lang.Cpp.ProjectCreator`, `Aefos.MCP.OTA.Lang.Registry`, `Aefos.MCP.Tools.Units`, `Aefos.MCP.Manual`): `CreateProjectVCL`, `CreateProjectFMX`, and `CreateProjectConsole` accept optional `Language: "cpp"` (scaffolding `.cbproj` from `cpp-vcl`/`cpp-fmx`/`cpp-console` templates via `TProjectOps.ScaffoldFolder` and opening `main_file`, while `CreateProjectPackage`/`CreateProjectLibrary`/`CreateProjectDUnitX` return `cpp-not-supported-yet`); `PickProjectMainFile` ranks `.cbproj` alongside `.dproj`; `ListProjectTemplates` reports `language` (`"delphi"` default | `"cpp"`).

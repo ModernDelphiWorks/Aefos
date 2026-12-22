@@ -80,6 +80,8 @@ contains
   Aefos.MCP.OTA.PairedWrite in '..\..\source\mcp\OTA\Aefos.MCP.OTA.PairedWrite.pas',
   Aefos.MCP.OTA.NewProjectPolicy in '..\..\source\mcp\OTA\Aefos.MCP.OTA.NewProjectPolicy.pas',
   Aefos.MCP.OTA.CppRenamePolicy in '..\..\source\mcp\OTA\Aefos.MCP.OTA.CppRenamePolicy.pas',
+  Aefos.MCP.OTA.ModulePickPolicy in '..\..\source\mcp\OTA\Aefos.MCP.OTA.ModulePickPolicy.pas',
+  Aefos.MCP.OTA.CppBuildEnvironment in '..\..\source\mcp\OTA\Aefos.MCP.OTA.CppBuildEnvironment.pas',
   Aefos.MCP.OTA.ReviewedReplace in '..\..\source\mcp\OTA\Aefos.MCP.OTA.ReviewedReplace.pas',
   Aefos.MCP.OTA.Lang.Contracts in '..\..\source\mcp\OTA\Aefos.MCP.OTA.Lang.Contracts.pas',
   Aefos.MCP.OTA.Lang.Pascal.MethodInserter in '..\..\source\mcp\OTA\Aefos.MCP.OTA.Lang.Pascal.MethodInserter.pas',

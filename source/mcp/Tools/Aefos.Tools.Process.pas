@@ -24,6 +24,9 @@ unit Aefos.Tools.Process;
 
 interface
 
+uses
+  System.Generics.Collections;
+
 type
   TToolProcessOutcome = (
     poCompleted,   // the child ran to completion; see ExitCode
@@ -48,7 +51,10 @@ type
     // caller's directory. ATimeoutMs = 0 means wait forever. AExePath is resolved
     // against PATH when not absolute (CreateProcess search semantics).
     class function Run(const AExePath, AArgs, AStdInput, AWorkDir: string;
-      const ATimeoutMs: Cardinal): TToolProcessResult; static;
+      const ATimeoutMs: Cardinal): TToolProcessResult; overload; static;
+    class function Run(const AExePath, AArgs, AStdInput, AWorkDir: string;
+      const ATimeoutMs: Cardinal;
+      const AExtraEnv: TArray<TPair<string, string>>): TToolProcessResult; overload; static;
   end;
 
 implementation
@@ -56,6 +62,7 @@ implementation
 uses
   System.SysUtils,
   System.Classes,
+  System.Generics.Defaults,
   Winapi.Windows;
 
 {$IF not Declared(GetTickCount64)}
@@ -123,15 +130,90 @@ begin
   Result.Outcome := AOutcome;
 end;
 
+function _BuildMergedEnvBlock(
+  const AExtraEnv: TArray<TPair<string, string>>): string;
+var
+  LEnvStrings, LP: PWideChar;
+  LDict: TDictionary<string, string>;
+  LKeys: TList<string>;
+  LEntry, LKey, LVal: string;
+  LEqPos: Integer;
+  LPair: TPair<string, string>;
+  LSB: TStringBuilder;
+begin
+  Result := '';
+  if Length(AExtraEnv) = 0 then
+    Exit;
+  LDict := TDictionary<string, string>.Create(TIStringComparer.Ordinal);
+  LKeys := TList<string>.Create;
+  try
+    LEnvStrings := GetEnvironmentStringsW;
+    if LEnvStrings <> nil then
+    try
+      LP := LEnvStrings;
+      while LP^ <> #0 do
+      begin
+        LEntry := LP;
+        Inc(LP, Length(LEntry) + 1);
+        LEqPos := Pos('=', LEntry, 2);
+        if LEqPos > 1 then
+        begin
+          LKey := Copy(LEntry, 1, LEqPos - 1);
+          LVal := Copy(LEntry, LEqPos + 1, MaxInt);
+          LDict.AddOrSetValue(LKey, LVal);
+        end;
+      end;
+    finally
+      FreeEnvironmentStringsW(LEnvStrings);
+    end;
+
+    for LPair in AExtraEnv do
+      if Trim(LPair.Key) <> '' then
+        LDict.AddOrSetValue(LPair.Key, LPair.Value);
+
+    for LKey in LDict.Keys do
+      LKeys.Add(LKey);
+    LKeys.Sort(TComparer<string>.Construct(
+      function(const A, B: string): Integer
+      begin
+        Result := CompareText(A, B);
+      end));
+
+    LSB := TStringBuilder.Create;
+    try
+      for LKey in LKeys do
+      begin
+        LSB.Append(LKey).Append('=').Append(LDict[LKey]).Append(#0);
+      end;
+      LSB.Append(#0);
+      Result := LSB.ToString;
+    finally
+      LSB.Free;
+    end;
+  finally
+    LKeys.Free;
+    LDict.Free;
+  end;
+end;
+
 class function TProcessRunner.Run(const AExePath, AArgs, AStdInput, AWorkDir: string;
   const ATimeoutMs: Cardinal): TToolProcessResult;
+begin
+  Result := Run(AExePath, AArgs, AStdInput, AWorkDir, ATimeoutMs, nil);
+end;
+
+class function TProcessRunner.Run(const AExePath, AArgs, AStdInput, AWorkDir: string;
+  const ATimeoutMs: Cardinal;
+  const AExtraEnv: TArray<TPair<string, string>>): TToolProcessResult;
 var
   LSa: TSecurityAttributes;
   LOutR, LOutW, LErrR, LErrW, LInR, LInW: THandle;
   LStartup: TStartupInfo;
   LProc: TProcessInformation;
-  LCmd, LWorkDir: string;
+  LCmd, LWorkDir, LEnvBlock: string;
   LWorkPtr: PChar;
+  LEnvPtr: Pointer;
+  LFlags: DWORD;
   LOutBuf, LErrBuf: TBytesStream;
   LInBytes: TBytes;
   LWritten: DWORD;
@@ -173,11 +255,23 @@ begin
   LWorkDir := AWorkDir;
   if LWorkDir <> '' then LWorkPtr := PChar(LWorkDir) else LWorkPtr := nil;
 
+  LEnvBlock := _BuildMergedEnvBlock(AExtraEnv);
+  if LEnvBlock <> '' then
+  begin
+    LEnvPtr := PWideChar(LEnvBlock);
+    LFlags := CREATE_NO_WINDOW or CREATE_UNICODE_ENVIRONMENT;
+  end
+  else
+  begin
+    LEnvPtr := nil;
+    LFlags := CREATE_NO_WINDOW;
+  end;
+
   LProc := Default(TProcessInformation);
   // UniqueString: CreateProcess may write to the command-line buffer.
   UniqueString(LCmd);
   if not CreateProcess(nil, PChar(LCmd), nil, nil, True,
-    CREATE_NO_WINDOW, nil, LWorkPtr, LStartup, LProc) then
+    LFlags, LEnvPtr, LWorkPtr, LStartup, LProc) then
   begin
     CloseHandle(LOutR); CloseHandle(LOutW);
     CloseHandle(LErrR); CloseHandle(LErrW);

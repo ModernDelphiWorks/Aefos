@@ -171,6 +171,8 @@
         <DCCReference Include="..\..\source\mcp\OTA\Aefos.MCP.OTA.PairedWrite.pas"/>
         <DCCReference Include="..\..\source\mcp\OTA\Aefos.MCP.OTA.NewProjectPolicy.pas"/>
         <DCCReference Include="..\..\source\mcp\OTA\Aefos.MCP.OTA.CppRenamePolicy.pas"/>
+        <DCCReference Include="..\..\source\mcp\OTA\Aefos.MCP.OTA.ModulePickPolicy.pas"/>
+        <DCCReference Include="..\..\source\mcp\OTA\Aefos.MCP.OTA.CppBuildEnvironment.pas"/>
         <DCCReference Include="..\..\source\mcp\OTA\Aefos.MCP.OTA.ReviewedReplace.pas"/>
         <DCCReference Include="..\..\source\mcp\OTA\Aefos.MCP.OTA.Lang.Contracts.pas"/>
         <DCCReference Include="..\..\source\mcp\OTA\Aefos.MCP.OTA.Lang.Pascal.MethodInserter.pas"/>

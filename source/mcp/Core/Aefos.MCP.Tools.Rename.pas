@@ -726,6 +726,9 @@ begin
   LReason := TJSONObject.Create;
   LReason.AddPair('type', 'string');
   LProps.AddPair('reason', LReason);
+  LReason := TJSONObject.Create;
+  LReason.AddPair('type', 'string');
+  LProps.AddPair('next_step', LReason);
   LTouched := TJSONObject.Create;
   LTouched.AddPair('type', 'array');
   LItems := TJSONObject.Create;
@@ -757,6 +760,9 @@ begin
         LArr.Add(AOutcome.ExternalReferences[LFor]);
       LObj.AddPair('external_references', LArr);
     end;
+    if AOutcome.Changed then
+      LObj.AddPair('next_step',
+        'Run RunBuild with mode "build" (not "make") to verify all callers and #include references.');
     Result := TMCPToolResult.Text(LObj.ToJSON);
   finally
     LObj.Free;
@@ -923,7 +929,8 @@ begin
     + '.dfm/.fmx), rewrites `unit X;` (Delphi) or `#include`, include guard, '
     + 'and `#pragma resource` (C++), and fixes the project reference. Does NOT '
     + 'rewrite `uses`/`#include` in other units (C++ callers still referencing '
-    + 'the old header are listed in external_references).',
+    + 'the old header are listed in external_references). Run RunBuild with '
+    + 'mode "build" (not "make") after a rename.',
     _SchemaTwoStrings('unitName', 'Current unit name.',
       'newUnitName', 'New unit name (identifier).'),
     _SchemaOutcomeResult,

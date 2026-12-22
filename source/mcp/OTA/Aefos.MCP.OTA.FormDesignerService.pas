@@ -100,6 +100,7 @@ uses
   Aefos.MCP.SourceLanguage,
   Aefos.Harness.View,
   Aefos.MCP.FlowGuide, // TFlowGuide.DanglingHandlerReason (SaveAllFiles guard V2)
+  Aefos.MCP.OTA.ModulePickPolicy,
   Aefos.MCP.OTA.FacadeShared,
   Aefos.MCP.OTA.ReviewGate,
   Aefos.MCP.OTA.Lang.Contracts,
@@ -187,14 +188,26 @@ var
   LFor: Integer;
   LItem: TMCPRecordProjectForm;
   LBase: string;
+  LIsPath: Boolean;
 begin
   Result := False;
   ADfmPath := '';
   if not TFacadeShared.TryProject(LProject) then Exit;
+  LIsPath := IsModulePathTarget(AUnitName);
   LBase := ChangeFileExt(ExtractFileName(AUnitName), '');
   for LFor := 0 to LProject.GetModuleCount - 1 do
     if _TryBuildProjectForm(LProject.GetModule(LFor), LItem) then
-      if SameText(LItem.Name, AUnitName)
+    begin
+      if LIsPath then
+      begin
+        if SameNormalizedModulePath(LItem.ModulePath, AUnitName)
+          or SameNormalizedModulePath(LItem.DfmPath, AUnitName) then
+        begin
+          ADfmPath := LItem.DfmPath;
+          Exit(True);
+        end;
+      end
+      else if SameText(LItem.Name, AUnitName)
         or SameText(LItem.Name + '.pas', AUnitName)
         or SameText(LItem.Name + '.cpp', AUnitName)
         or SameText(ChangeFileExt(ExtractFileName(LItem.ModulePath), ''), LBase) then
@@ -202,6 +215,7 @@ begin
         ADfmPath := LItem.DfmPath;
         Exit(True);
       end;
+    end;
 end;
 
 // Resolves AUnitName to its on-disk `.dfm`, materializing it first for a freshly
@@ -217,13 +231,19 @@ function _EnsureFormDfmOnDisk(const AUnitName: string;
 var
   LModule: IOTAModule;
   LMS: IOTAModuleServices;
+  LAmbiguous: TArray<string>;
 begin
   ADfmPath := '';
   AReason  := 'form-not-found';
   if _ResolveScratchFormDfm(AUnitName, ADfmPath) then
     Exit(True);
-  if not TFacadeShared.ResolveUnitModule(AUnitName, LModule) then
+  if not TFacadeShared.ResolveUnitModule(AUnitName, LModule, LAmbiguous) then
   begin
+    if Length(LAmbiguous) > 0 then
+    begin
+      AReason := THarnessView.AmbiguousUnitReason(AUnitName, LAmbiguous);
+      Exit(False);
+    end;
     // MODULE-FIRST fallback: an unresolved/phantom unit name targets the form
     // the user has OPEN in the Designer (CurrentModule) instead of failing
     // form-not-found and pushing the agent onto a raw OverwriteFile. Only a
@@ -260,10 +280,13 @@ var
   LMS: IOTAModuleServices;
   LFor: Integer;
   LFormEditor: IOTAFormEditor;
+  LAmbiguous: TArray<string>;
 begin
   try
-    if not TFacadeShared.ResolveUnitModule(AUnitName, LModule) then
+    if not TFacadeShared.ResolveUnitModule(AUnitName, LModule, LAmbiguous) then
     begin
+      if Length(LAmbiguous) > 0 then
+        Exit;
       // Mirror the module-first fallback: an unresolved name shows the form
       // currently OPEN in the Designer (CurrentModule) so the mutation still
       // ends in Design view.
@@ -587,7 +610,16 @@ begin
     LDFMPath := '';
     LBase := ChangeFileExt(ExtractFileName(AUnitName), '');
     for LFor := 0 to High(LForms) do
-      if SameText(LForms[LFor].Name, AUnitName)
+      if IsModulePathTarget(AUnitName) then
+      begin
+        if SameNormalizedModulePath(LForms[LFor].ModulePath, AUnitName)
+          or SameNormalizedModulePath(LForms[LFor].DfmPath, AUnitName) then
+        begin
+          LDFMPath := LForms[LFor].DfmPath;
+          Break;
+        end;
+      end
+      else if SameText(LForms[LFor].Name, AUnitName)
         or SameText(LForms[LFor].Name + '.pas', AUnitName)
         or SameText(LForms[LFor].Name + '.cpp', AUnitName)
         or SameText(ChangeFileExt(ExtractFileName(LForms[LFor].ModulePath), ''),
@@ -625,15 +657,22 @@ var
   LMS: IOTAModuleServices;
   LSrc: IOTASourceEditor;
   LPasPath: string;
+  LAmbiguous: TArray<string>;
 begin
   Result := '';
   try
-    if not TFacadeShared.ResolveUnitModule(AUnitName, LModule) then
+    if not TFacadeShared.ResolveUnitModule(AUnitName, LModule, LAmbiguous) then
+    begin
+      if Length(LAmbiguous) > 0 then
+        Exit;
       // Mirror _EnsureFormDfmOnDisk's module-first fallback (phantom unit name
       // => the form open in the Designer).
       if Supports(BorlandIDEServices, IOTAModuleServices, LMS) then
         LModule := LMS.CurrentModule;
-    if Assigned(LModule) then
+    end;
+    // Never read another unit: the fallback counts only when it IS this form.
+    if Assigned(LModule) and
+       SameNormalizedModulePath(LModule.FileName, SourceForDesignFile(ADfmPath)) then
     begin
       LSrc := TFacadeShared.FirstSourceEditor(LModule);
       if Assigned(LSrc) then
@@ -890,11 +929,15 @@ begin
       LModule: IOTAModule;
       LFor: Integer;
       LFormEditor: IOTAFormEditor;
+      LAmbiguous: TArray<string>;
     begin
       if not TFacadeShared.TryModuleServices(LMS) then Exit;
-      if not TFacadeShared.ResolveUnitModule(AUnitName, LModule) then
+      if not TFacadeShared.ResolveUnitModule(AUnitName, LModule, LAmbiguous) then
       begin
-        LReason := 'form-not-found';
+        if Length(LAmbiguous) > 0 then
+          LReason := THarnessView.AmbiguousUnitReason(AUnitName, LAmbiguous)
+        else
+          LReason := 'form-not-found';
         Exit;
       end;
       LReason := 'form-not-found';
@@ -934,11 +977,15 @@ begin
       LModule: IOTAModule;
       LFor: Integer;
       LSource: IOTASourceEditor;
+      LAmbiguous: TArray<string>;
     begin
       if not TFacadeShared.TryModuleServices(LMS) then Exit;
-      if not TFacadeShared.ResolveUnitModule(AUnitName, LModule) then
+      if not TFacadeShared.ResolveUnitModule(AUnitName, LModule, LAmbiguous) then
       begin
-        LReason := 'form-not-found';
+        if Length(LAmbiguous) > 0 then
+          LReason := THarnessView.AmbiguousUnitReason(AUnitName, LAmbiguous)
+        else
+          LReason := 'form-not-found';
         Exit;
       end;
       LReason := 'dfm-editor-not-found';

@@ -81,8 +81,13 @@ begin
   AssertEq('Unit2Form', LInstance, 'Unit2 instance');
 
   DeriveFormIdentifiers('MainForm', LUnitIdent, LFormBase, LFormClass, LInstance);
-  AssertEq('TMainForm', LFormClass, 'MainForm class avoids TMainFormForm');
+  AssertEq('TfrmMain', LFormClass, 'MainForm class is T + instance');
   AssertEq('frmMain', LInstance, 'MainForm instance avoids MainForm collision');
+  AssertTrue((Pos('object frmMain: TfrmMain', GeneratePascalVclFormDfm(LFormBase, LInstance)) = 1) and
+    (Pos('frmMain: TfrmMain;', GeneratePascalVclFormUnit('MainForm', LFormBase, LInstance)) > 0) and
+    (Pos('object frmMain: TfrmMain', GeneratePascalFmxFormFmx(LFormBase, LInstance)) = 1) and
+    (Pos('frmMain: TfrmMain;', GeneratePascalFmxFormUnit('MainForm', LFormBase, LInstance)) > 0),
+    'form file and unit agree on class and name (VCL and FMX)');
 
   DeriveCppFormIdentifiers('MainForm', LUnitIdent, LFormBase, LFormClass, LInstance);
   AssertTrue((LFormClass = 'TMainForm') and (LInstance = 'MainForm'),

@@ -2,13 +2,13 @@ program {{Name}};
 
 uses
   Vcl.Forms,
-  MainForm in 'MainForm.pas' {MainForm};
+  MainForm in 'MainForm.pas' {frmMain};
 
 {$R *.res}
 
 begin
   Application.Initialize;
   Application.MainFormOnTaskbar := True;
-  Application.CreateForm(TMainForm, frmMain);
+  Application.CreateForm(TfrmMain, frmMain);
   Application.Run;
 end.

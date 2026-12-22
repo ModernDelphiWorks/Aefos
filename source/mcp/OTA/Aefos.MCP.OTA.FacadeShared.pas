@@ -128,9 +128,13 @@ type
       const AMaxSide: Integer = 0): Boolean; static;
 
     // --- Tier 4: unit resolution ----------------------------------------------
-    // Resolves a unit by bare name or path (retries with `.pas` for a bare name).
+    // Resolves a unit by bare name or path (retries with `.pas`/`.cpp` for a bare
+    // name), preferring the active project then current module on collisions.
     class function ResolveUnitModule(const AUnitNameOrPath: string;
-      out AModule: IOTAModule): Boolean; static;
+      out AModule: IOTAModule): Boolean; overload; static;
+    class function ResolveUnitModule(const AUnitNameOrPath: string;
+      out AModule: IOTAModule;
+      out AAmbiguous: TArray<string>): Boolean; overload; static;
 
     // The `.pas` paths of every module in the active project.
     class function EnumProjectUnitPaths: TArray<string>; static;
@@ -190,6 +194,8 @@ uses
   Vcl.Forms,
   Vcl.Graphics,
   Vcl.Imaging.pngimage,
+  Aefos.Harness.View,
+  Aefos.MCP.OTA.ModulePickPolicy,
   Aefos.MCP.OTA.FmxFormCapture;
 
 class function TFacadeShared.TryProject(out AProject: IOTAProject): Boolean;
@@ -500,30 +506,73 @@ end;
 class function TFacadeShared.ResolveUnitModule(const AUnitNameOrPath: string;
   out AModule: IOTAModule): Boolean;
 var
+  LAmbiguous: TArray<string>;
+begin
+  Result := ResolveUnitModule(AUnitNameOrPath, AModule, LAmbiguous);
+end;
+
+class function TFacadeShared.ResolveUnitModule(const AUnitNameOrPath: string;
+  out AModule: IOTAModule; out AAmbiguous: TArray<string>): Boolean;
+var
   LServices: IOTAModuleServices;
-  LCandidates: TArray<string>;
-  LI: Integer;
+  LOpenMods: TArray<IOTAModule>;
+  LOpenPaths, LActivePaths: TArray<string>;
+  LCurrentPath, LTarget: string;
+  LI, LCount, LPicked: Integer;
+  LMod: IOTAModule;
 begin
   AModule := nil;
+  SetLength(AAmbiguous, 0);
   Result := False;
-  if AUnitNameOrPath = '' then Exit;
+  if Trim(AUnitNameOrPath) = '' then Exit;
   if not TryModuleServices(LServices) then Exit;
-  AModule := LServices.FindModule(AUnitNameOrPath);
-  // Retry with `.pas` / `.cpp` only for bare unit names. Dotted names like
-  // "Aefos.MCP.AuditLog" have ExtractFileExt = ".AuditLog" (not ""),
-  // so check for path separators instead of relying on ExtractFileExt = ''.
-  if not Assigned(AModule)
-    and (Pos('\', AUnitNameOrPath) = 0) and (Pos('/', AUnitNameOrPath) = 0)
-    and not IsUnitSourceFile(AUnitNameOrPath) then
+
+  LCount := LServices.ModuleCount;
+  SetLength(LOpenMods, LCount);
+  SetLength(LOpenPaths, LCount);
+  for LI := 0 to LCount - 1 do
   begin
-    LCandidates := UnitSourceCandidates(AUnitNameOrPath);
-    for LI := 0 to High(LCandidates) do
-    begin
-      AModule := LServices.FindModule(LCandidates[LI]);
-      if Assigned(AModule) then
-        Break;
-    end;
+    LMod := LServices.Modules[LI];
+    LOpenMods[LI] := LMod;
+    if Assigned(LMod) then
+      LOpenPaths[LI] := LMod.FileName
+    else
+      LOpenPaths[LI] := '';
   end;
+
+  LActivePaths := EnumProjectUnitPaths;
+  LCurrentPath := '';
+  if Assigned(LServices.CurrentModule) then
+    LCurrentPath := LServices.CurrentModule.FileName;
+
+  LTarget := Trim(AUnitNameOrPath);
+  if PickModule(LTarget, LOpenPaths, LActivePaths, LCurrentPath, LPicked, AAmbiguous) then
+  begin
+    AModule := LOpenMods[LPicked];
+    Exit(Assigned(AModule));
+  end;
+  if Length(AAmbiguous) > 0 then
+    Exit(False);
+
+  // Explicit C++ header/companion path (e.g. C:\ProjA\MainForm.h): OTA modules
+  // are keyed by .cpp, so retry PickModule with .cpp while keeping full-path
+  // exactness.
+  if IsModulePathTarget(LTarget) and (LanguageOfFile(LTarget) = slCpp) then
+  begin
+    if PickModule(ChangeFileExt(LTarget, '.cpp'), LOpenPaths, LActivePaths,
+         LCurrentPath, LPicked, AAmbiguous) then
+    begin
+      AModule := LOpenMods[LPicked];
+      Exit(Assigned(AModule));
+    end;
+    Exit(False);
+  end;
+
+  // Non-path fallback to OTA FindModule (handles e.g. project files or modules
+  // whose FileName differs from module name).
+  if (not IsModulePathTarget(LTarget)) and
+     (ActiveProjectFileFor(LTarget, LActivePaths) = '') then
+    AModule := LServices.FindModule(LTarget);
   Result := Assigned(AModule);
 end;
 
@@ -910,5 +959,17 @@ begin
     end;
   end;
 end;
+
+initialization
+  THarnessView.SetModuleResolver(
+    function(const AUnitNameOrPath: string; out AModule: IOTAModule;
+      out AAmbiguous: TArray<string>): Boolean
+    begin
+      Result := TFacadeShared.ResolveUnitModule(AUnitNameOrPath, AModule,
+        AAmbiguous);
+    end);
+
+finalization
+  THarnessView.SetModuleResolver(nil);
 
 end.

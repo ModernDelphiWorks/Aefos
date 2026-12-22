@@ -587,7 +587,7 @@ begin
             // no main form and Application.Run would exit immediately. Inject it
             // through the live buffer (never a raw disk write: the .dpr is an
             // open module now and disk would be clobbered). CreateNewUnit always
-            // creates unit 'MainForm' => class TMainForm + var frmMain, so the
+            // creates unit 'MainForm' => class TfrmMain + var frmMain, so the
             // names are fixed for both VCL and FMX.
             LDpr := _ReadActiveDprContent;
             if (LDpr <> '') and (Pos('Application.CreateForm', LDpr) = 0) then
@@ -596,7 +596,7 @@ begin
               if LRunAt > 0 then
               begin
                 LDpr := Copy(LDpr, 1, LRunAt - 1) +
-                  'Application.CreateForm(TMainForm, frmMain);' + sLineBreak +
+                  'Application.CreateForm(TfrmMain, frmMain);' + sLineBreak +
                   '  ' + Copy(LDpr, LRunAt, MaxInt);
                 TFacadeShared.WriteUnitSource(LSourcePath, LDpr);
               end;

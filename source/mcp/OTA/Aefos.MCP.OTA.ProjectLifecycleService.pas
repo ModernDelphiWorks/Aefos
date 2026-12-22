@@ -928,6 +928,7 @@ begin
         end;
         LSource := _ProjSource(AName, LKind);
         TDirectory.CreateDirectory(LDir);
+        THarnessView.NotifyBeforeModuleClose('');
         LModule := LServices.CreateModule(
           TNewProjectCreator.Create(LKind, LSourcePath, LSource));
         if not Assigned(LModule) then
@@ -1038,7 +1039,10 @@ begin
     begin
       try
         if Supports(BorlandIDEServices, IOTAModuleServices, LMS) then
+        begin
+          THarnessView.NotifyBeforeModuleClose('');
           LDone := LMS.CloseAll;
+        end;
       except
         LDone := False;
       end;

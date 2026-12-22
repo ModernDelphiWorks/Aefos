@@ -5,15 +5,19 @@ unit Aefos.MCP.Consent;
   Session-scoped consent registry (ESP-002, Epic 3/5 Demand 3/5).
 
   Destructive-action gating (ADR-064):
-    - The first invocation of each destructive tool shows a confirmation
-      modal. When the user picks "Allow for this session", the tool's consent
-      kind is recorded here so subsequent calls of the same kind skip the
-      modal.
-    - Buffer-only code edits share the 'code-edit' kind and live designer
-      actions share the 'form-design' kind. Tools that delete, rename, or
-      overwrite files on disk are never grouped — they map to their own
-      exact tool name, so a grant for one never suppresses the prompt for
-      another.
+    - The first invocation of each gated tool shows a confirmation card. When
+      the user picks "Allow for this session" (or "Allow routine actions for this
+      session"), the tool's consent kind is recorded here so subsequent calls
+      of the same kind skip the prompt.
+    - Routine IDE actions (form design, buffer edits, navigation, unit/project
+      creation, save/close, build/run/stop, platform/config switches, project
+      manager refresh) share the 'routine' kind via an explicit allowlist.
+    - SetEditorFullContent keeps its own 'code-edit' kind.
+    - Tools that delete, overwrite, rename, move, remove from project/group,
+      clean, replace across a project, close all projects, rewrite .dpr/.dfm,
+      manage packages or library/search paths, run IDE actions or external/
+      Python tools map to their own exact tool name, so a grant for one never
+      suppresses the prompt for another.
 
   Lifetime (ADR-056): one registry per TMCPServer session, created with the
   tools registrar and discarded when the server stops. No grant survives a
@@ -26,13 +30,14 @@ unit Aefos.MCP.Consent;
 interface
 
 const
+  CONSENT_KIND_ROUTINE     = 'routine';
   CONSENT_KIND_FORM_DESIGN = 'form-design';
   CONSENT_KIND_CODE_EDIT   = 'code-edit';
 
 // Maps a tool name to its session-consent kind:
-//   - 'form-design' for live Form Designer actions
-//   - 'code-edit'   for buffer-only source edits
-//   - AToolName     for everything else (including file delete/rename/overwrite)
+//   - 'routine'    for allowlisted routine IDE actions
+//   - 'code-edit'  for SetEditorFullContent
+//   - AToolName    for everything else (delete/rename/overwrite/etc.)
 function MCPConsentKind(const AToolName: string): string;
 
 type
@@ -66,42 +71,60 @@ uses
   Generics.Collections;
 
 const
-  // Live Form Designer tools: switching to Design and manipulating the
-  // in-memory form/components. SetDFMContent is excluded (overwrites .dfm on
-  // disk).
-  CFormDesignTools: array[0..5] of string = (
+  // Explicit allowlist of routine IDE actions that share CONSENT_KIND_ROUTINE.
+  // Everything else (including SetEditorFullContent, DeleteUnit, OverwriteFile,
+  // Rename*, Move*, Remove*, CleanProject, ReplaceInProject, CloseAllProjects,
+  // SetDPRContent, SetDFMContent, packages, library/search path, IDE actions,
+  // external/Python tools) stays separate.
+  CRoutineTools: array[0..33] of string = (
     'OpenFormDesigner',
     'AddComponent',
     'SetComponentProperty',
     'SetFormProperty',
     'AddEventHandler',
-    'RemoveComponent'
-  );
-
-  // Buffer-only code edits: mutate the IDE editor buffer in memory without
-  // writing files on disk (OverwriteFile, DeleteUnit, AddUnit, SaveActiveFile,
-  // SaveAllFiles, SetDPRContent, Rename*, ReplaceInProject, FixEncoding stay
-  // ungrouped).
-  CCodeEditTools: array[0..9] of string = (
+    'RemoveComponent',
     'InsertMethod',
     'EditUnit',
     'ApplyTextEdits',
     'ReplaceInEditor',
-    'SetEditorFullContent',
     'InsertCodeAtCursor',
     'AddToUses',
     'RemoveFromUses',
     'ReplaceEditorSelection',
-    'UndoEditor'
+    'UndoEditor',
+    'OpenUnitInEditor',
+    'OpenDFMTextEditor',
+    'CreateNewUnit',
+    'AddUnitToProject',
+    'CreateProjectVCL',
+    'CreateProjectFMX',
+    'CreateProjectConsole',
+    'CreateProjectLibrary',
+    'CreateProjectPackage',
+    'CreateProjectDUnitX',
+    'SaveActiveFile',
+    'SaveAllFiles',
+    'CloseFile',
+    'RunBuild',
+    'RunProject',
+    'StopProject',
+    'SetActiveProjectPlatform',
+    'SetActiveConfiguration',
+    'RefreshProjectManager'
+  );
+
+  // Wholesale buffer replacement keeps its own consent kind.
+  CCodeEditTools: array[0..0] of string = (
+    'SetEditorFullContent'
   );
 
 function MCPConsentKind(const AToolName: string): string;
 var
   LI: Integer;
 begin
-  for LI := Low(CFormDesignTools) to High(CFormDesignTools) do
-    if AToolName = CFormDesignTools[LI] then
-      Exit(CONSENT_KIND_FORM_DESIGN);
+  for LI := Low(CRoutineTools) to High(CRoutineTools) do
+    if AToolName = CRoutineTools[LI] then
+      Exit(CONSENT_KIND_ROUTINE);
   for LI := Low(CCodeEditTools) to High(CCodeEditTools) do
     if AToolName = CCodeEditTools[LI] then
       Exit(CONSENT_KIND_CODE_EDIT);

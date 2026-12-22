@@ -108,6 +108,7 @@ type
     FWorkingDirResolver: TWorkingDirResolverFunc;
     FSessionId: string;
     FSessionStarted: Boolean;
+    FSessionWorkDir: string;
     // Chat|Agent header toggle. True = Agent (IDE/MCP tools enabled, the model
     // acts); False = Chat (tools gated off, conversation only). Default Agent.
     FAgentMode: Boolean;
@@ -195,6 +196,11 @@ type
     class procedure SaveMcpConfig(const AJson: string); static;
     class function McpServerNames: TArray<string>; static;
   end;
+
+// Pure choice of working directory for a CLI dispatch: keep the pinned
+// folder where the session started while it exists, otherwise use the live one.
+function SessionWorkDir(const APinned, ALive: string;
+  const APinnedExists: Boolean): string;
 
 // Teardown-only forwarding shim onto ICommandExecutor.ClearSurface. The sole
 // caller is Register.pas's guarded shutdown sequence (the IDE-unload contract in
@@ -287,14 +293,32 @@ begin
   Result := FOwner.FDispSelection;
 end;
 
-function TCommandExecutorHarnessInputs.WorkingDirectory: UnicodeString;
+function SessionWorkDir(const APinned, ALive: string;
+  const APinnedExists: Boolean): string;
 begin
-  // Run the CLI IN the active project's directory so its file/search operations
-  // resolve against the project (not the IDE bin). Falls back to '' when no
-  // project is active.
-  Result := '';
+  if (APinned <> '') and APinnedExists then
+    Result := APinned
+  else
+    Result := ALive;
+end;
+
+function TCommandExecutorHarnessInputs.WorkingDirectory: UnicodeString;
+var
+  LLive: string;
+begin
+  // Pin the CLI working directory to the folder where the session started so
+  // --resume finds the same session, falling back to the live project folder.
+  LLive := '';
   if Assigned(FOwner.FWorkingDirResolver) then
-    Result := FOwner.FWorkingDirResolver();
+    LLive := FOwner.FWorkingDirResolver();
+  // No project yet: the CLI inherits the IDE's current folder. Name it, so the
+  // session stays resumable after the agent creates or opens a project.
+  if LLive = '' then
+    LLive := GetCurrentDir;
+  Result := SessionWorkDir(FOwner.FSessionWorkDir, LLive,
+    (FOwner.FSessionWorkDir <> '') and TDirectory.Exists(FOwner.FSessionWorkDir));
+  if FOwner.FSessionWorkDir = '' then
+    FOwner.FSessionWorkDir := Result;
 end;
 
 function TCommandExecutorHarnessInputs.DispatchModel: UnicodeString;
@@ -470,6 +494,7 @@ begin
   // brand-new --session-id (instead of --resume-ing the accumulated context).
   FSessionId := '';
   FSessionStarted := False;
+  FSessionWorkDir := '';
   // A fresh conversation also drops the model-fallback suppression.
   FSuppressModel := False;
 end;
@@ -486,6 +511,7 @@ begin
   // --session-id <id>. An empty id is equivalent to a reset (no continuity).
   FSessionId := AId;
   FSessionStarted := (AId <> '');
+  FSessionWorkDir := '';
 end;
 
 procedure TCommandExecutor.SetAgentMode(const AAgent: Boolean);

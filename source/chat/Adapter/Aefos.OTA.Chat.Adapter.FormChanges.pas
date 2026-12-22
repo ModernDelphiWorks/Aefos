@@ -26,12 +26,20 @@ type
   TFormChangesResultPushProc = reference to procedure(
     const AResultJson: string);
 
+  TFormAfterCapture = record
+    DfmAfter: string;
+    HasAfterPng: Boolean;
+    AfterPng: TBytes;
+    SourceTexts: TArray<string>;
+  end;
+
   TAefosFormChangesAdapter = class sealed
   private
     FTurn: TAefosFormChangesTurn;
     FBeforePngByForm: TDictionary<string, TBytes>;
     FBeforeImgIdByForm: TDictionary<string, string>;
     FSourcesBeforeByForm: TDictionary<string, TArray<TFormSourceFileWrite>>;
+    FAfterByForm: TDictionary<string, TFormAfterCapture>;
     FCardStore: TAefosFormChangeCardStore;
     FImgSeq: Integer;
     FSuspended: Boolean;
@@ -40,6 +48,9 @@ type
     FOnResult: TFormChangesResultPushProc;
     procedure _OnBeforeDesignMutation(const AModuleFileName: string;
       const AForm: TComponent);
+    procedure _OnBeforeModuleClose(const AModuleFileName: string);
+    function _CaptureAfter(const AFormId: string): Boolean;
+    procedure _EmitCard(const AFormId: string);
     function _NextImageId: string;
     procedure _EmitResult(const AResultJson: string);
   public
@@ -183,6 +194,7 @@ begin
   FBeforePngByForm := TDictionary<string, TBytes>.Create;
   FBeforeImgIdByForm := TDictionary<string, string>.Create;
   FSourcesBeforeByForm := TDictionary<string, TArray<TFormSourceFileWrite>>.Create;
+  FAfterByForm := TDictionary<string, TFormAfterCapture>.Create;
   FCardStore := TAefosFormChangeCardStore.Create(FORM_CHANGES_MAX_CARDS);
   FImgSeq := 0;
   FSuspended := False;
@@ -195,6 +207,7 @@ destructor TAefosFormChangesAdapter.Destroy;
 begin
   UninstallHook;
   FCardStore.Free;
+  FAfterByForm.Free;
   FSourcesBeforeByForm.Free;
   FBeforeImgIdByForm.Free;
   FBeforePngByForm.Free;
@@ -269,11 +282,17 @@ begin
     begin
       _OnBeforeDesignMutation(AModuleFileName, AForm);
     end);
+  GOnBeforeModuleClose :=
+    procedure(const AModuleFileName: string)
+    begin
+      _OnBeforeModuleClose(AModuleFileName);
+    end;
 end;
 
 procedure TAefosFormChangesAdapter.UninstallHook;
 begin
   THarnessView.SetBeforeDesignMutation(nil);
+  GOnBeforeModuleClose := nil;
 end;
 
 function TAefosFormChangesAdapter._NextImageId: string;
@@ -287,6 +306,7 @@ begin
   FBeforePngByForm.Clear;
   FBeforeImgIdByForm.Clear;
   FSourcesBeforeByForm.Clear;
+  FAfterByForm.Clear;
   FTurn.BeginTurn;
   Trace('BeginTurn');
 end;
@@ -375,21 +395,186 @@ begin
   end;
 end;
 
+function TAefosFormChangesAdapter._CaptureAfter(const AFormId: string): Boolean;
+var
+  LKey, LDfmAfter, LReason: string;
+  LModule: IOTAModule;
+  LForm: TComponent;
+  LCapture: TFormAfterCapture;
+  LStoredBefore: TArray<TFormSourceFileWrite>;
+  LCompanions: TArray<string>;
+  LIdx: Integer;
+begin
+  Result := False;
+  LModule := nil;
+  if not TFacadeShared.ResolveUnitModule(AFormId, LModule) then
+  begin
+    Trace(Format('CaptureAfter form="%s": resolve=False', [AFormId]));
+    Exit;
+  end;
+  LDfmAfter := _ReadDfmForModule(LModule, AFormId);
+  if LDfmAfter = '' then
+  begin
+    Trace(Format('CaptureAfter form="%s": resolve=True dfmAfterLen=0', [AFormId]));
+    Exit;
+  end;
+
+  LKey := LowerCase(AFormId);
+  LCapture := Default(TFormAfterCapture);
+  LCapture.DfmAfter := LDfmAfter;
+
+  LForm := _RootFormOfModule(LModule);
+  LReason := '';
+  LCapture.HasAfterPng := Assigned(LForm)
+    and TFacadeShared.TryCaptureFormPng(LForm, LCapture.AfterPng, LReason, 4000);
+
+  if not FSourcesBeforeByForm.TryGetValue(LKey, LStoredBefore) then
+    SetLength(LStoredBefore, 0);
+  if Length(LStoredBefore) > 0 then
+  begin
+    SetLength(LCapture.SourceTexts, Length(LStoredBefore));
+    for LIdx := 0 to High(LStoredBefore) do
+      LCapture.SourceTexts[LIdx] := _ReadSourceFileForModule(
+        LModule, LStoredBefore[LIdx].FileName);
+  end
+  else
+  begin
+    LCompanions := CompanionSourceFiles(AFormId);
+    SetLength(LCapture.SourceTexts, Length(LCompanions));
+    for LIdx := 0 to High(LCompanions) do
+      LCapture.SourceTexts[LIdx] := _ReadSourceFileForModule(
+        LModule, LCompanions[LIdx]);
+  end;
+
+  FAfterByForm.AddOrSetValue(LKey, LCapture);
+  Trace(Format(
+    'CaptureAfter form="%s": dfmAfterLen=%d afterCapture=%s reason="%s"',
+    [AFormId, Length(LDfmAfter), BoolToStr(LCapture.HasAfterPng, True), LReason]));
+  Result := True;
+end;
+
+procedure TAefosFormChangesAdapter._EmitCard(const AFormId: string);
+var
+  LKey, LBeforeImgId, LAfterImgId, LPayload, LPayloadInfo: string;
+  LBeforeBytes: TBytes;
+  LCapture: TFormAfterCapture;
+  LHasBefore: Boolean;
+  LSnapshot: TFormChangeSnapshot;
+  LStoredBefore: TArray<TFormSourceFileWrite>;
+  LCompanions: TArray<string>;
+  LSnapSources: TArray<TFormSourceFileSnapshot>;
+  LIdx: Integer;
+begin
+  LKey := LowerCase(AFormId);
+  if not FAfterByForm.TryGetValue(LKey, LCapture) then
+    Exit;
+
+  LHasBefore := FBeforePngByForm.TryGetValue(LKey, LBeforeBytes)
+    and FBeforeImgIdByForm.TryGetValue(LKey, LBeforeImgId);
+  if not LHasBefore then
+    LBeforeImgId := '';
+
+  if LHasBefore and LCapture.HasAfterPng and
+     _SameBytes(LBeforeBytes, LCapture.AfterPng) then
+    LAfterImgId := LBeforeImgId
+  else if LHasBefore and LCapture.HasAfterPng then
+    LAfterImgId := _NextImageId
+  else
+    LAfterImgId := '';
+
+  LPayload := FTurn.Finish(AFormId, LCapture.DfmAfter, LAfterImgId);
+  if LPayload = '' then
+    LPayloadInfo := 'no change'
+  else
+    LPayloadInfo := IntToStr(Length(LPayload));
+  Trace(Format('EmitCard form="%s": payload=%s', [AFormId, LPayloadInfo]));
+  if LPayload = '' then
+    Exit;
+
+  LSnapshot := Default(TFormChangeSnapshot);
+  LSnapshot.CardId := FTurn.LastCardId;
+  LSnapshot.ModuleFileName := AFormId;
+  if not FSourcesBeforeByForm.TryGetValue(LKey, LStoredBefore) then
+    SetLength(LStoredBefore, 0);
+  if Length(LStoredBefore) > 0 then
+  begin
+    SetLength(LSnapSources, Length(LStoredBefore));
+    for LIdx := 0 to High(LStoredBefore) do
+    begin
+      LSnapSources[LIdx].FileName := LStoredBefore[LIdx].FileName;
+      LSnapSources[LIdx].BeforeText := LStoredBefore[LIdx].Text;
+      if LIdx <= High(LCapture.SourceTexts) then
+        LSnapSources[LIdx].AfterText := LCapture.SourceTexts[LIdx]
+      else
+        LSnapSources[LIdx].AfterText := '';
+    end;
+  end
+  else
+  begin
+    LCompanions := CompanionSourceFiles(AFormId);
+    SetLength(LSnapSources, Length(LCompanions));
+    for LIdx := 0 to High(LCompanions) do
+    begin
+      LSnapSources[LIdx].FileName := LCompanions[LIdx];
+      LSnapSources[LIdx].BeforeText := '';
+      if LIdx <= High(LCapture.SourceTexts) then
+        LSnapSources[LIdx].AfterText := LCapture.SourceTexts[LIdx]
+      else
+        LSnapSources[LIdx].AfterText := '';
+    end;
+  end;
+  LSnapshot.SourceFiles := LSnapSources;
+  LSnapshot.DfmBefore := FTurn.LastDfmBefore;
+  LSnapshot.DfmAfter := LCapture.DfmAfter;
+  FCardStore.Add(LSnapshot);
+
+  if LHasBefore and LCapture.HasAfterPng and (LBeforeImgId <> LAfterImgId)
+    and (LAfterImgId <> '') and Assigned(FOnImage) then
+  begin
+    Trace(Format('FOnImage id="%s" bytes=%d', [LBeforeImgId, Length(LBeforeBytes)]));
+    FOnImage(LBeforeImgId, 'data:image/png;base64,' +
+      TNetEncoding.Base64.EncodeBytesToString(LBeforeBytes));
+    Trace(Format('FOnImage id="%s" bytes=%d', [LAfterImgId, Length(LCapture.AfterPng)]));
+    FOnImage(LAfterImgId, 'data:image/png;base64,' +
+      TNetEncoding.Base64.EncodeBytesToString(LCapture.AfterPng));
+  end;
+
+  if Assigned(FOnPayload) then
+  begin
+    Trace(Format('FOnPayload len=%d', [Length(LPayload)]));
+    FOnPayload(LPayload);
+  end;
+end;
+
+procedure TAefosFormChangesAdapter._OnBeforeModuleClose(
+  const AModuleFileName: string);
+var
+  LForms: TArray<string>;
+  LFormId: string;
+begin
+  try
+    if FSuspended or (not FTurn.Active) then
+      Exit;
+    if AModuleFileName <> '' then
+    begin
+      if FTurn.HasNote(AModuleFileName) then
+        _CaptureAfter(AModuleFileName);
+      Exit;
+    end;
+    LForms := FTurn.Forms;
+    // Always re-read an open form: an earlier capture may be out of date. A
+    // form already closed does not resolve, so its capture is kept.
+    for LFormId in LForms do
+      _CaptureAfter(LFormId);
+  except
+    // Never raise into a tool call.
+  end;
+end;
+
 procedure TAefosFormChangesAdapter.FinishTurn;
 var
   LForms: TArray<string>;
-  LFormId, LKey, LDfmAfter, LBeforeImgId, LAfterImgId,
-  LReason, LPayload: string;
-  LPayloadInfo: string;
-  LModule: IOTAModule;
-  LForm: TComponent;
-  LBeforeBytes, LAfterBytes: TBytes;
-  LHasBefore, LHasAfter, LResolved: Boolean;
-  LSnapshot: TFormChangeSnapshot;
-  LBeforeSources, LCompanions: TArray<string>;
-  LStoredBefore: TArray<TFormSourceFileWrite>;
-  LSnapSources: TArray<TFormSourceFileSnapshot>;
-  LIdx: Integer;
+  LFormId: string;
 begin
   try
     if not FTurn.Active then
@@ -401,105 +586,14 @@ begin
     Trace(Format('FinishTurn start: active=True forms=%d', [Length(LForms)]));
     for LFormId in LForms do
     begin
-      LModule := nil;
-      LResolved := TFacadeShared.ResolveUnitModule(LFormId, LModule);
-      if not LResolved then
-      begin
-        Trace(Format('FinishTurn form="%s": resolve=False', [LFormId]));
-        Continue; // closed during the turn -> drop it
-      end;
-      LDfmAfter := _ReadDfmForModule(LModule, LFormId);
-      if LDfmAfter = '' then
-      begin
-        Trace(Format('FinishTurn form="%s": resolve=True dfmAfterLen=0', [LFormId]));
-        Continue;
-      end;
-
-      LKey := LowerCase(LFormId);
-      LHasBefore := FBeforePngByForm.TryGetValue(LKey, LBeforeBytes)
-        and FBeforeImgIdByForm.TryGetValue(LKey, LBeforeImgId);
-      if not LHasBefore then
-        LBeforeImgId := '';
-
-      LForm := _RootFormOfModule(LModule);
-      LReason := '';
-      SetLength(LAfterBytes, 0);
-      LHasAfter := Assigned(LForm)
-        and TFacadeShared.TryCaptureFormPng(LForm, LAfterBytes, LReason, 4000);
-
-      if LHasBefore and LHasAfter and _SameBytes(LBeforeBytes, LAfterBytes) then
-        LAfterImgId := LBeforeImgId
-      else if LHasBefore and LHasAfter then
-        LAfterImgId := _NextImageId
-      else
-        LAfterImgId := '';
-
-      LPayload := FTurn.Finish(LFormId, LDfmAfter, LAfterImgId);
-      if LPayload = '' then
-        LPayloadInfo := 'no change'
-      else
-        LPayloadInfo := IntToStr(Length(LPayload));
-      Trace(Format(
-        'FinishTurn form="%s": resolve=True dfmAfterLen=%d afterCapture=%s reason="%s" payload=%s',
-        [LFormId, Length(LDfmAfter), BoolToStr(LHasAfter, True),
-         LReason, LPayloadInfo]));
-      if LPayload = '' then
-        Continue;
-
-      LSnapshot := Default(TFormChangeSnapshot);
-      LSnapshot.CardId := FTurn.LastCardId;
-      LSnapshot.ModuleFileName := LFormId;
-      if not FSourcesBeforeByForm.TryGetValue(LKey, LStoredBefore) then
-        SetLength(LStoredBefore, 0);
-      if Length(LStoredBefore) > 0 then
-      begin
-        SetLength(LSnapSources, Length(LStoredBefore));
-        for LIdx := 0 to High(LStoredBefore) do
-        begin
-          LSnapSources[LIdx].FileName := LStoredBefore[LIdx].FileName;
-          LSnapSources[LIdx].BeforeText := LStoredBefore[LIdx].Text;
-          LSnapSources[LIdx].AfterText := _ReadSourceFileForModule(
-            LModule, LStoredBefore[LIdx].FileName);
-        end;
-      end
-      else
-      begin
-        LCompanions := CompanionSourceFiles(LFormId);
-        SetLength(LSnapSources, Length(LCompanions));
-        for LIdx := 0 to High(LCompanions) do
-        begin
-          LSnapSources[LIdx].FileName := LCompanions[LIdx];
-          LSnapSources[LIdx].BeforeText := '';
-          LSnapSources[LIdx].AfterText := _ReadSourceFileForModule(
-            LModule, LCompanions[LIdx]);
-        end;
-      end;
-      LSnapshot.SourceFiles := LSnapSources;
-      LSnapshot.DfmBefore := FTurn.LastDfmBefore;
-      LSnapshot.DfmAfter := LDfmAfter;
-      FCardStore.Add(LSnapshot);
-
-      if LHasBefore and LHasAfter and (LBeforeImgId <> LAfterImgId)
-        and (LAfterImgId <> '') and Assigned(FOnImage) then
-      begin
-        Trace(Format('FOnImage id="%s" bytes=%d', [LBeforeImgId, Length(LBeforeBytes)]));
-        FOnImage(LBeforeImgId, 'data:image/png;base64,' +
-          TNetEncoding.Base64.EncodeBytesToString(LBeforeBytes));
-        Trace(Format('FOnImage id="%s" bytes=%d', [LAfterImgId, Length(LAfterBytes)]));
-        FOnImage(LAfterImgId, 'data:image/png;base64,' +
-          TNetEncoding.Base64.EncodeBytesToString(LAfterBytes));
-      end;
-
-      if Assigned(FOnPayload) then
-      begin
-        Trace(Format('FOnPayload len=%d', [Length(LPayload)]));
-        FOnPayload(LPayload);
-      end;
+      if _CaptureAfter(LFormId) or FAfterByForm.ContainsKey(LowerCase(LFormId)) then
+        _EmitCard(LFormId);
     end;
     FTurn.EndTurn;
     FBeforePngByForm.Clear;
     FBeforeImgIdByForm.Clear;
     FSourcesBeforeByForm.Clear;
+    FAfterByForm.Clear;
     Trace('EndTurn');
   except
     // Never raise on turn completion.
@@ -508,6 +602,7 @@ begin
       FBeforePngByForm.Clear;
       FBeforeImgIdByForm.Clear;
       FSourcesBeforeByForm.Clear;
+      FAfterByForm.Clear;
     except
     end;
   end;

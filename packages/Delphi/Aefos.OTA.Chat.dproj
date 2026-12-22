@@ -219,6 +219,7 @@
         <DCCReference Include="..\..\source\chat\Core\Aefos.OTA.Chat.Core.SessionStore.SQLite.pas"/>
         <DCCReference Include="..\..\source\chat\Core\Aefos.OTA.Chat.Core.CommandAutoReplicate.pas"/>
         <DCCReference Include="..\..\source\chat\Core\Aefos.Chat.Core.CliHarness.pas"/>
+        <DCCReference Include="..\..\source\chat\Core\Aefos.Chat.Core.ReResolvePlan.pas"/>
         <DCCReference Include="..\..\source\chat\Core\Aefos.Chat.Core.InlineCompletion.pas"/>
         <DCCReference Include="..\..\source\chat\Core\Aefos.Chat.Core.VisualSession.pas"/>
         <DCCReference Include="..\..\source\chat\Core\Aefos.Chat.Core.FormChanges.pas"/>

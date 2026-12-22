@@ -474,6 +474,7 @@ type
     // HTML presenter can fall back to the VCL modal. The presenter owns the wait.
     function ShowPermission(const AToolName, ASummary, ADetail: string;
       const AResolve: TProc<TMCPConsentDecision>): Boolean;
+    function PermissionPending: Boolean;
     // Cancels a pending consent (timeout/teardown): hides the modal + drops the
     // pending resolve so a late click is ignored.
     procedure CancelPermission;
@@ -604,7 +605,7 @@ const
   // ESP-002 Demand 2/3: onboarding empty-state copy + step markers. Glyphs are
   // declared as char codes (encoding-safe, mirroring the gear/em-dash pattern).
   ONBOARDING_TITLE_TEXT =
-    'Welcome to Aefos — let''s get you set up';
+    'Welcome to Aefos ' + #$2014 + ' let''s get you set up';
   ONBOARDING_HINT_TEXT =
     'Complete these steps to reach your first AI command. ' +
     'This guidance disappears once Aefos is configured.';
@@ -2002,22 +2003,9 @@ end;
 function TAefosChatPanel.ShowPermission(const AToolName, ASummary,
   ADetail: string; const AResolve: TProc<TMCPConsentDecision>): Boolean;
 begin
-  // A consent is already on screen? Then this slot is NOT ours to take.
-  //
-  // This used to resolve the pending one as DENIED and call that "safe". It is
-  // the opposite: the user is looking at that dialog, and its answer had already
-  // been thrown away before they could click. Proven from the audit log --
-  // RunProject/RunProject/SaveAllFiles denied in a 4-minute cluster, then every
-  // tool applied normally once the requests stopped overlapping.
-  //
-  // Overlap is not exotic: the MCP pipe accepts PIPE_MAX_INSTANCES (4) clients,
-  // each dispatching on its OWN worker thread, so a chat panel and an external
-  // CLI session genuinely can ask at the same moment.
-  //
-  // Declining (False) sends this second request to the facade's VCL modal, which
-  // owns its own blocking wait. Two dialogs is the honest outcome: two tools
-  // asked, so two answers are owed. What must never happen is one of them being
-  // answered by nobody.
+  // Returns False when a consent card is already pending or WebView2 is not
+  // ready. THtmlConsentPresenter waits on PermissionPending while the panel is
+  // visible so overlapping requests queue into the chat card.
   if Assigned(FPendingConsentResolve) then
     Exit(False);
   FPendingConsentResolve := AResolve;
@@ -2031,6 +2019,11 @@ begin
     FPendingConsentResolve := nil; // not shown -> drop; caller uses VCL
     Result := False;
   end;
+end;
+
+function TAefosChatPanel.PermissionPending: Boolean;
+begin
+  Result := Assigned(FPendingConsentResolve);
 end;
 
 procedure TAefosChatPanel.CancelPermission;
@@ -3175,9 +3168,21 @@ begin
   // provider switch (reported live 2026-07-11). The non-browser fallback mirrors
   // Clear's else branch — a blank output + visible welcome IS the idle state.
   _RunOnMainThread(procedure
+  var
+    LResolve: TProc<TMCPConsentDecision>;
   begin
+    // Resolve any pending consent as denied before clearing the thread.
+    if Assigned(FPendingConsentResolve) then
+    begin
+      LResolve := FPendingConsentResolve;
+      FPendingConsentResolve := nil;
+      LResolve(cdDenied);
+    end;
     if _UseBrowser then
-      FController.ResetConversation
+    begin
+      FController.HidePermission;
+      FController.ResetConversation;
+    end
     else if Assigned(FOutput) then
     begin
       FOutput.Lines.Clear;

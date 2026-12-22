@@ -309,7 +309,7 @@ begin
     if LReason <> 'not-in-head' then
       Exit(_Err(LReason));
     LHead := '';
-    LLeftTitle := 'HEAD (new file — not yet committed)';
+    LLeftTitle := 'HEAD (new file ' + #$2014 + ' not yet committed)';
   end;
   // The LIVE buffer is the "new" side — that is the whole point: `git diff`
   // compares HEAD against the DISK and cannot see the unsaved editor.
@@ -343,7 +343,7 @@ begin
     'Opens the IDE''s OWN native diff viewer on two texts ("left" and "right") ' +
     'and returns immediately. Use this INSTEAD of pasting a patch into the ' +
     'chat when you want the user to SEE a change: the user gets the real, ' +
-    'side-by-side Delphi diff window. Needs no git and no repository — the two ' +
+    'side-by-side Delphi diff window. Needs no git and no repository ' + #$2014 + ' the two ' +
     'texts are whatever you pass. Optional "leftTitle"/"rightTitle" label the ' +
     'panes and "leftFile"/"rightFile" tell the viewer the real paths. ' +
     'Read-only: it changes no file and does NOT move the Designer/Editor view.',
@@ -359,8 +359,8 @@ begin
 
   AServer.RegisterTool(_Desc('GetFileHistory', 'Get file history',
     'Revision history of a file straight from the IDE''s OWN version-control ' +
-    'provider (no subprocess): ident/author/date/comment per revision, and — ' +
-    'with "includeContent":true — the FULL SOURCE of each revision, which lets ' +
+    'provider (no subprocess): ident/author/date/comment per revision, and ' + #$2014 + ' ' +
+    'with "includeContent":true ' + #$2014 + ' the FULL SOURCE of each revision, which lets ' +
     'you diff any past revision against today. "file" is a unit name or a path. ' +
     '"maxEntries" defaults to 20. If this IDE has no history provider ' +
     'registered, the answer falls back to git log (marked ' +

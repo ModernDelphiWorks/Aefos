@@ -84,6 +84,7 @@ contains
   Aefos.OTA.Chat.Core.SessionStore.SQLite in '..\..\source\chat\Core\Aefos.OTA.Chat.Core.SessionStore.SQLite.pas',
   Aefos.OTA.Chat.Core.CommandAutoReplicate in '..\..\source\chat\Core\Aefos.OTA.Chat.Core.CommandAutoReplicate.pas',
   Aefos.Chat.Core.CliHarness in '..\..\source\chat\Core\Aefos.Chat.Core.CliHarness.pas',
+  Aefos.Chat.Core.ReResolvePlan in '..\..\source\chat\Core\Aefos.Chat.Core.ReResolvePlan.pas',
   Aefos.Chat.Core.InlineCompletion in '..\..\source\chat\Core\Aefos.Chat.Core.InlineCompletion.pas',
   Aefos.Chat.Core.VisualSession in '..\..\source\chat\Core\Aefos.Chat.Core.VisualSession.pas',
   Aefos.Chat.Core.FormChanges in '..\..\source\chat\Core\Aefos.Chat.Core.FormChanges.pas',

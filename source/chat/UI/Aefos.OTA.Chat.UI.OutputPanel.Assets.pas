@@ -70,7 +70,7 @@ const
     'border: 1px solid var(--ds-border); border-radius: 10px; padding: 11px 13px; ' +
     'font-family: "Cascadia Code", Consolas, monospace; font-size: 12px; line-height: 1.5; ' +
     'color: var(--ds-fg); white-space: pre-wrap; max-height: 150px; overflow: auto; }' + sLineBreak +
-    '#ds-perm-modal .ds-perm-foot { display: flex; align-items: center; gap: 10px; ' +
+    '#ds-perm-modal .ds-perm-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; ' +
     'padding: 14px 22px 20px; }' + sLineBreak +
     '#ds-perm-modal .ds-perm-hint { font-size: 11px; color: var(--ds-secondary); }' + sLineBreak +
     '#ds-perm-modal .ds-perm-spacer { flex: 1; }' + sLineBreak +
@@ -4299,7 +4299,7 @@ const
     '    var nb = document.getElementById("ds-hd-new");' + sLineBreak +
     '    if(nb){ nb.classList.add("ds-hd-accent"); }' + sLineBreak +
     '    var footer = document.getElementById("ds-footer");' + sLineBreak +
-    '    if(footer){ footer.textContent = "Aefos — ready."; footer.className = ""; }' + sLineBreak +
+    '    if(footer){ footer.textContent = "Aefos \u2014 ready."; footer.className = ""; }' + sLineBreak +
     '    var typing = document.getElementById("ds-typing");' + sLineBreak +
     '    if(typing) typing.style.display = "none";' + sLineBreak +
     '  };' + sLineBreak +
@@ -5189,9 +5189,9 @@ const
     '    var tag=document.createElement("span"); tag.className="ds-mcp-tag"+(kind==="http"?" ds-mcp-http":"")' +
     '+(kind==="lock"?" ds-mcp-lockt":""); tag.textContent=tagtxt; row.appendChild(tag);' + sLineBreak +
     '    if(idx>=0){' + sLineBreak +
-    '      var be=document.createElement("button"); be.className="ds-mcp-act"; be.textContent="✎"; ' +
+    '      var be=document.createElement("button"); be.className="ds-mcp-act"; be.textContent="\u270E"; ' +
     'be.title="Edit"; be.addEventListener("click",function(){ mcpOpenForm(idx); }); row.appendChild(be);' + sLineBreak +
-    '      var br=document.createElement("button"); br.className="ds-mcp-act"; br.textContent="×"; ' +
+    '      var br=document.createElement("button"); br.className="ds-mcp-act"; br.textContent="\u00D7"; ' +
     'br.title="Remove"; br.addEventListener("click",function(){ mcpModel.splice(idx,1); mcpRender(); }); row.appendChild(br);' + sLineBreak +
     '    }' + sLineBreak +
     '    return row;' + sLineBreak +
@@ -5390,12 +5390,12 @@ const
     '      if(a.kind === "image" && a.thumb){ var im = document.createElement("img"); ' +
     'im.src = a.thumb; im.title = a.name; card.appendChild(im); }' + sLineBreak +
     '      else { var ic = document.createElement("div"); ic.className = "ds-chip-ic"; ' +
-    'ic.textContent = "📄"; card.appendChild(ic);' + sLineBreak +
+    'ic.textContent = "\uD83D\uDCC4"; card.appendChild(ic);' + sLineBreak +
     '        var nm = document.createElement("div"); nm.className = "ds-chip-nm"; ' +
     'nm.textContent = a.name; nm.title = a.name; card.appendChild(nm); }' + sLineBreak +
     '      chip.appendChild(card);' + sLineBreak +
     '      var x = document.createElement("button"); x.className = "ds-chip-x"; ' +
-    'x.type = "button"; x.textContent = "×"; x.title = "Remove";' + sLineBreak +
+    'x.type = "button"; x.textContent = "\u00D7"; x.title = "Remove";' + sLineBreak +
     '      x.addEventListener("click", function(){ window._dsAttachments.splice(i, 1); dsRenderAttach(); });' + sLineBreak +
     '      chip.appendChild(x); bar.appendChild(chip);' + sLineBreak +
     '    });' + sLineBreak +
@@ -5625,7 +5625,7 @@ const
     '      if (it.cli) bits.push(it.cli);' + sLineBreak +
     '      if (it.when) bits.push(it.when);' + sLineBreak +
     '      if (it.count) bits.push(it.count + " msgs");' + sLineBreak +
-    '      spEl.textContent = bits.join(" · ");' + sLineBreak +
+    '      spEl.textContent = bits.join(" \u00B7 ");' + sLineBreak +
     '      rt.appendChild(bEl); rt.appendChild(spEl);' + sLineBreak +
     '      row.appendChild(ri); row.appendChild(rt);' + sLineBreak +
     '      if(it.current){ var bdg = document.createElement("span"); ' +

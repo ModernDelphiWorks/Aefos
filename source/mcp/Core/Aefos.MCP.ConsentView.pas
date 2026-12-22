@@ -36,10 +36,11 @@ interface
 
 uses
   {$IFDEF FPC}
-  SysUtils;
+  SysUtils,
   {$ELSE}
-  System.SysUtils;
+  System.SysUtils,
   {$ENDIF}
+  Aefos.MCP.Types;
 
 type
   { Field for field, this IS the chat card. The owner named that card the
@@ -96,6 +97,12 @@ type
       APanelOnScreen: Boolean): Boolean; static;
   end;
 
+// True when a waiting consent request inherits the just-answered session grant.
+// Routine tools only: a caller may ask again for a risky call of the SAME tool,
+// so every other kind is always answered by the user.
+function QueuedConsentInherits(const AAnsweredTool, AWaitingTool: string;
+  const AAnswer: TMCPConsentDecision): Boolean;
+
 implementation
 
 uses
@@ -119,7 +126,9 @@ begin
   Result.Note := '';
   Result.Deny := 'Deny';
   LKind := MCPConsentKind(AToolName);
-  if LKind = CONSENT_KIND_FORM_DESIGN then
+  if LKind = CONSENT_KIND_ROUTINE then
+    Result.AllowSession := 'Allow routine actions for this session'
+  else if LKind = CONSENT_KIND_FORM_DESIGN then
     Result.AllowSession := 'Allow form design for this session'
   else if LKind = CONSENT_KIND_CODE_EDIT then
     Result.AllowSession := 'Allow code edits for this session'
@@ -158,6 +167,14 @@ begin
   // Deliberately NOT "not APanelExists". Existing and being on screen are two
   // different facts and only the second one is about the user.
   Result := not (APanelExists and APanelOnScreen);
+end;
+
+function QueuedConsentInherits(const AAnsweredTool, AWaitingTool: string;
+  const AAnswer: TMCPConsentDecision): Boolean;
+begin
+  Result := ((AAnswer = cdAllowSession) or (AAnswer = cdAllowSessionRemembered)) and
+    (MCPConsentKind(AAnsweredTool) = CONSENT_KIND_ROUTINE) and
+    (MCPConsentKind(AWaitingTool) = CONSENT_KIND_ROUTINE);
 end;
 
 end.

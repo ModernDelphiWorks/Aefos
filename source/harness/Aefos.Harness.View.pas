@@ -63,6 +63,11 @@ type
   TBeforeDesignMutationProc = reference to procedure(
     const AModuleFileName: string; const AForm: TComponent);
 
+  // Fired on the IDE main thread before a module or project closes.
+  // Empty AModuleFileName means all open modules/projects are closing.
+  TBeforeModuleCloseProc = reference to procedure(
+    const AModuleFileName: string);
+
   // The CODE-side counterpart of TLiveIntent. A code mutation brings the source
   // editor forward and ends in Code (EnsureCodeView); a code read is view-agnostic.
   TLiveSourceIntent = (lsCodeMutation, lsCodeRead);
@@ -130,6 +135,8 @@ type
       const AHandler: TBeforeDesignMutationProc); static;
     class procedure NotifyBeforeDesignMutation(const AModuleFileName: string;
       const AForm: TComponent); static;
+    class procedure NotifyBeforeModuleClose(
+      const AModuleFileName: string); static;
     // ── Resolution primitives — the canonical home (the facade delegates here) ──
     // Resolves a unit by bare name or path; retries with `.pas` for a bare name.
     class function ResolveUnitModule(const AUnitNameOrPath: string;
@@ -187,6 +194,9 @@ type
       out AChanged: Boolean; out AReason: string): Boolean; static;
   end;
 
+var
+  GOnBeforeModuleClose: TBeforeModuleCloseProc = nil;
+
 implementation
 
 uses
@@ -210,6 +220,21 @@ begin
     Exit;
   try
     LHandler(AModuleFileName, AForm);
+  except
+    // A listener must never break or raise into a tool call.
+  end;
+end;
+
+class procedure THarnessView.NotifyBeforeModuleClose(
+  const AModuleFileName: string);
+var
+  LHandler: TBeforeModuleCloseProc;
+begin
+  LHandler := GOnBeforeModuleClose;
+  if not Assigned(LHandler) then
+    Exit;
+  try
+    LHandler(AModuleFileName);
   except
     // A listener must never break or raise into a tool call.
   end;

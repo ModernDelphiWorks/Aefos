@@ -43,6 +43,7 @@ $BplNames = @(
   'Aefos.MCP.Tools.OTA', 'Aefos.Data', 'Aefos.OTA.Chat',
   'Aefos.OTA.Terminal', 'dclAefosWebView'
 )
+$ComponentBplNames = @('Aefos.Components', 'dclAefosComponents')
 
 function Get-StagedSuffix {
   <#
@@ -156,8 +157,13 @@ foreach ($v in $staged) {
     throw "Delphi ${v}: staged folder is missing $($missing.Count) BPL(s): $(($missing | ForEach-Object { "$_$suffix.bpl" }) -join ', '). " +
           "Re-run scripts\build-packages.ps1 -Version $v on the machine that has it."
   }
+  $missingComp = $ComponentBplNames | Where-Object { -not (Test-Path (Join-Path $dir "$_$suffix.bpl")) }
+  if ($missingComp) {
+    throw "Delphi ${v}: staged folder is missing $($missingComp.Count) component BPL(s): $(($missingComp | ForEach-Object { "$_$suffix.bpl" }) -join ', '). " +
+          "Re-run scripts\build-components.ps1 -Version $v on the machine that has it."
+  }
   Copy-Item $wv2 $dir -Force   # ensure the loader is present (VM build may lack it)
-  Write-Host "  ok  Delphi $v  ($($BplNames.Count) BPLs, suffix $suffix + WebView2Loader.dll)" -ForegroundColor Green
+  Write-Host "  ok  Delphi $v  ($($BplNames.Count) + $($ComponentBplNames.Count) BPLs, suffix $suffix + WebView2Loader.dll)" -ForegroundColor Green
 
   # Delphi 13's 64-bit IDE, when its packages were built (-Platform Win64). It is
   # a separate set: a design-time BPL loads into the IDE PROCESS, so the Win32 ones

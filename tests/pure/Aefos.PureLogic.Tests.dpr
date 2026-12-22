@@ -17,7 +17,10 @@ uses
   System.StrUtils,
   Aefos.MCP.Types,
   Aefos.MCP.SourceLanguage,
-  Aefos.MCP.CppSource,
+  Aefos.MCP.Cpp.Lexer,
+  Aefos.MCP.Cpp.Classes,
+  Aefos.MCP.Cpp.Includes,
+  Aefos.MCP.Cpp.Methods,
   Aefos.MCP.ReviewText,
   Aefos.MCP.BuildDiagnostics,
   Aefos.MCP.OTA.ContentWritePolicy,
@@ -127,9 +130,13 @@ uses
   // unit-test headless here alongside the MCP Types factories.
   Aefos.OTA.Terminal.Core.TestContract,
   Aefos.OTA.Terminal.Core.CellColor,
+  Tests.Cpp.ProjectUnits in 'Tests.Cpp.ProjectUnits.pas',
+  Tests.Cpp.NewProject in 'Tests.Cpp.NewProject.pas',
+  Tests.Cpp.LiveFixes in 'Tests.Cpp.LiveFixes.pas',
+  Tests.Build.Background in 'Tests.Build.Background.pas',
+  Tests.MCP.Skills in 'Tests.MCP.Skills.pas',
   Aefos.Chat.Core.ReResolvePlan,
   Aefos.OTA.Chat.Core.CommandExecutor,
-  Tests.MCP.Skills in 'Tests.MCP.Skills.pas',
   Tests.Chat.ProjectSwitch in 'Tests.Chat.ProjectSwitch.pas';
 
 var
@@ -7641,6 +7648,295 @@ begin
     not LTracker.WasPriorHash('C:\p\Unit1.pas', LH1));
 end;
 
+procedure Test_CppPhase3CodeTools;
+var
+  LH, LCpp, LNewH, LNewCpp, LMethod, LReason, LInc, LBody: string;
+  LChanged: Boolean;
+  LIncludes: TArray<string>;
+  LSymbols: TArray<TCppSymbolRef>;
+  LMembers: TArray<TCppMemberRef>;
+begin
+  Writeln('-- Aefos.MCP.CppSource (Phase 3 code tools) --');
+
+  // Real C++Builder form unit fixture (CRLF, spaces, guard, __published,
+  // private, public, __fastcall ctor, extern PACKAGE, forward decl, nested
+  // class, second class, inline method, comments/strings with class/}/#include)
+  LH :=
+    '//---------------------------------------------------------------------------'#13#10 +
+    '#ifndef Unit1H'#13#10 +
+    '#define Unit1H'#13#10 +
+    '#include <System.Classes.hpp>'#13#10 +
+    '#include <Vcl.Controls.hpp>'#13#10 +
+    '#include <Vcl.Forms.hpp>'#13#10 +
+    '#ifdef USE_EXTRA'#13#10 +
+    '#include "Extra.h"'#13#10 +
+    '#endif'#13#10 +
+    '// class TFake { }; #include "Fake.h"'#13#10 +
+    'class TForm1;'#13#10 +
+    'class TForm1 : public TForm'#13#10 +
+    '{'#13#10 +
+    '__published:'#13#10 +
+    '    TButton *Button1;'#13#10 +
+    '    void __fastcall Button1Click(TObject *Sender);'#13#10 +
+    'private:'#13#10 +
+    '    int FCount;'#13#10 +
+    '    class TNested { public: int X; };'#13#10 +
+    '    const char* FStr = "class } #include \"Nope.h\"";'#13#10 +
+    'public:'#13#10 +
+    '    __fastcall TForm1(TComponent* Owner);'#13#10 +
+    '    int GetCount() const { return FCount; }'#13#10 +
+    '    void DoWork(int A);'#13#10 +
+    '    void DoWork(double A);'#13#10 +
+    '};'#13#10 +
+    'class THelper : public TObject'#13#10 +
+    '{'#13#10 +
+    'public:'#13#10 +
+    '    void Assist();'#13#10 +
+    '};'#13#10 +
+    'extern PACKAGE TForm1 *Form1;'#13#10 +
+    '#endif'#13#10;
+
+  LCpp :=
+    '//---------------------------------------------------------------------------'#13#10 +
+    '#include <vcl.h>'#13#10 +
+    '#pragma hdrstop'#13#10 +
+    '#include "Unit1.h"'#13#10 +
+    '#pragma package(smart_init)'#13#10 +
+    '#pragma resource "*.dfm"'#13#10 +
+    'TForm1 *Form1;'#13#10 +
+    '__fastcall TForm1::TForm1(TComponent* Owner) : TForm(Owner)'#13#10 +
+    '{'#13#10 +
+    '}'#13#10 +
+    'void __fastcall TForm1::Button1Click(TObject *Sender)'#13#10 +
+    '{'#13#10 +
+    '    FCount++;'#13#10 +
+    '}'#13#10;
+
+  // 1. InsertMethod default public:, drops virtual/override/default args, keeps __fastcall & const
+  Check('InsertMethod C++: virtual/override/default arg in public:',
+    PlanCppMethodInsertion(LH, LCpp, 'TForm1',
+      'virtual void __fastcall RefreshView(int Mode = 0) const override',
+      'FCount = Mode;', LNewH, LNewCpp, LMethod, LReason) and
+    (LMethod = 'RefreshView') and
+    (Pos('    virtual void __fastcall RefreshView(int Mode = 0) const override;'#13#10'};', LNewH) > 0) and
+    (Pos('void __fastcall TForm1::RefreshView(int Mode) const'#13#10'{'#13#10'    FCount = Mode;'#13#10'}', LNewCpp) > 0));
+
+  // 2. InsertMethod into missing protected: section creates it before '}'
+  Check('InsertMethod C++: creates missing protected: section',
+    PlanCppMethodInsertion(LH, LCpp, 'TForm1',
+      'protected: static int Compute(int X)', 'return X + 1;',
+      LNewH, LNewCpp, LMethod, LReason) and
+    (Pos('protected:'#13#10'    static int Compute(int X);'#13#10'};', LNewH) > 0) and
+    (Pos('int TForm1::Compute(int X)'#13#10'{'#13#10'    return X + 1;'#13#10'}', LNewCpp) > 0));
+
+  // 3. InsertMethod into private: lands at end of private:, never __published:
+  Check('InsertMethod C++: private: lands before public:',
+    PlanCppMethodInsertion(LH, LCpp, 'TForm1',
+      'private: void Reset()', 'FCount = 0;',
+      LNewH, LNewCpp, LMethod, LReason) and
+    (Pos('    void Reset();'#13#10'public:', LNewH) > 0));
+
+  // 4. InsertMethod rejects __published:
+  Check('InsertMethod C++: __published: rejected as malformed-signature',
+    (not PlanCppMethodInsertion(LH, LCpp, 'TForm1',
+      '__published: void Bad()', '', LNewH, LNewCpp, LMethod, LReason)) and
+    (LReason = 'malformed-signature'));
+
+  // 5. Overloads allowed, duplicate param types rejected
+  Check('InsertMethod C++: overload with different param type allowed',
+    PlanCppMethodInsertion(LH, LCpp, 'TForm1',
+      'void DoWork(const UnicodeString& S)', '', LNewH, LNewCpp, LMethod, LReason));
+  Check('InsertMethod C++: duplicate param types rejected as method-exists',
+    (not PlanCppMethodInsertion(LH, LCpp, 'TForm1',
+      'void DoWork(int OtherName)', '', LNewH, LNewCpp, LMethod, LReason)) and
+    (LReason = 'method-exists'));
+
+  // 6. Nested class / forward decl / missing class -> class-not-found
+  Check('InsertMethod C++: nested class ignored -> class-not-found',
+    (not PlanCppMethodInsertion(LH, LCpp, 'TNested',
+      'void Foo()', '', LNewH, LNewCpp, LMethod, LReason)) and
+    (LReason = 'class-not-found'));
+  Check('InsertMethod C++: unknown class -> class-not-found',
+    (not PlanCppMethodInsertion(LH, LCpp, 'TNoSuchClass',
+      'void Foo()', '', LNewH, LNewCpp, LMethod, LReason)) and
+    (LReason = 'class-not-found'));
+
+  // 7. Unbalanced source & malformed signature
+  Check('InsertMethod C++: unbalanced header -> unbalanced-source',
+    (not PlanCppMethodInsertion(LH + '{', LCpp, 'TForm1',
+      'void Foo()', '', LNewH, LNewCpp, LMethod, LReason)) and
+    (LReason = 'unbalanced-source'));
+  Check('InsertMethod C++: missing parens -> malformed-signature',
+    (not PlanCppMethodInsertion(LH, LCpp, 'TForm1',
+      'void Foo', '', LNewH, LNewCpp, LMethod, LReason)) and
+    (LReason = 'malformed-signature'));
+
+  // 8. LF + tab-indented files preserve LF and tabs
+  Check('InsertMethod C++: LF + tab indentation preserved',
+    PlanCppMethodInsertion(
+      'class TTab {'#10'public:'#10#9'void A();'#10'};'#10,
+      'void TTab::A()'#10'{'#10#9'int x = 1;'#10'}'#10,
+      'TTab', 'void B()', 'return;', LNewH, LNewCpp, LMethod, LReason) and
+    (Pos(#13, LNewH) = 0) and (Pos(#13, LNewCpp) = 0) and
+    (Pos(#9'void B();'#10'};', LNewH) > 0) and
+    (Pos('void TTab::B()'#10'{'#10#9'return;'#10'}', LNewCpp) > 0));
+
+  // 9. Uses / #include tools
+  LIncludes := ParseCppIncludes(LH);
+  Check('ParseCppIncludes: skips comment/string includes, strips <> and ""',
+    (Length(LIncludes) = 4) and
+    (LIncludes[0] = 'System.Classes.hpp') and
+    (LIncludes[3] = 'Extra.h'));
+
+  Check('FormatCppInclude: keeps <> and "" when given',
+    (FormatCppInclude('<vector>', ['C:\p\Foo.cpp']) = '<vector>') and
+    (FormatCppInclude('"Custom.h"', ['C:\p\Foo.cpp']) = '"Custom.h"'));
+  Check('FormatCppInclude: project unit -> "Foo.h", dotted RTL -> <System.JSON.hpp>',
+    (FormatCppInclude('Foo', ['C:\p\Foo.cpp']) = '"Foo.h"') and
+    (FormatCppInclude('System.JSON', ['C:\p\Foo.cpp']) = '<System.JSON.hpp>'));
+
+  // AddToUses .cpp: after last #include after #pragma hdrstop
+  LInc := FormatCppInclude('System.JSON', ['C:\p\Unit1.cpp']);
+  Check('PlanCppAddInclude .cpp: inserts after #include after hdrstop',
+    PlanCppAddInclude(LCpp, LInc, False, LNewCpp, LChanged) and LChanged and
+    (Pos('#include "Unit1.h"'#13#10'#include <System.JSON.hpp>'#13#10, LNewCpp) > 0));
+  // Already present in either form -> changed=false
+  Check('PlanCppAddInclude: already present in <> or "" -> changed=false',
+    PlanCppAddInclude(LCpp, '<Unit1.h>', False, LNewCpp, LChanged) and (not LChanged));
+
+  // AddToUses .h: inside guard, NEVER inside #ifdef USE_EXTRA opened after guard
+  Check('PlanCppAddInclude .h: inside guard, before #ifdef block',
+    PlanCppAddInclude(LH, '<Vcl.Dialogs.hpp>', True, LNewH, LChanged) and LChanged and
+    (Pos('#include <Vcl.Forms.hpp>'#13#10'#include <Vcl.Dialogs.hpp>'#13#10'#ifdef USE_EXTRA', LNewH) > 0));
+
+  // RemoveFromUses: required-include check and whole-line removal
+  Check('IsCppRequiredInclude: unit header, vcl.h, fmx.h are required',
+    IsCppRequiredInclude('C:\p\Unit1.cpp', '"Unit1.h"') and
+    IsCppRequiredInclude('C:\p\Unit1.cpp', '<vcl.h>') and
+    IsCppRequiredInclude('C:\p\Unit1.cpp', 'fmx.h') and
+    not IsCppRequiredInclude('C:\p\Unit1.cpp', 'Extra.h'));
+  Check('PlanCppRemoveInclude: removes whole line only',
+    PlanCppRemoveInclude(LH, 'Extra.h', LNewH, LChanged) and LChanged and
+    (Pos('Extra.h', LNewH) = 0) and
+    (Pos('#ifdef USE_EXTRA'#13#10'#endif', LNewH) > 0));
+
+  // 10. Read tools: symbols, class members (with overloads), method body, inheritance
+  LSymbols := FindCppSymbolsInUnit(LH);
+  Check('FindCppSymbolsInUnit: finds TForm1, THelper, Form1',
+    (Length(LSymbols) >= 3) and
+    (LSymbols[0].Name = 'TForm1') and (LSymbols[0].Kind = 'class') and
+    (LSymbols[1].Name = 'THelper') and (LSymbols[1].Kind = 'class'));
+
+  LMembers := FindCppClassMembers(LH, 'TForm1');
+  Check('FindCppClassMembers: finds published/private/public, inline method, and both overloads in order',
+    (Length(LMembers) >= 8) and
+    (LMembers[0].Name = 'Button1') and (LMembers[0].Visibility = 'published') and
+    (LMembers[2].Name = 'FCount') and (LMembers[2].Visibility = 'private') and
+    (LMembers[6].Name = 'GetCount') and (LMembers[6].Kind = 'method') and
+    (LMembers[7].Name = 'DoWork') and (LMembers[8].Name = 'DoWork'));
+
+  LBody := FindCppMethodBody(LCpp, 'TForm1::Button1Click');
+  Check('FindCppMethodBody: extracts Class::Method body from .cpp',
+    LBody = 'FCount++;');
+
+  Check('FindCppParentClassName: extracts base class from : public TForm',
+    (FindCppParentClassName(LH, 'TForm1') = 'TForm') and
+    (FindCppParentClassName(LH, 'THelper') = 'TObject'));
+end;
+
+// Audit of phase 3: ordinary C++Builder code the first round got wrong.
+procedure Test_CppPhase3Audit;
+const
+  CTplCpp = '//---------------------------------------------------------------------------'#13#10 +
+    #13#10'#include <vcl.h>'#13#10'#pragma hdrstop'#13#10#13#10'#include "Unit1.h"'#13#10 +
+    '//---------------------------------------------------------------------------'#13#10 +
+    '#pragma package(smart_init)'#13#10'#pragma resource "*.dfm"'#13#10'TForm1 *Form1;'#13#10 +
+    '//---------------------------------------------------------------------------'#13#10 +
+    '__fastcall TForm1::TForm1(TComponent* Owner)'#13#10#9': TForm(Owner), FCount(0)'#13#10'{'#13#10#9'FCount = 1;'#13#10'}'#13#10 +
+    '//---------------------------------------------------------------------------'#13#10;
+  CTplH = '//---------------------------------------------------------------------------'#13#10#13#10 +
+    '#ifndef Unit1H'#13#10'#define Unit1H'#13#10 +
+    '//---------------------------------------------------------------------------'#13#10 +
+    '#include <System.Classes.hpp>'#13#10'//----'#13#10'class TForm1 : public TForm'#13#10'{'#13#10 +
+    '__published:'#9'// IDE-managed Components'#13#10#9'TButton *Button1;'#13#10 +
+    'private:'#9'// User declarations'#13#10 +
+    'public:'#9#9'// User declarations'#13#10#9'__fastcall TForm1(TComponent* Owner);'#13#10'};'#13#10 +
+    '//---'#13#10'extern PACKAGE TForm1 *Form1;'#13#10'//---'#13#10'#endif'#13#10;
+  CDirty = 'class TA'#13#10'{'#13#10'  private:'#13#10'    int A, B;'#13#10'    int FArr[10];'#13#10'    int FInit = 5;'#13#10 +
+    '    typedef int TNumber;'#13#10'    friend class TB;'#13#10'    __property int Items[int I] = {read=GetItem};'#13#10 +
+    '    int Get() { return 1; }'#13#10'    // keep me'#13#10'  public:'#13#10'    void Z();'#13#10'#ifdef EXTRA'#13#10'    void Y();'#13#10'#endif'#13#10'};'#13#10;
+var
+  LH, LC, LH2, LC2, LM, LR, LNames: string;
+  LChanged: Boolean;
+  LMembers: TArray<TCppMemberRef>;
+  LSyms: TArray<TCppSymbolRef>;
+  LInc: TArray<string>;
+  I: Integer;
+  LOk: Boolean;
+begin
+  Writeln('-- Aefos.MCP.CppSource (phase 3 audit) --');
+  LOk := PlanCppMethodInsertion(CTplH, CTplCpp, 'TForm1', 'private: void __fastcall Foo(int A)', 'A++;', LH, LC, LM, LR);
+  Check('audit insert: empty private section of the IDE template', LOk and
+    (Pos('private:'#9'// User declarations'#13#10#9'void __fastcall Foo(int A);'#13#10'public:', LH) > 0));
+  Check('audit insert: after a constructor with two initialisers', LOk and
+    (Pos('void __fastcall TForm1::Foo', LC) > Pos('FCount = 1;', LC)) and (Pos('FCount = 1;'#13#10'}'#13#10#13#10'void', LC) > 0));
+  LOk := PlanCppMethodInsertion(CTplH, CTplCpp, 'TForm1', 'void __fastcall TForm1::Foo()', '', LH, LC, LM, LR);
+  Check('audit insert: a signature already qualified with the class', LOk and
+    (Pos(#9'void __fastcall Foo();', LH) > 0) and (Pos('void __fastcall TForm1::Foo()', LC) > 0) and (Pos('TForm1:: ', LC) = 0));
+  LOk := PlanCppMethodInsertion(CTplH, CTplCpp, 'TForm1', 'explicit TForm1(int A)', '', LH, LC, LM, LR);
+  Check('audit insert: static and virtual stay out of the definition',
+    PlanCppMethodInsertion(CTplH, CTplCpp, 'TForm1', 'static int Sum(int A)', '', LH2, LC2, LM, LR) and (Pos('static', LC2) = 0) and
+    PlanCppMethodInsertion(CTplH, CTplCpp, 'TForm1', 'virtual int Sum(int A)', '', LH2, LC2, LM, LR) and (Pos('virtual', LC2) = 0));
+  Check('audit insert: explicit stays out of the definition', LOk and (Pos('explicit', LC) = 0) and (Pos('explicit TForm1(int A);', LH) > 0));
+  Check('audit insert: = default, = delete and a body in the signature are malformed',
+    (not PlanCppMethodInsertion(CTplH, CTplCpp, 'TForm1', 'TForm1() = default', '', LH, LC, LM, LR)) and (LR = 'malformed-signature') and
+    (not PlanCppMethodInsertion(CTplH, CTplCpp, 'TForm1', 'void Foo() { int a; }', '', LH, LC, LM, LR)) and (LR = 'malformed-signature'));
+  LOk := PlanCppMethodInsertion(CTplH, CTplCpp, 'TForm1', 'int Get() const', 'return 1;', LH, LC, LM, LR) and
+    PlanCppMethodInsertion(LH, LC, 'TForm1', 'int Get()', 'return 1;', LH2, LC2, LM, LR);
+  Check('audit insert: a const and a non-const overload may coexist', LOk);
+  LOk := PlanCppMethodInsertion(CDirty, '', 'TA', 'void New1()', '', LH, LC, LM, LR);
+  Check('audit insert: never inside an #ifdef of the section', LOk and (Pos('#endif'#13#10'    void New1();'#13#10'};', LH) > 0));
+  LOk := PlanCppMethodInsertion(CDirty, '', 'TA', 'private: void New2()', '', LH, LC, LM, LR);
+  Check('audit insert: after an inline method, on a line of its own', LOk and
+    (Pos('{ return 1; }'#13#10'    void New2();'#13#10'    // keep me'#13#10'  public:', LH) > 0));
+
+  LOk := PlanCppAddInclude(CTplCpp, '<vector>', False, LC, LChanged);
+  Check('audit include: .cpp of the IDE template', LOk and LChanged and (Pos('#include "Unit1.h"'#13#10'#include <vector>'#13#10, LC) > 0));
+  LOk := PlanCppAddInclude(CTplH, '<vector>', True, LH, LChanged);
+  Check('audit include: .h of the IDE template', LOk and LChanged and (Pos('#include <System.Classes.hpp>'#13#10'#include <vector>'#13#10, LH) > 0));
+  LOk := PlanCppAddInclude('#include "a.h"'#13#10'#ifdef X'#13#10'#include "b.h"'#13#10'#endif'#13#10'int x;'#13#10, '<vector>', False, LC, LChanged);
+  Check('audit include: .cpp without hdrstop, never inside #ifdef', LOk and (Pos('"a.h"'#13#10'#include <vector>'#13#10'#ifdef', LC) > 0));
+  LOk := PlanCppAddInclude('#include <vcl.h>'#13#10'#ifdef __BORLANDC__'#13#10'#pragma hdrstop'#13#10'#endif'#13#10'int x;'#13#10, '<vector>', False, LC, LChanged);
+  Check('audit include: hdrstop inside an #ifdef', LOk and (Pos('#endif'#13#10'#include <vector>'#13#10'int x;', LC) > 0));
+  LOk := PlanCppAddInclude('#include "a.h"', '<vector>', False, LC, LChanged);
+  Check('audit include: last line without an EOL', LOk and (Pos('"a.h"#', LC) = 0) and (Pos('#include <vector>', LC) > 0));
+  Check('audit include: a dotted project unit, and a Pascal unit of the project',
+    (FormatCppInclude('My.Data', ['C:\p\My.Data.cpp']) = '"My.Data.h"') and (FormatCppInclude('Calc', ['C:\p\Calc.pas']) = '"Calc.hpp"'));
+  LOk := PlanCppRemoveInclude('#include <System.JSON.hpp>'#13#10'#include "Foo.h"'#13#10, 'System.JSON', LC, LChanged) and LChanged and
+    PlanCppRemoveInclude(LC, 'Foo', LC2, LChanged) and LChanged;
+  Check('audit include: removed by the name it was added with', LOk and (LC2 = ''));
+  Check('audit include: own unit by bare name is required', IsCppRequiredInclude('C:\p\Unit1.cpp', 'Unit1') and
+    IsCppRequiredInclude('C:\p\Unit1.cpp', 'vcl'));
+  LInc := ParseCppIncludes(CTplCpp);
+  Check('audit include: list of the IDE template', (Length(LInc) = 2) and (LInc[0] = 'vcl.h') and (LInc[1] = 'Unit1.h'));
+
+  LMembers := FindCppClassMembers(CDirty, 'TA');
+  LNames := '';
+  for I := 0 to High(LMembers) do
+    LNames := LNames + LMembers[I].Kind[1] + ':' + LMembers[I].Name + ' ';
+  Check('audit members: lists, arrays, initialisers, typedef, friend, property [' + LNames + ']',
+    LNames = 'f:A f:B f:FArr f:FInit t:TNumber p:Items m:Get m:Z m:Y ');
+  LSyms := FindCppSymbolsInUnit(CTplCpp);
+  LNames := '';
+  for I := 0 to High(LSyms) do
+    LNames := LNames + LSyms[I].Name + '@' + IntToStr(LSyms[I].Line) + ' ';
+  Check('audit symbols: names and lines of the IDE template [' + LNames + ']', LNames = 'Form1@10 TForm1::TForm1@12 ');
+  Check('audit body: constructor with two initialisers', FindCppMethodBody(CTplCpp, 'TForm1::TForm1') = 'FCount = 1;');
+  Check('audit body: destructor, and the Class.Method spelling',
+    (FindCppMethodBody('TA::~TA()'#10'{'#10' x();'#10'}'#10, 'TA::~TA') = 'x();') and
+    (FindCppMethodBody('void TA::Go()'#10'{'#10' x();'#10'}'#10, 'TA.Go') = 'x();'));
+end;
+
 begin
   try
     Writeln('=== Aefos pure-logic headless tests ===');
@@ -7727,8 +8023,14 @@ begin
     Test_SelectSourceEditorIndex;
     Test_ReplaceInBufferEol;
     Test_EditTrackerPriorHash;
+    Test_CppPhase3CodeTools;
+    Test_CppPhase3Audit;
     RunSkillsCatalogueTests(Check);
+    RunCppProjectUnitsTests(Check);
+    RunCppNewProjectTests(Check);
+    RunCppLiveFixesTests(Check);
     RunChatProjectSwitchTests(Check);
+    RunBuildBackgroundTests(Check);
     Writeln('');
     Writeln(Format('=== %d passed, %d failed ===', [GPass, GFail]));
     if GFail > 0 then

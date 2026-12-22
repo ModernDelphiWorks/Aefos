@@ -50,7 +50,7 @@ type
   // (render every file's name + content). Unresolved aggregates the missing
   // placeholder keys across all files; when non-empty NOTHING is written (a
   // half-materialised project is worse than none). MainFile is the relative
-  // path of the .groupproj/.dproj/.dpr to open, '' when the template has none.
+  // path of the .groupproj/.dproj/.cbproj/.dpr/.dpk to open, '' when none.
   TToolScaffoldFolderResult = record
     TemplateMissing: Boolean;   // template dir absent or empty
     DestExists: Boolean;        // refused: target dir already had content
@@ -101,6 +101,10 @@ type
       const AVars: TArray<TToolTemplateVar>; const ABom: TToolFileBom;
       const AAllowOverwrite: Boolean): TToolScaffoldFolderResult; static;
   end;
+
+// Picks the project/group file to open after materialising:
+// .groupproj (3) > .dproj/.cbproj (2) > .dpr/.dpk (1).
+function PickProjectMainFile(const ARelPaths: TArray<string>): string;
 
 implementation
 
@@ -227,8 +231,8 @@ begin
   Result := False;
 end;
 
-// The project/group file to open after materialising: .groupproj > .dproj > .dpr/.dpk.
-function _PickMainFile(const ARelPaths: TArray<string>): string;
+// Picks the project/group file to open: .groupproj > .dproj/.cbproj > .dpr/.dpk.
+function PickProjectMainFile(const ARelPaths: TArray<string>): string;
 var
   LRel, LExt, LBest: string;
   LBestRank, LRank: Integer;
@@ -241,7 +245,7 @@ begin
     LRank := 0;
     if LExt = '.groupproj' then
       LRank := 3
-    else if LExt = '.dproj' then
+    else if (LExt = '.dproj') or (LExt = '.cbproj') then
       LRank := 2
     else if (LExt = '.dpr') or (LExt = '.dpk') then
       LRank := 1;
@@ -370,7 +374,7 @@ begin
     end;
 
     Result.Written := LWritten.ToArray;
-    Result.MainFile := _PickMainFile(Result.Written);
+    Result.MainFile := PickProjectMainFile(Result.Written);
   finally
     LWritten.Free;
     LUnresolved.Free;

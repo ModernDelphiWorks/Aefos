@@ -1,4 +1,4 @@
-object MainForm: TMainForm
+object frmMain: TfrmMain
   Left = 0
   Top = 0
   Caption = 'MainForm'

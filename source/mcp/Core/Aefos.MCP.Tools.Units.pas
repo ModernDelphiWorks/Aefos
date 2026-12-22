@@ -374,13 +374,35 @@ begin
   Result.AddPair('properties', LProps);
 end;
 
+function _CreateNewUnitResultSchema: TJSONObject;
+var
+  LProps, LPath, LApplied, LFiles, LItem: TJSONObject;
+begin
+  Result := TJSONObject.Create;
+  Result.AddPair('type', 'object');
+  LProps := TJSONObject.Create;
+  LPath := TJSONObject.Create;
+  LPath.AddPair('type', 'string');
+  LProps.AddPair('path', LPath);
+  LApplied := TJSONObject.Create;
+  LApplied.AddPair('type', 'boolean');
+  LProps.AddPair('applied', LApplied);
+  LFiles := TJSONObject.Create;
+  LFiles.AddPair('type', 'array');
+  LItem := TJSONObject.Create;
+  LItem.AddPair('type', 'string');
+  LFiles.AddPair('items', LItem);
+  LProps.AddPair('files', LFiles);
+  Result.AddPair('properties', LProps);
+end;
+
 // Schema for the explicit CreateProject<Type> tools: the type is fixed by the
 // tool itself, so the only inputs are the project Name (+ optional Directory) —
 // no ProjectType param for an agent to guess wrong.
 function _CreateProjectTypedInputSchema: TJSONObject;
 var
-  LProps, LName, LDir: TJSONObject;
-  LRequired: TJSONArray;
+  LProps, LName, LDir, LLang: TJSONObject;
+  LEnum, LRequired: TJSONArray;
 begin
   Result := TJSONObject.Create;
   Result.AddPair('type', 'object');
@@ -388,7 +410,7 @@ begin
   LName := TJSONObject.Create;
   LName.AddPair('type', 'string');
   LName.AddPair('description',
-    'Project name — single Pascal identifier, no extension (e.g. "MyApp").');
+    'Project name — single identifier, no extension (e.g. "MyApp").');
   LProps.AddPair('Name', LName);
   LDir := TJSONObject.Create;
   LDir.AddPair('type', 'string');
@@ -396,6 +418,15 @@ begin
     'Optional sub-directory under the scratch root. ' +
     'Empty or omitted: project goes to scratch/<Name>.');
   LProps.AddPair('Directory', LDir);
+  LLang := TJSONObject.Create;
+  LLang.AddPair('type', 'string');
+  LLang.AddPair('description',
+    'Optional target language: "delphi" (default) or "cpp".');
+  LEnum := TJSONArray.Create;
+  LEnum.Add('delphi');
+  LEnum.Add('cpp');
+  LLang.AddPair('enum', LEnum);
+  LProps.AddPair('Language', LLang);
   Result.AddPair('properties', LProps);
   LRequired := TJSONArray.Create;
   LRequired.Add('Name');
@@ -452,32 +483,37 @@ begin
   // the agent never guesses a ProjectType string). The shared worker stays.
   AServer.RegisterTool(_BuildCreateProjectTyped('CreateProjectVCL',
     'Create new VCL application',
-    'Creates a new VCL (classic Windows-only, Vcl.Forms) Delphi application in ' +
+    'Creates a new VCL (classic Windows-only, Vcl.Forms) application in ' +
     'the scratch root (Temp\Aefos\<Name>) with a MainForm, and leaves the IDE ' +
-    'in Design mode with the form active — ready for AddComponent. Use for a ' +
-    'Windows desktop GUI.', 'vcl'));
+    'in Design mode with the form active — ready for AddComponent. Optional ' +
+    'Language: "delphi" (default) or "cpp". Use for a Windows desktop GUI.', 'vcl'));
   AServer.RegisterTool(_BuildCreateProjectTyped('CreateProjectFMX',
     'Create new FMX (FireMonkey) application',
     'Creates a new FireMonkey (FMX, cross-platform: Windows/macOS/iOS/Android) ' +
-    'Delphi application in the scratch root (Temp\Aefos\<Name>) with a MainForm ' +
+    'application in the scratch root (Temp\Aefos\<Name>) with a MainForm ' +
     '(.fmx), and leaves the IDE in Design mode with the form active — ready for ' +
-    'AddComponent. Use for a cross-platform GUI.', 'fmx'));
+    'AddComponent. Optional Language: "delphi" (default) or "cpp". Use for a ' +
+    'cross-platform GUI.', 'fmx'));
   AServer.RegisterTool(_BuildCreateProjectTyped('CreateProjectConsole',
     'Create new console application',
-    'Creates a new console application (.dpr, {$APPTYPE CONSOLE}) in the scratch ' +
-    'root (Temp\Aefos\<Name>). No form is created.', 'console'));
+    'Creates a new console application in the scratch root (Temp\Aefos\<Name>). ' +
+    'Optional Language: "delphi" (default, .dpr) or "cpp" (.cbproj). No form ' +
+    'is created.', 'console'));
   AServer.RegisterTool(_BuildCreateProjectTyped('CreateProjectPackage',
     'Create new package (BPL)',
     'Creates a new Delphi package (.dpk, requires rtl) in the scratch root ' +
-    '(Temp\Aefos\<Name>). No form is created.', 'package'));
+    '(Temp\Aefos\<Name>). Optional Language: "delphi" (default) or "cpp" ' +
+    '(returns cpp-not-supported-yet). No form is created.', 'package'));
   AServer.RegisterTool(_BuildCreateProjectTyped('CreateProjectLibrary',
     'Create new library (DLL)',
     'Creates a new library/DLL (.dpr, library) in the scratch root ' +
-    '(Temp\Aefos\<Name>). No form is created.', 'library'));
+    '(Temp\Aefos\<Name>). Optional Language: "delphi" (default) or "cpp" ' +
+    '(returns cpp-not-supported-yet). No form is created.', 'library'));
   AServer.RegisterTool(_BuildCreateProjectTyped('CreateProjectDUnitX',
     'Create new DUnitX test project',
     'Creates a new DUnitX test project (console test runner) in the scratch ' +
-    'root (Temp\Aefos\<Name>). No form is created.', 'dunitx'));
+    'root (Temp\Aefos\<Name>). Optional Language: "delphi" (default) or "cpp" ' +
+    '(returns cpp-not-supported-yet). No form is created.', 'dunitx'));
   AServer.RegisterTool(_BuildCloseAllProjects);
 end;
 
@@ -659,7 +695,8 @@ begin
   Result := TMCPToolDescriptor.Create(
     'GetUnitUses',
     'Get unit uses',
-    'Returns the uses clause (interface and implementation) of a unit',
+    'Returns the uses clause (interface and implementation) of a unit. ' +
+    'On C++ units, returns #include names from .cpp (or .h when asked by .h) without <> or "".',
     _OneStringParamSchema('UnitName',
       'Unit name whose uses clause is read.'),
     _UsesResultSchema,
@@ -716,9 +753,11 @@ begin
   Result := TMCPToolDescriptor.Create(
     'AddUnitToProject',
     'Add unit to project',
-    'Adds an existing unit to the project',
+    'Adds an existing unit (Delphi .pas or C++ .cpp; the companion .h is ' +
+    'attached by the IDE) to the active project. Rejects .cpp in a .dproj ' +
+    'with cpp-needs-cbproj.',
     _OneStringParamSchema('FilePath',
-      'Absolute path to an existing .pas file.'),
+      'Absolute path to an existing .pas or .cpp file.'),
     _BoolResultSchema,
     function(const AParams: TJSONObject;
       const AContext: IMCPToolContext): TMCPToolResult
@@ -736,9 +775,10 @@ begin
   Result := TMCPToolDescriptor.Create(
     'RemoveUnitFromProject',
     'Remove unit from project',
-    'Removes a unit from the project (without deleting the file)',
+    'Removes a unit (Delphi .pas or C++ .cpp) from the active project ' +
+    '(without deleting the file).',
     _OneStringParamSchema('UnitName',
-      'Unit name to remove from the .dproj.'),
+      'Unit name to remove from the project.'),
     _BoolResultSchema,
     function(const AParams: TJSONObject;
       const AContext: IMCPToolContext): TMCPToolResult
@@ -755,12 +795,13 @@ begin
   Result := TMCPToolDescriptor.Create(
     'CreateNewUnit',
     'Create new unit',
-    'Creates a new .pas unit and adds it to the active project. Use it to add ' +
+    'Creates a new unit (Delphi .pas or C++ .cpp/.h according to the active ' +
+    'project) and adds it to the active project. Use it to add ' +
     'a form to an already-open app. With WithForm=true: auto-detects the ' +
-    'framework (VCL or FMX), generates the correct templates (.pas + .dfm) on ' +
-    'disk and leaves the new form open in Design mode. ' +
-    'For FMX: the .pas uses FMX.Forms/FMX.Controls and the .dfm uses ' +
-    'FormFactor; when laying out controls use Position.X/Position.Y ' +
+    'framework (VCL or FMX), generates the correct templates (.pas/.cpp+.h + ' +
+    '.dfm/.fmx) on disk and leaves the new form open in Design mode. ' +
+    'For FMX: Delphi uses FMX.Forms/FMX.Controls, C++ uses <FMX.Forms.hpp>/<fmx.h>, ' +
+    'and the .fmx uses FormFactor; when laying out controls use Position.X/Position.Y ' +
     '(not Left/Top). ' +
     sLineBreak +
     'RESULTING STATE (WithForm): new form active in Design mode. From there, ' +
@@ -769,7 +810,7 @@ begin
     'text, F12 = Design<->Code), SetEditorFullContent (injects into the buffer ' +
     'of the current mode), SaveActiveFile (persists to disk).',
     _CreateNewUnitInputSchema,
-    _PathResultSchema,
+    _CreateNewUnitResultSchema,
     function(const AParams: TJSONObject;
       const AContext: IMCPToolContext): TMCPToolResult
     begin
@@ -785,7 +826,8 @@ begin
   Result := TMCPToolDescriptor.Create(
     'AddToUses',
     'Add to uses clause',
-    'Adds a unit to the uses clause',
+    'Adds a unit to the uses clause. ' +
+    'On C++ units, inserts #include into .h (interface) or .cpp (implementation, default when Section is empty) after hdrstop/inside the include guard.',
     _AddToUsesInputSchema,
     _AppliedSchema,
     function(const AParams: TJSONObject;
@@ -804,7 +846,8 @@ begin
   Result := TMCPToolDescriptor.Create(
     'RemoveFromUses',
     'Remove from uses clause',
-    'Removes a unit from the uses clause',
+    'Removes a unit from the uses clause. ' +
+    'On C++ units, removes the matching #include line while refusing required headers (unit .h, <vcl.h>, <fmx.h>).',
     _RemoveFromUsesInputSchema,
     _AppliedSchema,
     function(const AParams: TJSONObject;
@@ -941,12 +984,24 @@ function TMCPUnitsToolsRegistrar._HandleAddUnitToProject(
   const AContext: IMCPToolContext): TMCPToolResult;
 var
   LFilePath: string;
+  LProjInfo: TMCPActiveProjectInfo;
   LDecision: TMCPConsentDecision;
   LApplied: Boolean;
 begin
   LFilePath := _ReadString(AParams, 'FilePath');
   if not TFile.Exists(LFilePath) then
     _DenyWithStructuredDetail('AddUnitToProject', LFilePath, 'file-not-found');
+  if SameText(ExtractFileExt(LFilePath), '.cpp') then
+  begin
+    LProjInfo := Default(TMCPActiveProjectInfo);
+    AContext.MarshalToMainThread(
+      procedure
+      begin
+        LProjInfo := FFacade.GetActiveProject;
+      end);
+    if LProjInfo.Available and not SameText(LProjInfo.Language, 'cpp') then
+      _DenyWithStructuredDetail('AddUnitToProject', LFilePath, 'cpp-needs-cbproj');
+  end;
   LDecision := _RequestGate(AContext, 'AddUnitToProject',
     'Add unit to the active project:', LFilePath);
   if LDecision = cdDenied then
@@ -1010,24 +1065,44 @@ function TMCPUnitsToolsRegistrar._HandleCreateNewUnit(
   const AParams: TJSONObject;
   const AContext: IMCPToolContext): TMCPToolResult;
 var
-  LUnitName, LProjectPath, LPath: string;
+  LUnitName, LPath, LFormExt, LCandidate: string;
+  LProjInfo: TMCPActiveProjectInfo;
   LWithForm, LApplied: Boolean;
   LDecision: TMCPConsentDecision;
+  LCandidates: TArray<string>;
+  LObj: TJSONObject;
+  LFilesArr: TJSONArray;
+  LHeaderPath, LDesignPath: string;
 begin
   LUnitName := _ReadString(AParams, 'UnitName');
   LWithForm := _ReadBoolean(AParams, 'WithForm');
-  LProjectPath := '';
+  LProjInfo := Default(TMCPActiveProjectInfo);
   AContext.MarshalToMainThread(
     procedure
     begin
-      LProjectPath := FFacade.GetProjectPath;
+      LProjInfo := FFacade.GetActiveProject;
     end);
-  if LProjectPath = '' then
+  if (not LProjInfo.Available) or (LProjInfo.Path = '') then
     _DenyWithStructuredDetail('CreateNewUnit', LUnitName, 'no-output-dir');
-  // Collision pre-check (ADR-129).
-  LPath := TPath.Combine(LProjectPath, LUnitName + '.pas');
-  if TFile.Exists(LPath) then
-    _DenyWithStructuredDetail('CreateNewUnit', LUnitName, 'name-collision');
+  // Collision pre-check (ADR-129) — check the full language-appropriate file set.
+  if SameText(LProjInfo.Framework, 'fmx') then
+    LFormExt := '.fmx'
+  else
+    LFormExt := '.dfm';
+  if SameText(LProjInfo.Language, 'cpp') then
+  begin
+    LCandidates := [
+      TPath.Combine(LProjInfo.Path, LUnitName + '.cpp'),
+      TPath.Combine(LProjInfo.Path, LUnitName + '.h')
+    ];
+  end
+  else
+    LCandidates := [TPath.Combine(LProjInfo.Path, LUnitName + '.pas')];
+  if LWithForm then
+    LCandidates := LCandidates + [TPath.Combine(LProjInfo.Path, LUnitName + LFormExt)];
+  for LCandidate in LCandidates do
+    if TFile.Exists(LCandidate) then
+      _DenyWithStructuredDetail('CreateNewUnit', LUnitName, 'name-collision');
   LDecision := _RequestGate(AContext, 'CreateNewUnit',
     'Create new unit in the active project:', LUnitName);
   if LDecision = cdDenied then
@@ -1046,10 +1121,31 @@ begin
     _AuditApplied('CreateNewUnit', LUnitName, LDecision, True)
   else
     _AuditFailed('CreateNewUnit', LUnitName, LDecision);
-  if LApplied then
-    Result := _PathResult(LPath)
-  else
-    Result := _PathResult('');
+  if not LApplied then
+    Exit(_PathResult(''));
+  LObj := TJSONObject.Create;
+  try
+    LObj.AddPair('path', LPath);
+    LObj.AddPair('applied', TJSONBool.Create(True));
+    LFilesArr := TJSONArray.Create;
+    LFilesArr.Add(LPath);
+    if SameText(ExtractFileExt(LPath), '.cpp') then
+    begin
+      LHeaderPath := ChangeFileExt(LPath, '.h');
+      if TFile.Exists(LHeaderPath) then
+        LFilesArr.Add(LHeaderPath);
+    end;
+    if LWithForm then
+    begin
+      LDesignPath := ChangeFileExt(LPath, LFormExt);
+      if TFile.Exists(LDesignPath) then
+        LFilesArr.Add(LDesignPath);
+    end;
+    LObj.AddPair('files', LFilesArr);
+    Result := TMCPToolResult.Text(LObj.ToJSON);
+  finally
+    LObj.Free;
+  end;
 end;
 
 function TMCPUnitsToolsRegistrar._HandleAddToUses(
@@ -1100,9 +1196,10 @@ function TMCPUnitsToolsRegistrar._HandleRemoveFromUses(
   const AParams: TJSONObject;
   const AContext: IMCPToolContext): TMCPToolResult;
 var
-  LTarget, LUnitToRemove, LPath, LArgs: string;
+  LTarget, LUnitToRemove, LPath, LArgs, LReason: string;
   LDecision: TMCPConsentDecision;
   LApplied, LChanged: Boolean;
+  LUsesEx: IMCPUsesWriteEx;
 begin
   LTarget := _ReadString(AParams, 'TargetUnit');
   LUnitToRemove := _ReadString(AParams, 'UnitToRemove');
@@ -1125,15 +1222,21 @@ begin
   end;
   LApplied := False;
   LChanged := False;
+  LReason := '';
   AContext.MarshalToMainThread(
     procedure
     begin
-      LApplied := FFacade.RemoveFromUses(LTarget, LUnitToRemove, LChanged);
+      if Supports(FFacade, IMCPUsesWriteEx, LUsesEx) then
+        LApplied := LUsesEx.RemoveFromUsesEx(LTarget, LUnitToRemove, LChanged, LReason)
+      else
+        LApplied := FFacade.RemoveFromUses(LTarget, LUnitToRemove, LChanged);
     end);
   if LApplied then
     _AuditApplied('RemoveFromUses', LArgs, LDecision, LChanged)
   else
     _AuditFailed('RemoveFromUses', LArgs, LDecision);
+  if (not LApplied) and (LReason <> '') then
+    _DenyWithStructuredDetail('RemoveFromUses', LUnitToRemove, LReason);
   Result := _BoolResult(LApplied, LChanged, True);
 end;
 
@@ -1157,20 +1260,27 @@ function TMCPUnitsToolsRegistrar._HandleCreateProjectKind(
   const AParams: TJSONObject;
   const AContext: IMCPToolContext): TMCPToolResult;
 var
-  LName, LDirectory, LDProjPath, LReason, LArgs: string;
+  LName, LDirectory, LLanguage, LDProjPath, LReason, LArgs: string;
   LVal: TJSONValue;
   LApplied: Boolean;
   LDecision: TMCPConsentDecision;
 begin
   LName      := _ReadString(AParams, 'Name');
   LDirectory := '';
+  LLanguage  := '';
   if Assigned(AParams) then
   begin
     LVal := AParams.GetValue('Directory');
     if Assigned(LVal) then
       LDirectory := LVal.Value;
+    LVal := AParams.GetValue('Language');
+    if Assigned(LVal) then
+      LLanguage := LVal.Value;
   end;
-  LArgs := Format('%s (%s)', [LName, AKind]);
+  if LLanguage <> '' then
+    LArgs := Format('%s (%s, %s)', [LName, AKind, LLanguage])
+  else
+    LArgs := Format('%s (%s)', [LName, AKind]);
   LDecision := _RequestGate(AContext, AToolName, 'Create new project:', LArgs);
   if LDecision = cdDenied then
   begin
@@ -1184,22 +1294,26 @@ begin
     procedure
     begin
       LApplied := FFacade.CreateNewProject(LName, AKind, LDirectory,
-        LDProjPath, LReason);
+        LDProjPath, LReason, LLanguage);
     end);
   if LApplied then
     _AuditApplied(AToolName, LArgs, LDecision, True)
   else
     _AuditFailed(AToolName, LArgs, LDecision);
-  // A name collision (project already on disk) is a distinct, recoverable
-  // condition — surface it as a clear structured error with the colliding path
-  // instead of an opaque applied:false the agent cannot tell from a real
-  // failure. data.detail is inlined in the message (the server forwards it
-  // verbatim), mirroring _DenyWithStructuredDetail.
-  if (not LApplied) and SameText(LReason, 'project-already-exists') then
-    raise EMCPInvalidParams.Create(Format(
-      '%s: project "%s" already exists; '
-      + 'data.detail={"reason":"project-already-exists","existing":"%s"}',
-      [AToolName, LName, LDProjPath]));
+  // Surface structured reason codes as EMCPInvalidParams with data.detail so
+  // the agent can distinguish recoverable/explicit refusals from opaque failure.
+  if (not LApplied) and (LReason <> '') then
+  begin
+    if SameText(LReason, 'project-already-exists') then
+      raise EMCPInvalidParams.Create(Format(
+        '%s: project "%s" already exists; '
+        + 'data.detail={"reason":"project-already-exists","existing":"%s"}',
+        [AToolName, LName, LDProjPath]))
+    else
+      raise EMCPInvalidParams.Create(Format(
+        '%s: %s; data.detail={"reason":"%s"}',
+        [AToolName, LReason, LReason]));
+  end;
   Result := _PathResult(LDProjPath);
 end;
 

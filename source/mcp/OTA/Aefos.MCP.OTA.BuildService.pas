@@ -6,17 +6,15 @@ unit Aefos.MCP.OTA.BuildService;
 
   Owns StartBuild, QueryBuildResult, CancelBuild, GetCompilerMessages and
   CleanProject, plus the build-only _ReadStructureViewErrors fallback. Crucially it
-  also OWNS the build STATE (FBuildState / FBuildErrorLog) the facade used to hold:
-  StartBuild captures the synchronous msbuild outcome into these fields and
-  QueryBuildResult / GetCompilerMessages read them back. No other domain touches
-  that state, so the service is self-contained — no IFacadeContext needed.
+  also OWNS the build STATE (FBuildState / FBuildErrorLog / FJob) the facade used
+  to hold: StartBuild launches an asynchronous msbuild job off the main thread and
+  returns immediately; QueryBuildResult / GetCompilerMessages read the thread-safe
+  job state back without blocking the IDE. No other domain touches that state, so
+  the service is self-contained — no IFacadeContext needed.
 
-  Bodies moved VERBATIM from the facade (only the class qualifier changes), so
-  behaviour is identical. The facade keeps its frozen IMCPWorkspaceFacade methods
-  and delegates each to a refcounted FBuild field constructed once. Shared work
-  comes from already-separate units: TryProject / TryModuleServices / TryBuffer
-  / IsModuleModified (FacadeShared), NormalizeBuildMode (BuildRunPolicy) and
-  TProcessRunner.Run (Aefos.Tools.Process).
+  Shared work comes from already-separate units: TryProject / TryModuleServices /
+  TryBuffer / IsModuleModified (FacadeShared), NormalizeBuildMode (BuildRunPolicy),
+  and TMCPBuildJob (Aefos.MCP.OTA.BuildJob).
 }
 
 interface
@@ -42,28 +40,36 @@ implementation
 uses
   System.SysUtils,
   System.Classes,
+  System.SyncObjs,
   System.IOUtils,
+  System.Win.Registry,
   System.Generics.Collections,
   System.RegularExpressions,
+  Winapi.Windows,
   ToolsAPI,
   StructureViewAPI,
-  Aefos.Tools.Process,
+  Aefos.MCP.SourceLanguage,
   Aefos.MCP.BuildDiagnostics,
   Aefos.MCP.OTA.FacadeShared,
-  Aefos.MCP.OTA.BuildRunPolicy;
+  Aefos.MCP.OTA.BuildRunPolicy,
+  Aefos.MCP.OTA.BuildJob,
+  Aefos.MCP.OTA.CppBuildEnvironment;
 
 type
   TMCPBuildService = class(TInterfacedObject, IMCPBuildService)
   private
-    // Captured outcome of the last StartBuild (ESP-091, S2). The msbuild build is
-    // synchronous, so StartBuild stores the real compiler result here and the
-    // subsequent QueryBuildResult poll returns it (no faked success, R6).
+    FLock: TCriticalSection;
+    FJob: TMCPBuildJob;
+    // Outcome of the last StartBuild (ESP-091, S2), updated from FJob under FLock.
     FBuildState: TMCPBuildState;
     // Deterministic path of the last build's diagnostics log written by StartBuild
     // (msbuild file logger). GetCompilerMessages re-reads + parses it on demand.
     FBuildErrorLog: string;
+    FLastError: string;
+    procedure _SyncFromJobLocked;
   public
     constructor Create;
+    destructor Destroy; override;
     function StartBuild(const AMode: string; out AError: string): Boolean;
     function QueryBuildResult: TMCPBuildState;
     function CancelBuild: Boolean;
@@ -144,35 +150,127 @@ end;
 constructor TMCPBuildService.Create;
 begin
   inherited Create;
+  FLock := TCriticalSection.Create;
   // No build started yet — QueryBuildResult reports cancelled until StartBuild
-  // captures a real compiler outcome (ESP-091, S2).
+  // launches a real compiler job (ESP-091, S2).
   FBuildState := bsCancelled;
+end;
+
+destructor TMCPBuildService.Destroy;
+var
+  LJob: TMCPBuildJob;
+begin
+  FLock.Enter;
+  try
+    LJob := FJob;
+    FJob := nil;
+  finally
+    FLock.Leave;
+  end;
+  // Cancel and join the background build thread before the BPL unmaps.
+  LJob.Free;
+  FLock.Free;
+  inherited;
+end;
+
+procedure TMCPBuildService._SyncFromJobLocked;
+var
+  LRunning: Boolean;
+  LState: TMCPBuildState;
+  LError, LLog: string;
+begin
+  if not Assigned(FJob) then
+    Exit;
+  FJob.Snapshot(LRunning, LState, LError, LLog);
+  FBuildState := LState;
+  FBuildErrorLog := LLog;
+  FLastError := LError;
+end;
+
+function _ReadCppIdePathsFromRegistry(const ABaseRegKey,
+  APlatform: string): TCppIdePaths;
+var
+  LReg: TRegistry;
+  LKey: string;
+begin
+  Result := Default(TCppIdePaths);
+  if (Trim(ABaseRegKey) = '') or (Trim(APlatform) = '') then
+    Exit;
+  LKey := ExcludeTrailingPathDelimiter(ABaseRegKey);
+  if (LKey <> '') and (LKey[1] = '\') then
+    Delete(LKey, 1, 1);
+  LKey := LKey + '\C++\Paths\' + Trim(APlatform);
+  LReg := TRegistry.Create(KEY_READ);
+  try
+    LReg.RootKey := HKEY_CURRENT_USER;
+    if not LReg.OpenKeyReadOnly(LKey) then
+      Exit;
+    if LReg.ValueExists('IncludePath') then
+      Result.IncludePath := LReg.ReadString('IncludePath');
+    if LReg.ValueExists('LibraryPath') then
+      Result.LibraryPath := LReg.ReadString('LibraryPath');
+    if LReg.ValueExists('IncludePath_Clang32') then
+      Result.Clang32IncludePath := LReg.ReadString('IncludePath_Clang32');
+    if LReg.ValueExists('LibraryPath_Clang32') then
+      Result.Clang32LibraryPath := LReg.ReadString('LibraryPath_Clang32');
+  finally
+    LReg.Free;
+  end;
 end;
 
 function TMCPBuildService.StartBuild(const AMode: string;
   out AError: string): Boolean;
 const
-  CBuildTimeoutMs = 300000; // 5 min hard cap (child is killed past this)
+  CBuildTimeoutMs = 300000; // 5 min hard cap (child tree is killed past this)
 var
-  LFullBuild: Boolean;
+  LFullBuild, LIsCpp: Boolean;
   LReason, LDProj, LConfig, LPlatform, LRoot, LLog, LComSpec, LArgs,
-    LTarget, LDir: string;
-  LProc: TToolProcessResult;
+    LTarget, LDir, LBaseRegKey, LFramework, LCommonDir: string;
+  LCppPaths: TCppIdePaths;
+  LExtraEnv: TArray<TPair<string, string>>;
+  LJobParams: TMCPBuildJobParams;
+  LOldJob: TMCPBuildJob;
 begin
-  FBuildErrorLog := '';
+  LOldJob := nil;
+  FLock.Enter;
+  try
+    _SyncFromJobLocked;
+    if Assigned(FJob) and FJob.IsRunning then
+    begin
+      AError := 'build-in-progress';
+      Exit(False);
+    end;
+    LOldJob := FJob;
+    FJob := nil;
+    FBuildErrorLog := '';
+    FLastError := '';
+  finally
+    FLock.Leave;
+  end;
+  LOldJob.Free;
+
   if not TBuildRunPolicy.NormalizeBuildMode(AMode, LFullBuild, LReason) then
   begin
-    FBuildState := bsFailed;
-    AError      := LReason;
+    FLock.Enter;
+    try
+      FBuildState := bsFailed;
+    finally
+      FLock.Leave;
+    end;
+    AError := LReason;
     Exit(False);
   end;
+  // We intentionally spawn msbuild off the main thread instead of calling
+  // IOTAProjectBuilder.BuildProject: OTA's BuildProject runs synchronously on the
+  // IDE main thread (freezing the IDE and chat for the entire compile) and
+  // gives no way to read back compiler diagnostics from IOTAMessageServices.
   // Flush unsaved editor buffers, then resolve the .dproj path, active
   // config/platform and the IDE root — all on the main thread (OTA, BR7).
   // msbuild compiles DISK state, so without the save it would build the stale
-  // on-disk source and miss the agent's just-made edits (the old in-IDE
-  // IOTAProjectBuilder compiled the in-memory buffers). Sentinel-degrade on any
-  // failure (BR3).
+  // on-disk source and miss the agent's just-made edits. Sentinel-degrade on
+  // any failure (BR3).
   LDProj := ''; LConfig := ''; LPlatform := ''; LRoot := '';
+  LIsCpp := False; LBaseRegKey := ''; LFramework := '';
   try
     TThread.Synchronize(nil, procedure
     var
@@ -191,26 +289,41 @@ begin
         end;
       if TFacadeShared.TryProject(LProject) then
       begin
-        LDProj    := LProject.FileName;
-        LConfig   := LProject.CurrentConfiguration;
-        LPlatform := LProject.CurrentPlatform;
+        LDProj     := LProject.FileName;
+        LConfig    := LProject.CurrentConfiguration;
+        LPlatform  := LProject.CurrentPlatform;
+        LIsCpp     := TFacadeShared.ProjectLanguage(LProject) = slCpp;
+        LFramework := TFacadeShared.ProjectFramework(LProject);
       end;
       if Supports(BorlandIDEServices, IOTAServices, LServices) then
-        LRoot := LServices.GetRootDirectory;
+      begin
+        LRoot       := LServices.GetRootDirectory;
+        LBaseRegKey := LServices.GetBaseRegistryKey;
+      end;
     end);
   except
     LDProj := '';
   end;
   if (LDProj = '') or not TFile.Exists(LDProj) then
   begin
-    FBuildState := bsFailed;
-    AError      := 'no-active-project';
+    FLock.Enter;
+    try
+      FBuildState := bsFailed;
+    finally
+      FLock.Leave;
+    end;
+    AError := 'no-active-project';
     Exit(False);
   end;
   if LRoot = '' then
   begin
-    FBuildState := bsFailed;
-    AError      := 'no-ide-root';
+    FLock.Enter;
+    try
+      FBuildState := bsFailed;
+    finally
+      FLock.Leave;
+    end;
+    AError := 'no-ide-root';
     Exit(False);
   end;
   if LConfig = '' then LConfig := 'Debug';
@@ -229,43 +342,61 @@ begin
     '/flp:LogFile="%s";Verbosity=normal"',
     [LRoot, LDProj, LTarget, LConfig, LPlatform, LLog]);
 
-  LProc := TProcessRunner.Run(LComSpec, LArgs, '', LDir, CBuildTimeoutMs);
+  LExtraEnv := nil;
+  if LIsCpp then
+  begin
+    LCppPaths := _ReadCppIdePathsFromRegistry(LBaseRegKey, LPlatform);
+    LCommonDir := GetEnvironmentVariable('BDSCOMMONDIR');
+    LExtraEnv := BuildCppEnvironment(LPlatform, LConfig, LRoot, LCommonDir,
+      LFramework, LCppPaths);
+  end;
 
-  if LProc.Outcome = poSpawnError then
-  begin
-    FBuildState := bsFailed;
-    AError      := 'build-spawn-error';
-    Exit(False);
+  LJobParams := Default(TMCPBuildJobParams);
+  LJobParams.ComSpec   := LComSpec;
+  LJobParams.Args      := LArgs;
+  LJobParams.WorkDir   := LDir;
+  LJobParams.ExtraEnv  := LExtraEnv;
+  LJobParams.LogPath   := LLog;
+  LJobParams.TimeoutMs := CBuildTimeoutMs;
+
+  FLock.Enter;
+  try
+    FBuildState    := bsRunning;
+    FBuildErrorLog := LLog;
+    FLastError     := '';
+    FJob           := TMCPBuildJob.Create(LJobParams);
+  finally
+    FLock.Leave;
   end;
-  // The log exists from here on (even on failure) for GetCompilerMessages.
-  FBuildErrorLog := LLog;
-  if LProc.Outcome = poTimedOut then
-  begin
-    FBuildState := bsFailed;
-    AError      := 'build-timeout';
-    Exit(False);
-  end;
-  if LProc.ExitCode = 0 then
-    FBuildState := bsSucceeded
-  else
-    FBuildState := bsFailed;
   AError := '';
   Result := True;
 end;
 
 function TMCPBuildService.QueryBuildResult: TMCPBuildState;
 begin
-  // The OTA build is synchronous (StartBuild blocks until the compiler returns),
-  // so the captured outcome is already final by the first poll.
-  Result := FBuildState;
+  FLock.Enter;
+  try
+    _SyncFromJobLocked;
+    Result := FBuildState;
+  finally
+    FLock.Leave;
+  end;
 end;
 
 function TMCPBuildService.CancelBuild: Boolean;
 begin
-  // The OTA BuildProject path is synchronous — StartBuild does not return until
-  // the compiler has finished — so there is never an in-flight build to abort by
-  // the time a cancel could be issued. Honest no-op (never a faked success).
-  Result := False;
+  FLock.Enter;
+  try
+    if Assigned(FJob) and FJob.IsRunning then
+    begin
+      FJob.Cancel;
+      Result := True;
+    end
+    else
+      Result := False;
+  finally
+    FLock.Leave;
+  end;
 end;
 
 // Parse the diagnostics log written by the last StartBuild (msbuild file logger).
@@ -278,10 +409,31 @@ end;
 // Aefos.MCP.BuildDiagnostics.
 function TMCPBuildService.GetCompilerMessages: TArray<TMCPCompilerMessage>;
 var
-  LLog, LText, LDir: string;
+  LLog, LText, LDir, LError: string;
+  LState: TMCPBuildState;
+  LMsg: TMCPCompilerMessage;
 begin
   Result := [];
-  LLog := FBuildErrorLog;
+  FLock.Enter;
+  try
+    _SyncFromJobLocked;
+    LLog   := FBuildErrorLog;
+    LState := FBuildState;
+    LError := FLastError;
+  finally
+    FLock.Leave;
+  end;
+
+  if (LState = bsFailed) and
+     ((LError = 'build-spawn-error') or (LError = 'build-timeout')) then
+  begin
+    LMsg := Default(TMCPCompilerMessage);
+    LMsg.Severity := csError;
+    LMsg.Text := LError;
+    Result := [LMsg];
+    Exit;
+  end;
+
   // No build log yet (never built this session, or it was cleared) -> fall back to
   // the live, build-free Structure-view Error Insight read for the active unit.
   // After a build the log is authoritative (full project, incl. link/cross-unit
@@ -294,7 +446,7 @@ begin
     Exit;
   end;
   LDir := TPath.GetDirectoryName(LLog);
-  Result := ParseBuildDiagnostics(LText, LDir, FBuildState = bsFailed);
+  Result := ParseBuildDiagnostics(LText, LDir, LState = bsFailed);
 end;
 
 // Clean the scratch project's build output via IOTAProjectBuilder (ESP-091, S2 /
@@ -306,6 +458,8 @@ function TMCPBuildService.CleanProject: Boolean;
 var
   LOk: Boolean;
 begin
+  if QueryBuildResult = bsRunning then
+    Exit(False);
   LOk := False;
   // The clean compile mode is not offered by every ToolsAPI - 10 Seattle's has
   // no such member. Declared() asks the ToolsAPI in hand.

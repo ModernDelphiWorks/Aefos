@@ -28,6 +28,13 @@ type
 {$ENDIF}
 
 function LanguageOfFile(const APath: string): TSourceLanguage;
+function LanguageOfProject(const APersonality, AProjectFile: string): TSourceLanguage;
+function TryParseLanguageName(const AValue: string;
+  out ALang: TSourceLanguage): Boolean;
+function SourceLanguageToken(const ALang: TSourceLanguage): string;
+function NormalizeProjectFramework(const AFrameworkType: string): string;
+function ComposeProjectType(const AApplicationType, AFrameworkType,
+  APersonality: string): string;
 function IsExplicitSourceFile(const APath: string): Boolean;
 function SelectSourceEditorIndex(const ARequestedName: string;
   const AEditorFiles: TArray<string>): Integer;
@@ -65,6 +72,95 @@ begin
     Result := slCpp
   else
     Result := slUnknown;
+end;
+
+function LanguageOfProject(const APersonality, AProjectFile: string): TSourceLanguage;
+var
+  LPers, LExt: string;
+begin
+  LPers := LowerCase(Trim(APersonality));
+  if LPers <> '' then
+  begin
+    if (Pos('cplusplusbuilder', LPers) > 0) or (Pos('cbuilder', LPers) > 0) then
+      Exit(slCpp);
+    if Pos('delphi', LPers) > 0 then
+      Exit(slPascal);
+  end;
+  LExt := LowerCase(ExtractFileExt(Trim(AProjectFile)));
+  if LExt = '.cbproj' then
+    Result := slCpp
+  else if (LExt = '.dproj') or (LExt = '.dpr') or (LExt = '.dpk') then
+    Result := slPascal
+  else
+    Result := slUnknown;
+end;
+
+function TryParseLanguageName(const AValue: string;
+  out ALang: TSourceLanguage): Boolean;
+var
+  LToken: string;
+begin
+  LToken := LowerCase(Trim(AValue));
+  if (LToken = '') or (LToken = 'delphi') then
+  begin
+    ALang := slPascal;
+    Result := True;
+  end
+  else if (LToken = 'cpp') or (LToken = 'c++') or (LToken = 'cppbuilder') then
+  begin
+    ALang := slCpp;
+    Result := True;
+  end
+  else
+  begin
+    ALang := slUnknown;
+    Result := False;
+  end;
+end;
+
+function SourceLanguageToken(const ALang: TSourceLanguage): string;
+begin
+  case ALang of
+    slCpp: Result := 'cpp';
+    slPascal: Result := 'delphi';
+  else
+    Result := 'delphi';
+  end;
+end;
+
+function NormalizeProjectFramework(const AFrameworkType: string): string;
+var
+  LFw: string;
+begin
+  LFw := LowerCase(Trim(AFrameworkType));
+  if LFw = 'vcl' then
+    Result := 'vcl'
+  else if LFw = 'fmx' then
+    Result := 'fmx'
+  else
+    Result := 'none';
+end;
+
+function ComposeProjectType(const AApplicationType, AFrameworkType,
+  APersonality: string): string;
+var
+  LApp, LFw: string;
+begin
+  LApp := Trim(AApplicationType);
+  LFw := NormalizeProjectFramework(AFrameworkType);
+  if SameText(LApp, 'Application') then
+  begin
+    if LFw = 'vcl' then
+      Result := 'VCL Application'
+    else if LFw = 'fmx' then
+      Result := 'FMX Application'
+    else
+      Result := 'Application';
+  end
+  else if LApp <> '' then
+    Result := LApp
+  else
+    Result := Trim(APersonality);
 end;
 
 function IsExplicitSourceFile(const APath: string): Boolean;

@@ -203,7 +203,7 @@ type
     function AddUnitToProject(const AFilePath: string): Boolean;
     function RemoveUnitFromProject(const AUnitName: string): Boolean;
     function CreateNewUnit(const AUnitName: string; AWithForm: Boolean; out AFilePath: string): Boolean;
-    function CreateNewProject(const AName, AProjectType, ADirectory: string; out ADProjPath: string; out AReason: string): Boolean;
+    function CreateNewProject(const AName, AProjectType, ADirectory: string; out ADProjPath: string; out AReason: string; const ALanguage: string = ''): Boolean;
     function CloseAllProjects: Boolean;
     function AddToUses(const ATargetUnit, AUnitToAdd, ASection: string; out AChanged: Boolean): Boolean;
     function RemoveFromUses(const ATargetUnit, AUnitToRemove: string; out AChanged: Boolean): Boolean;
@@ -315,6 +315,7 @@ uses
   IDEMsgIntf,          // IDEMessagesWindow / TExtToolView - the live message view
   Aefos.Compat.Json,
   Aefos.Compat.IO,             // TFile - the on-disk .lfm read for the desync guard
+  Aefos.MCP.SourceLanguage,    // TryParseLanguageName
   Aefos.MCP.FlowGuide,         // pure pas<->lfm desync guard (already FPC-swept)
   Aefos.Lazarus.EditSurgery,   // pure text surgery (Phase H write slice), semantics ported from ContentWritePolicy
   Aefos.Lazarus.LfmParser,     // Phase J - thin .lfm parser (design reads over the live form)
@@ -1363,7 +1364,8 @@ end;
 // so no dialog appears on the happy path.
 
 function TAefosLazWorkspaceFacade.CreateNewProject(const AName, AProjectType,
-  ADirectory: string; out ADProjPath: string; out AReason: string): Boolean;
+  ADirectory: string; out ADProjPath: string; out AReason: string;
+  const ALanguage: string): Boolean;
 const
   // LCL path domain is UTF-8 AnsiString; keep the segments AnsiString-typed so the
   // concatenations never trip an implicit UnicodeString<->AnsiString conversion
@@ -1374,6 +1376,7 @@ const
   LDefaultName: AnsiString = 'project';
   LProjectExt: AnsiString = '.lpi';
 var
+  LLang: TSourceLanguage;
   LDesc: TProjectDescriptor;
   LConsole: TAefosConsoleProjectDescriptor;
   LOwnsDesc: Boolean;
@@ -1383,6 +1386,16 @@ begin
   ADProjPath := '';
   AReason := '';
   Result := False;
+  if not TryParseLanguageName(ALanguage, LLang) then
+  begin
+    AReason := 'invalid-language';
+    Exit;
+  end;
+  if LLang <> slPascal then
+  begin
+    AReason := 'cpp-not-supported-yet';
+    Exit;
+  end;
   if LazarusIDE = nil then
   begin
     AReason := 'no-ide';

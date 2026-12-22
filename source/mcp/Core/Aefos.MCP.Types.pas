@@ -137,6 +137,15 @@ type
     function UndoEditorEx(out AChanged: Boolean; out AReason: string): Boolean;
   end;
 
+  // Extended uses-write seam on the facade (kept separate from frozen
+  // IMCPWorkspaceFacade): surfaces machine-actionable reasons such as
+  // 'required-include' on C++ RemoveFromUses refusals.
+  IMCPUsesWriteEx = interface
+    ['{A4D7E2B1-8C53-4F90-B123-6E8A9C4D5F02}']
+    function RemoveFromUsesEx(const ATargetUnit, AUnitToRemove: string;
+      out AChanged: Boolean; out AReason: string): Boolean;
+  end;
+
   // One replacement of a byte range in a source buffer.
   //
   // A RANGE, not an insertion. The first producer of these only ever inserts,
@@ -263,6 +272,7 @@ type
     ['{7C8D4A19-2F31-4E5D-B710-3F9E1B6C2A85}']
     procedure MarshalToMainThread(const AProc: TThreadProcedure);
     function BudgetBytes: Integer;
+    function IsStopping: Boolean;
   end;
 
 {$IFNDEF FPC}
@@ -361,6 +371,8 @@ type
     Name: string;
     Path: string;
     TargetPlatform: string;
+    Language: string;
+    Framework: string;
     Available: Boolean;
   end;
 
@@ -543,6 +555,7 @@ type
     Changed: Boolean;
     TouchedFiles: TArray<string>;
     Reason: string;
+    ExternalReferences: TArray<string>;
   end;
 
   IMCPWorkspaceFacade = interface
@@ -625,7 +638,8 @@ type
     function CreateNewUnit(const AUnitName: string; AWithForm: Boolean;
       out AFilePath: string): Boolean;
     function CreateNewProject(const AName, AProjectType, ADirectory: string;
-      out ADProjPath: string; out AReason: string): Boolean;
+      out ADProjPath: string; out AReason: string;
+      const ALanguage: string = ''): Boolean;
     function CloseAllProjects: Boolean;
     function AddToUses(const ATargetUnit, AUnitToAdd, ASection: string;
       out AChanged: Boolean): Boolean;

@@ -25,7 +25,8 @@ interface
 uses
   System.SysUtils,
   System.Classes,
-  ToolsAPI;
+  ToolsAPI,
+  Aefos.MCP.SourceLanguage;
 
 type
   // The shared OTA helper surface as a sealed static namespace (facade split,
@@ -43,6 +44,10 @@ type
 
     // IOTAModuleServices from BorlandIDEServices. False when unavailable.
     class function TryModuleServices(out AServices: IOTAModuleServices): Boolean; static;
+
+    // Single OTA source of truth for "Delphi or C++?" and "VCL or FMX?".
+    class function ProjectLanguage(const AProject: IOTAProject): TSourceLanguage; static;
+    class function ProjectFramework(const AProject: IOTAProject): string; static;
 
     // --- Tier 2: project options / .dproj / IDE library path ------------------
     // Reads the active project's .dproj XML text from disk (resolves the path on the
@@ -103,8 +108,12 @@ type
     // unit for buffer edits. False when no source editor is active.
     class function ActiveSourceEditor(out ASource: IOTASourceEditor): Boolean; static;
 
-    // True when any of the module's editor buffers has unsaved changes. Backs the
-    // soft-write save/close paths and the build pre-save.
+    // True when AEditor is a modified edit buffer or modified IOTAFormEditor.
+    // Deliberately does NOT check IOTAEditor.Modified on project/group modules.
+    class function IsEditorModified(const AEditor: IOTAEditor): Boolean; static;
+
+    // True when any of the module's editor buffers or form editors has unsaved
+    // changes. Backs the soft-write save/close paths and the build pre-save.
     class function IsModuleModified(const AModule: IOTAModule): Boolean; static;
 
     // Serializes AModule's live (possibly unsaved) design form to text DFM via the
@@ -123,15 +132,25 @@ type
       const AMaxSide: Integer = 0): Boolean; static;
 
     // --- Tier 4: unit resolution ----------------------------------------------
-    // Resolves a unit by bare name or path (retries with `.pas` for a bare name).
+    // Resolves a unit by bare name or path (retries with `.pas`/`.cpp` for a bare
+    // name), preferring the active project then current module on collisions.
     class function ResolveUnitModule(const AUnitNameOrPath: string;
-      out AModule: IOTAModule): Boolean; static;
+      out AModule: IOTAModule): Boolean; overload; static;
+    class function ResolveUnitModule(const AUnitNameOrPath: string;
+      out AModule: IOTAModule;
+      out AAmbiguous: TArray<string>): Boolean; overload; static;
 
     // The `.pas` paths of every module in the active project.
     class function EnumProjectUnitPaths: TArray<string>; static;
 
     // Finds the first source editor + its body text for a loaded module by path/name.
     class function FindSourceForPath(const APath: string;
+      out ASource: IOTASourceEditor; out ABody: string): Boolean; static;
+
+    // Write-path counterpart to FindSourceForPath: if an explicit C++ file exists
+    // on disk without an open editor yet, resolves its .cpp module, calls
+    // IOTAModule.ShowFileName to open it, and retries FindSourceForPath.
+    class function OpenSourceForWrite(const APath: string;
       out ASource: IOTASourceEditor; out ABody: string): Boolean; static;
 
     // Resolves a unit to its `.pas` path (OTA FindModule, then project-scan
@@ -179,7 +198,8 @@ uses
   Vcl.Forms,
   Vcl.Graphics,
   Vcl.Imaging.pngimage,
-  Aefos.MCP.SourceLanguage,
+  Aefos.Harness.View,
+  Aefos.MCP.OTA.ModulePickPolicy,
   Aefos.MCP.OTA.FmxFormCapture;
 
 class function TFacadeShared.TryProject(out AProject: IOTAProject): Boolean;
@@ -200,6 +220,48 @@ begin
   Result := False;
   if not Assigned(BorlandIDEServices) then Exit;
   Result := Supports(BorlandIDEServices, IOTAModuleServices, AServices);
+end;
+
+class function TFacadeShared.ProjectLanguage(const AProject: IOTAProject): TSourceLanguage;
+var
+  LPersonality, LFileName: string;
+begin
+  LPersonality := '';
+  LFileName := '';
+  if Assigned(AProject) then
+  begin
+    try
+      LPersonality := AProject.Personality;
+    except
+      LPersonality := '';
+    end;
+    try
+      LFileName := AProject.FileName;
+    except
+      LFileName := '';
+    end;
+    if SameText(LPersonality, sCBuilderPersonality) then
+      Exit(slCpp);
+    if SameText(LPersonality, sDelphiPersonality) then
+      Exit(slPascal);
+  end;
+  Result := LanguageOfProject(LPersonality, LFileName);
+end;
+
+class function TFacadeShared.ProjectFramework(const AProject: IOTAProject): string;
+var
+  LFw: string;
+begin
+  LFw := '';
+  if Assigned(AProject) then
+  begin
+    try
+      LFw := AProject.FrameworkType;
+    except
+      LFw := '';
+    end;
+  end;
+  Result := NormalizeProjectFramework(LFw);
 end;
 
 class function TFacadeShared.ReadActiveDProjXml: string;
@@ -448,30 +510,73 @@ end;
 class function TFacadeShared.ResolveUnitModule(const AUnitNameOrPath: string;
   out AModule: IOTAModule): Boolean;
 var
+  LAmbiguous: TArray<string>;
+begin
+  Result := ResolveUnitModule(AUnitNameOrPath, AModule, LAmbiguous);
+end;
+
+class function TFacadeShared.ResolveUnitModule(const AUnitNameOrPath: string;
+  out AModule: IOTAModule; out AAmbiguous: TArray<string>): Boolean;
+var
   LServices: IOTAModuleServices;
-  LCandidates: TArray<string>;
-  LI: Integer;
+  LOpenMods: TArray<IOTAModule>;
+  LOpenPaths, LActivePaths: TArray<string>;
+  LCurrentPath, LTarget: string;
+  LI, LCount, LPicked: Integer;
+  LMod: IOTAModule;
 begin
   AModule := nil;
+  SetLength(AAmbiguous, 0);
   Result := False;
-  if AUnitNameOrPath = '' then Exit;
+  if Trim(AUnitNameOrPath) = '' then Exit;
   if not TryModuleServices(LServices) then Exit;
-  AModule := LServices.FindModule(AUnitNameOrPath);
-  // Retry with `.pas` / `.cpp` only for bare unit names. Dotted names like
-  // "Aefos.MCP.AuditLog" have ExtractFileExt = ".AuditLog" (not ""),
-  // so check for path separators instead of relying on ExtractFileExt = ''.
-  if not Assigned(AModule)
-    and (Pos('\', AUnitNameOrPath) = 0) and (Pos('/', AUnitNameOrPath) = 0)
-    and not IsUnitSourceFile(AUnitNameOrPath) then
+
+  LCount := LServices.ModuleCount;
+  SetLength(LOpenMods, LCount);
+  SetLength(LOpenPaths, LCount);
+  for LI := 0 to LCount - 1 do
   begin
-    LCandidates := UnitSourceCandidates(AUnitNameOrPath);
-    for LI := 0 to High(LCandidates) do
-    begin
-      AModule := LServices.FindModule(LCandidates[LI]);
-      if Assigned(AModule) then
-        Break;
-    end;
+    LMod := LServices.Modules[LI];
+    LOpenMods[LI] := LMod;
+    if Assigned(LMod) then
+      LOpenPaths[LI] := LMod.FileName
+    else
+      LOpenPaths[LI] := '';
   end;
+
+  LActivePaths := EnumProjectUnitPaths;
+  LCurrentPath := '';
+  if Assigned(LServices.CurrentModule) then
+    LCurrentPath := LServices.CurrentModule.FileName;
+
+  LTarget := Trim(AUnitNameOrPath);
+  if PickModule(LTarget, LOpenPaths, LActivePaths, LCurrentPath, LPicked, AAmbiguous) then
+  begin
+    AModule := LOpenMods[LPicked];
+    Exit(Assigned(AModule));
+  end;
+  if Length(AAmbiguous) > 0 then
+    Exit(False);
+
+  // Explicit C++ header/companion path (e.g. C:\ProjA\MainForm.h): OTA modules
+  // are keyed by .cpp, so retry PickModule with .cpp while keeping full-path
+  // exactness.
+  if IsModulePathTarget(LTarget) and (LanguageOfFile(LTarget) = slCpp) then
+  begin
+    if PickModule(ChangeFileExt(LTarget, '.cpp'), LOpenPaths, LActivePaths,
+         LCurrentPath, LPicked, AAmbiguous) then
+    begin
+      AModule := LOpenMods[LPicked];
+      Exit(Assigned(AModule));
+    end;
+    Exit(False);
+  end;
+
+  // Non-path fallback to OTA FindModule (handles e.g. project files or modules
+  // whose FileName differs from module name).
+  if (not IsModulePathTarget(LTarget)) and
+     (ActiveProjectFileFor(LTarget, LActivePaths) = '') then
+    AModule := LServices.FindModule(LTarget);
   Result := Assigned(AModule);
 end;
 
@@ -536,6 +641,39 @@ begin
   end;
 end;
 
+class function TFacadeShared.OpenSourceForWrite(const APath: string;
+  out ASource: IOTASourceEditor; out ABody: string): Boolean;
+var
+  LModule: IOTAModule;
+  LCppPath, LCandidate: string;
+begin
+  Result := FindSourceForPath(APath, ASource, ABody);
+  if Result then
+    Exit;
+  if not IsExplicitSourceFile(APath) then
+    Exit;
+  if LanguageOfFile(APath) <> slCpp then
+    Exit;
+  LCandidate := APath;
+  if (Pos('\', LCandidate) = 0) and (Pos('/', LCandidate) = 0) then
+  begin
+    if ResolveUnitModule(APath, LModule) then
+      LCandidate := TPath.Combine(TPath.GetDirectoryName(LModule.FileName),
+        ExtractFileName(APath));
+  end;
+  if not TFile.Exists(LCandidate) then
+    Exit;
+  LCppPath := ChangeFileExt(LCandidate, '.cpp');
+  if not ResolveUnitModule(LCppPath, LModule) then
+    if not ResolveUnitModule(APath, LModule) then
+      Exit;
+  try
+    LModule.ShowFileName(LCandidate);
+  except
+  end;
+  Result := FindSourceForPath(APath, ASource, ABody);
+end;
+
 class function TFacadeShared.FindUnitPath(const AUnitNameOrPath: string): string;
 var
   LModule: IOTAModule;
@@ -580,17 +718,28 @@ begin
   end;
 end;
 
+class function TFacadeShared.IsEditorModified(const AEditor: IOTAEditor): Boolean;
+var
+  LBuffer: IOTAEditBuffer;
+  LFormEditor: IOTAFormEditor;
+begin
+  Result := False;
+  if not Assigned(AEditor) then Exit;
+  if Supports(AEditor, IOTAEditBuffer, LBuffer) then
+    Exit(LBuffer.IsModified);
+  if Supports(AEditor, IOTAFormEditor, LFormEditor) then
+    Exit(AEditor.Modified);
+end;
+
 class function TFacadeShared.IsModuleModified(const AModule: IOTAModule): Boolean;
 var
   LIdx: Integer;
-  LBuffer: IOTAEditBuffer;
 begin
   Result := False;
   if not Assigned(AModule) then Exit;
   for LIdx := 0 to AModule.GetModuleFileCount - 1 do
-    if Supports(AModule.GetModuleFileEditor(LIdx), IOTAEditBuffer, LBuffer) then
-      if LBuffer.IsModified then
-        Exit(True);
+    if IsEditorModified(AModule.GetModuleFileEditor(LIdx)) then
+      Exit(True);
 end;
 
 class function TFacadeShared.TryModuleLiveDfmText(const AModule: IOTAModule;
@@ -646,14 +795,13 @@ function _ModuleHasUnsavedSibling(const AModule: IOTAModule;
 var
   LIdx: Integer;
   LEditor: IOTAEditor;
-  LBuffer: IOTAEditBuffer;
 begin
   Result := False;
   if not Assigned(AModule) then Exit;
   for LIdx := 0 to AModule.GetModuleFileCount - 1 do
   begin
     LEditor := AModule.GetModuleFileEditor(LIdx);
-    if Supports(LEditor, IOTAEditBuffer, LBuffer) and LBuffer.IsModified
+    if TFacadeShared.IsEditorModified(LEditor)
       and not SameText(LEditor.FileName, AWrittenPath) then
       Exit(True);
   end;
@@ -825,5 +973,17 @@ begin
     end;
   end;
 end;
+
+initialization
+  THarnessView.SetModuleResolver(
+    function(const AUnitNameOrPath: string; out AModule: IOTAModule;
+      out AAmbiguous: TArray<string>): Boolean
+    begin
+      Result := TFacadeShared.ResolveUnitModule(AUnitNameOrPath, AModule,
+        AAmbiguous);
+    end);
+
+finalization
+  THarnessView.SetModuleResolver(nil);
 
 end.

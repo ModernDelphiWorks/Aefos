@@ -54,7 +54,7 @@ uses
 
 type
   TMCPWorkspaceFacade = class(TInterfacedObject, IMCPWorkspaceFacade, IMCPFlowState,
-    IMCPFormCapture, IMCPUndoEditorEx)
+    IMCPFormCapture, IMCPUndoEditorEx, IMCPUsesWriteEx)
   private
     // Cross-cutting audit log: the facade still owns it (writes nav/edit lines
     // from several domains) and injects it into the consent service.
@@ -158,12 +158,15 @@ type
     function CreateNewUnit(const AUnitName: string; AWithForm: Boolean;
       out AFilePath: string): Boolean;
     function CreateNewProject(const AName, AProjectType, ADirectory: string;
-      out ADProjPath: string; out AReason: string): Boolean;
+      out ADProjPath: string; out AReason: string;
+      const ALanguage: string = ''): Boolean;
     function CloseAllProjects: Boolean;
     function AddToUses(const ATargetUnit, AUnitToAdd, ASection: string;
       out AChanged: Boolean): Boolean;
     function RemoveFromUses(const ATargetUnit, AUnitToRemove: string;
       out AChanged: Boolean): Boolean;
+    function RemoveFromUsesEx(const ATargetUnit, AUnitToRemove: string;
+      out AChanged: Boolean; out AReason: string): Boolean;
     function SetEditorCursorPosition(const ALine, ACol: Integer): Boolean;
     function InsertCodeAtCursor(const ACode: string): Boolean;
     function ReplaceEditorSelection(const ANewText: string): Boolean;
@@ -671,10 +674,10 @@ end;
 
 function TMCPWorkspaceFacade.CreateNewProject(const AName,
   AProjectType, ADirectory: string; out ADProjPath: string;
-  out AReason: string): Boolean;
+  out AReason: string; const ALanguage: string): Boolean;
 begin
   Result := FProjectLifecycle.CreateNewProject(
-    AName, AProjectType, ADirectory, ADProjPath, AReason);
+    AName, AProjectType, ADirectory, ADProjPath, AReason, ALanguage);
 end;
 
 function TMCPWorkspaceFacade.CloseAllProjects: Boolean;
@@ -696,6 +699,12 @@ function TMCPWorkspaceFacade.RemoveFromUses(const ATargetUnit,
   AUnitToRemove: string; out AChanged: Boolean): Boolean;
 begin
   Result := FUsesWrite.RemoveFromUses(ATargetUnit, AUnitToRemove, AChanged);
+end;
+
+function TMCPWorkspaceFacade.RemoveFromUsesEx(const ATargetUnit,
+  AUnitToRemove: string; out AChanged: Boolean; out AReason: string): Boolean;
+begin
+  Result := FUsesWrite.RemoveFromUsesEx(ATargetUnit, AUnitToRemove, AChanged, AReason);
 end;
 
 function TMCPWorkspaceFacade.SetEditorCursorPosition(const ALine,

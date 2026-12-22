@@ -8,12 +8,27 @@ Dates are in `YYYY-MM-DD`.
 
 ## [Unreleased]
 
+### Fixed
+
+- `RunBuild` no longer freezes the IDE or chat: `msbuild` runs on a background thread (`TMCPBuildJob`), `GetBuildStatus`/`GetCompilerErrors` wait up to 20 s without blocking the main thread (exiting on server stop or `notifications/cancelled`), `TProcessRunner` kills the full process tree on cancel/timeout via a Job Object, and `CleanProject`/`RunProject`/`RunWithoutDebugger` refuse with `build-in-progress` during an active build.
+- `SaveAllFiles` and `SaveActiveFile` now treat forms modified in the Form Designer (`IOTAFormEditor`) as modified, flushing `.dfm`/`.fmx` changes to disk before `RunBuild`.
+- `OpenFormDesigner` now reopens a closed form belonging to the active project instead of returning `form-not-found`.
+- Pure line insertions in the editor change-review (`PureInsertionAddedRange`) no longer show red or repeat unchanged anchor lines in green, painting only the newly added lines.
+- With two projects open, a tool that received a bare unit name could edit the form of the other project. The active project now decides, a full path matches only that file, and an undecided name is refused as `ambiguous-unit` with the candidate paths.
+- `RunBuild` on a C++ project did not link: the compiler now receives the C++ paths the IDE keeps (Win32, Win64 and Win64x). Delphi builds are unchanged.
+- `InsertMethod` in C++ shows both the `.h` and the `.cpp` for review, and keeps the line endings of the file.
+- `RenameUnit` and the skill say to run `RunBuild` with mode `build` after a rename: `make` can miss a broken `#include`.
+- New Delphi projects: the main form is `frmMain: TfrmMain` in the form file, the unit and the project, so the designer no longer renames it.
+
 ### Added
 
+- C++Builder phase 4b (`Aefos.Tools.Project.PickProjectMainFile`, `Aefos.MCP.SourceLanguage.TryParseLanguageName`, `Aefos.MCP.Tools.Scaffold`, `Aefos.MCP.OTA.Lang.Contracts.IProjectCreator`, `Aefos.MCP.OTA.Lang.Pascal.ProjectCreator`, `Aefos.MCP.OTA.Lang.Cpp.ProjectCreator`, `Aefos.MCP.OTA.Lang.Registry`, `Aefos.MCP.Tools.Units`, `Aefos.MCP.Manual`): `CreateProjectVCL`, `CreateProjectFMX`, and `CreateProjectConsole` accept optional `Language: "cpp"` (scaffolding `.cbproj` from `cpp-vcl`/`cpp-fmx`/`cpp-console` templates via `TProjectOps.ScaffoldFolder` and opening `main_file`, while `CreateProjectPackage`/`CreateProjectLibrary`/`CreateProjectDUnitX` return `cpp-not-supported-yet`); `PickProjectMainFile` ranks `.cbproj` alongside `.dproj`; `ListProjectTemplates` reports `language` (`"delphi"` default | `"cpp"`).
+- C++Builder phase 4a (`Aefos.MCP.SourceLanguage`, `Aefos.MCP.UnitGenerators`, `Aefos.MCP.OTA.ReviewedReplace`, `Aefos.MCP.OTA.Lang.*`, `Aefos.MCP.OTA.UnitCreatePolicy`, `Aefos.MCP.OTA.StructuralWritePolicy`, `ProjectLifecycleService`, `StructuralWriteService`, `ProjectReadService`): unit lifecycle tools follow the active project's language and framework (`GetActiveProject` returns `language` and `framework`; `GetProjectType` composes `"VCL Application"` / `"FMX Application"` / `"Console"` / `"Library"` / `"Package"`; `CreateNewUnit` creates `.cpp` + `.h` + `.dfm`/`.fmx` in `.cbproj` and honors FMX in Delphi projects; `AddUnit` accepts `.cpp`/`.h`/`.pas` with `cpp-needs-cbproj` and `unsupported-extension` guards; `RenameUnit`/`MoveUnitToFolder`/`DeleteUnit` operate all-or-nothing on `.cpp` + `.h`/`.hpp` + `.dfm`/`.fmx` with `#include`/guard/`#pragma resource` rewrites; `AddUnitToProject`/`RemoveUnitFromProject` support `.cpp`; `IEventHandlerWriter` and `Aefos.MCP.OTA.ReviewedReplace` deduplicate phase 3 strategies).
+- C++Builder phase 3 (`Aefos.MCP.Cpp.Lexer`, `Aefos.MCP.Cpp.Classes`, `Aefos.MCP.Cpp.Includes`, `Aefos.MCP.Cpp.Methods`, `Aefos.MCP.OTA.Lang.*`, `Aefos.MCP.OTA.PairedWrite`, `CodeInsightWriteService`, `UsesWriteService`, `CodeIntelReadService`): support C++ `.h`/`.cpp` units in `InsertMethod` (two-file review + rollback), `GetUnitUses`/`AddToUses`/`RemoveFromUses` (`#include` management with `required-include` guard), and `GetSymbolsInUnit`/`GetClassMembers`/`GetMethodBody`/`GetInheritanceChain`.
 - `aefos-mcp` skill, from live use: when red and green appear, what a save approves, Undo/Redo between two reads. `GetPendingReviews` returns `auto_save`, and the server version carries the build time of the loaded package.
 - `aefos-mcp` skill field guide (`Aefos.MCP.Manual.RenderSkillMarkdown`): shortened the 5 operating rules and added task recipes, pending-review semantics, C++Builder support/Delphi-only table, unsaved-project behavior, `GetReviewFeedback` guidance, and a reason-codes reference table (under 150 lines).
 - Form-changes card Undo/Redo feedback (`Aefos.MCP.OTA.ReviewGate`, `Aefos.OTA.IDE.GutterReview`, `Aefos.OTA.Chat.Adapter.FormChanges`): queue `[undone]` / `[redone]` feedback lines into `GReviewFeedback` via `TReviewGate.PushReviewFeedback` / `FormatCardFeedbackLine` when `HandleAction` completes with `'done'`.
-- C++Builder phase 2 (`Aefos.MCP.CppSource`, `AddEventHandler`): wire C++ form event handlers via the live designer and splice requested C++ bodies into `.cpp` through the change-review flow.
+- C++Builder phase 2 (`Aefos.MCP.Cpp.Methods`, `AddEventHandler`): wire C++ form event handlers via the live designer and splice requested C++ bodies into `.cpp` through the change-review flow.
 - C++Builder phase 1 foundation (`Aefos.MCP.SourceLanguage`): resolve and enumerate `.cpp`/`.h`/`.hpp` modules alongside `.pas`, and round-trip C++ form + header snapshots in the form-changes card.
 - FMX form offscreen PNG capture in `TFacadeShared.TryCaptureFormPng` (used by the form-changes card and `CaptureForm`), via `Aefos.MCP.OTA.FmxFormCapture`.
 

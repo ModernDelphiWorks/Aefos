@@ -530,7 +530,9 @@ begin
   Result := TMCPToolDescriptor.Create(
     'GetProjectType',
     'Get project type',
-    'Returns the project type (VCL App, FMX App, DLL, Package...)',
+    'Returns the project type: "VCL Application", "FMX Application", ' +
+    '"Application", "Console", "Library", or "Package" (falls back to ' +
+    'project personality when ApplicationType is empty).',
     _MakeEmptyInputSchema,
     _MakeStringResultSchema,
     function(const AParams: TJSONObject;

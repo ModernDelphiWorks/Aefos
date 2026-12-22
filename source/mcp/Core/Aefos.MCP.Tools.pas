@@ -171,6 +171,8 @@ implementation
 
 uses
   System.SysUtils,
+  System.Classes,
+  Aefos.MCP.BuildWait,
   Aefos.MCP.SourceLanguage,
   Aefos.MCP.Tools.Common;
 
@@ -239,6 +241,21 @@ begin
   LTypes.Add('string');
   LTypes.Add('null');
   Result.AddPair('type', LTypes);
+end;
+
+function _MakeGetActiveProjectOutputSchema: TJSONObject;
+var
+  LProps: TJSONObject;
+begin
+  Result := TJSONObject.Create;
+  Result.AddPair('type', 'object');
+  LProps := TJSONObject.Create;
+  _AddStringProp(LProps, 'project_name');
+  _AddStringProp(LProps, 'project_path');
+  _AddStringProp(LProps, 'target_platform');
+  _AddStringProp(LProps, 'language');
+  _AddStringProp(LProps, 'framework');
+  Result.AddPair('properties', LProps);
 end;
 
 function _MakeReadUnitOutputSchema: TJSONObject;
@@ -455,10 +472,11 @@ begin
   Result := TMCPToolDescriptor.Create(
     'GetActiveProject',
     'Get active project',
-    'Returns project_name, project_path, target_platform of the IDE''s ' +
+    'Returns project_name, project_path, target_platform, language ("cpp" | ' +
+    '"delphi"), and framework ("vcl" | "fmx" | "none") of the IDE''s ' +
     'currently active project. Errors with -32000 when no project is open.',
     _MakeEmptySchema,
-    _MakeEmptySchema,
+    _MakeGetActiveProjectOutputSchema,
     function(const AParams: TJSONObject;
       const AContext: IMCPToolContext): TMCPToolResult
     begin
@@ -727,12 +745,13 @@ begin
   Result := TMCPToolDescriptor.Create(
     'RunBuild',
     'Run build',
-    'Starts an asynchronous build of the IDE''s active project and returns ' +
-    'immediately with an opaque build_id. mode is optional: "make" ' +
-    '(default, incremental) or "build" (full rebuild). Poll GetBuildStatus ' +
-    'with the returned build_id for the result, and pass that build_id as ' +
-    'the requestId of a notifications/cancelled to cancel the build. A ' +
-    'second RunBuild while a build is still running fails with -32004.',
+    'Starts an asynchronous background build of the IDE''s active project and ' +
+    'returns immediately with an opaque build_id while the IDE stays ' +
+    'responsive. mode is optional: "make" (default, incremental) or "build" ' +
+    '(full rebuild). Call GetBuildStatus with the returned build_id to wait ' +
+    'for the result, and pass that build_id as the requestId of a ' +
+    'notifications/cancelled to cancel the build. A second RunBuild while a ' +
+    'build is still running fails with -32004.',
     _MakeStringSchema(
       [],
       ['mode', 'Optional build mode: "make" (default) or "build".']),
@@ -752,9 +771,11 @@ begin
   Result := TMCPToolDescriptor.Create(
     'GetBuildStatus',
     'Get build status',
-    'Polls the state of a build started by RunBuild. Returns {build_id, ' +
-    'status} where status is "running", "succeeded", "failed" or ' +
-    '"cancelled". An unknown or expired build_id errors with -32000.',
+    'Waits up to 20 seconds for a build started by RunBuild to finish and ' +
+    'returns {build_id, status} where status is "running", "succeeded", ' +
+    '"failed" or "cancelled". If status is still "running" after 20 seconds, ' +
+    'call GetBuildStatus again. An unknown or expired build_id errors with ' +
+    '-32000.',
     _MakeStringSchema(
       ['build_id'],
       ['build_id', 'The build_id returned by a prior RunBuild call.']),
@@ -776,11 +797,13 @@ begin
     'Get compiler errors',
     'Returns the compiler diagnostics as a JSON array; each element is ' +
     '{path, line, column, severity, text} with severity "error", "warning" ' +
-    'or "hint". Two sources: after a RunBuild it returns that build''s full ' +
-    'diagnostics (whole project, incl. link/cross-unit errors); if no build ' +
-    'has run this session it falls back to the IDE Structure pane''s live ' +
-    'Error Insight for the ACTIVE unit (instant, no build, active-file only). ' +
-    'Reading never triggers a build. Empty array when there are none.',
+    'or "hint". If a build is currently running, waits up to 20 seconds for ' +
+    'it to finish and errors with -32004 if it is still running (call ' +
+    'GetBuildStatus). Two sources: after a RunBuild it returns that build''s ' +
+    'full diagnostics (whole project, incl. link/cross-unit errors); if no ' +
+    'build has run this session it falls back to the IDE Structure pane''s ' +
+    'live Error Insight for the ACTIVE unit (instant, no build, active-file ' +
+    'only). Reading never triggers a build. Empty array when there are none.',
     _MakeEmptySchema,
     nil,
     function(const AParams: TJSONObject;
@@ -891,6 +914,10 @@ begin
     LObj.AddPair('project_name', LInfo.Name);
     LObj.AddPair('project_path', LInfo.Path);
     LObj.AddPair('target_platform', LInfo.TargetPlatform);
+    if LInfo.Language <> '' then
+      LObj.AddPair('language', LInfo.Language);
+    if LInfo.Framework <> '' then
+      LObj.AddPair('framework', LInfo.Framework);
     Result := TMCPToolResult.Text(LObj.ToJSON);
   finally
     LObj.Free;
@@ -1303,28 +1330,48 @@ function TMCPToolsRegistrar._HandleRunBuild(const AParams: TJSONObject;
 var
   LMode, LError, LBuildId: string;
   LStarted: Boolean;
+  LState: TMCPBuildState;
   LObj: TJSONObject;
 begin
   LMode := _ReadBuildMode(AParams);
+  // Sync any stale active build with the live facade state before refusing:
+  // if the agent never called GetBuildStatus, the old job would stay bsRunning.
+  if FBuildManager.HasActiveBuild then
+  begin
+    LState := FFacade.QueryBuildResult;
+    if LState <> bsRunning then
+      FBuildManager.SyncActiveBuilds(LState);
+  end;
   // Single-active-build model (BR-2): a second RunBuild is rejected outright.
   if FBuildManager.HasActiveBuild then
     raise EMCPBuildInProgress.Create('RunBuild: a build is already in progress');
+  // Mint and register the build_id BEFORE StartBuild so a fast build can be
+  // queried immediately without a race.
+  LBuildId := FBuildManager.NewBuildId;
+  FBuildManager.Register(LBuildId);
   LStarted := False;
   LError := '';
-  AContext.MarshalToMainThread(
-    procedure
-    begin
-      LStarted := FFacade.StartBuild(LMode, LError);
-    end);
+  try
+    AContext.MarshalToMainThread(
+      procedure
+      begin
+        LStarted := FFacade.StartBuild(LMode, LError);
+        if LStarted then
+          FBuildManager.MarkStarted(LBuildId);
+      end);
+  except
+    FBuildManager.SetState(LBuildId, bsFailed);
+    raise;
+  end;
   if not LStarted then
   begin
+    FBuildManager.SetState(LBuildId, bsFailed);
+    if LError = 'build-in-progress' then
+      raise EMCPBuildInProgress.Create('RunBuild: a build is already in progress');
     if LError = '' then
       LError := 'no active project';
     raise EMCPError.Create(MCP_ERR_SERVER, 'RunBuild: ' + LError);
   end;
-  // Register the job only after the build actually started (BR-4).
-  LBuildId := FBuildManager.NewBuildId;
-  FBuildManager.Register(LBuildId);
   LObj := TJSONObject.Create;
   try
     LObj.AddPair('build_id', LBuildId);
@@ -1340,30 +1387,37 @@ var
   LBuildId: string;
   LState, LQueried: TMCPBuildState;
   LObj: TJSONObject;
+  LFacade: IMCPWorkspaceFacade;
+  LBuildManager: IMCPBuildManager;
 begin
   LBuildId := _ParamStr(AParams, 'build_id');
   if not FBuildManager.GetState(LBuildId, LState) then
     raise EMCPError.Create(MCP_ERR_SERVER,
       'GetBuildStatus: unknown build_id: ' + LBuildId);
-  if (LState = bsRunning) and FBuildManager.IsCancelled(LBuildId) then
+  if LState = bsRunning then
   begin
-    // RN-C02 (BR-7): act on the flipped token once, then latch bsCancelled.
-    AContext.MarshalToMainThread(
-      procedure
+    LFacade := FFacade;
+    LBuildManager := FBuildManager;
+    LQueried := WaitForBuildCompletion(
+      function: TMCPBuildState
       begin
-        FFacade.CancelBuild;
-      end);
-    FBuildManager.SetState(LBuildId, bsCancelled);
-    LState := bsCancelled;
-  end
-  else if LState = bsRunning then
-  begin
-    LQueried := bsRunning;
-    AContext.MarshalToMainThread(
-      procedure
+        // Not launched yet: the facade still holds the previous build's result,
+        // and there is no process to cancel.
+        if not LBuildManager.IsStarted(LBuildId) then
+          Exit(bsRunning);
+        if LBuildManager.IsCancelled(LBuildId) then
+        begin
+          // RN-C02 (BR-7): act on the flipped token once, then latch bsCancelled.
+          LFacade.CancelBuild;
+          Exit(bsCancelled);
+        end;
+        Result := LFacade.QueryBuildResult;
+      end,
+      function: Boolean
       begin
-        LQueried := FFacade.QueryBuildResult;
-      end);
+        Result := AContext.IsStopping;
+      end,
+      TThread.CurrentThread.ThreadID = MainThreadID);
     if LQueried <> bsRunning then
     begin
       FBuildManager.SetState(LBuildId, LQueried);
@@ -1383,11 +1437,32 @@ end;
 function TMCPToolsRegistrar._HandleGetCompilerErrors(const AParams: TJSONObject;
   const AContext: IMCPToolContext): TMCPToolResult;
 var
+  LState: TMCPBuildState;
   LMessages: TArray<TMCPCompilerMessage>;
   LArray: TJSONArray;
   LObj: TJSONObject;
   LIndex: Integer;
+  LFacade: IMCPWorkspaceFacade;
+  LBuildManager: IMCPBuildManager;
 begin
+  LFacade := FFacade;
+  LBuildManager := FBuildManager;
+  LState := WaitForBuildCompletion(
+    function: TMCPBuildState
+    begin
+      if LBuildManager.HasUnstartedBuild then
+        Exit(bsRunning);
+      Result := LFacade.QueryBuildResult;
+    end,
+    function: Boolean
+    begin
+      Result := AContext.IsStopping;
+    end,
+    TThread.CurrentThread.ThreadID = MainThreadID);
+  if LState = bsRunning then
+    raise EMCPBuildInProgress.Create(
+      'GetCompilerErrors: build is still in progress - poll GetBuildStatus until it finishes');
+  SetLength(LMessages, 0);
   AContext.MarshalToMainThread(
     procedure
     begin

@@ -216,8 +216,10 @@ begin
     '- **Change code:** 1. `ReadUnit` (returns `content_hash`) -> 2. `EditUnit` with ' +
     '`base_hash`: `content_hash` -> 3. Chain the next `EditUnit` with the new ' +
     '`content_hash` returned by the previous `EditUnit`.' + #10 +
-    '- **Build-fix loop:** 1. `RunBuild` -> 2. Poll `GetBuildStatus` until ' +
-    '`succeeded`/`failed` -> 3. `GetCompilerErrors` -> 4. Fix with `EditUnit` -> 5. `RunBuild`.' + #10 +
+    '- **Build-fix loop:** 1. `RunBuild` (returns immediately; IDE stays free) -> ' +
+    '2. `GetBuildStatus` (waits up to 20 s; repeat if `running`) -> ' +
+    '3. `GetCompilerErrors` -> 4. Fix with `EditUnit` -> 5. `RunBuild`.' + #10 +
+    '- **After `RenameUnit`:** Run `RunBuild` with `mode: "build"` (not `"make"`) so broken `#include`/`uses` references are caught.' + #10 +
     '- **Run and stop:** 1. `RunBuild` + empty `GetCompilerErrors` -> 2. `RunProject` ' +
     '(runs under debugger; `applied: true` confirms launch) -> 3. `StopRunningApp` ' +
     '(or `StopProject`) before rebuilding (cannot stop `RunWithoutDebugger`).' + #10 + #10 +
@@ -247,14 +249,14 @@ begin
     '`.pas`, then `.cpp`).' + #10 +
     '- `AddEventHandler` works on C++ forms: the IDE declares the handler in `.h` and ' +
     'creates the definition in `.cpp`, then splices `Body` into `.cpp` via review.' + #10 +
-    '- **Delphi-only today** (use `EditUnit` on `.cpp`/`.h` instead):' + #10 +
-    '  - `InsertMethod` -> `class-not-found`/`malformed-unit` -> `EditUnit` on `.h` and `.cpp`.' + #10 +
-    '  - `AddToUses`, `RemoveFromUses`, `GetUnitUses` -> `applied: false` / `[]` -> ' +
-    '`EditUnit` on `#include`.' + #10 +
-    '  - `CreateNewProject`, `CreateProjectVCL`, `CreateProjectFMX`, `CreateNewUnit`, ' +
-    '`AddUnit` -> Delphi `.dproj`/`.dpr`/`.pas` only -> create/add C++ files in IDE, then `EditUnit`.' + #10 +
-    '  - `GetSymbolsInUnit`, `GetClassMembers`, `GetMethodBody`, `GetInheritanceChain` ' +
-    '-> `[]`/`""` -> `ReadUnit` on `.h`/`.cpp`.' + #10 + #10 +
+    '- `InsertMethod` declares in `.h` (`private:`/`protected:`/`public:`, default `public:`, ' +
+    'never `__published:`) and defines `Class::Method` in `.cpp` via review.' + #10 +
+    '- `GetUnitUses`, `AddToUses`, `RemoveFromUses` manage `#include`s (`interface` -> `.h`, ' +
+    '`implementation` -> `.cpp`, default when no section is given; refuses unit `.h`/`<vcl.h>`/`<fmx.h>` with `required-include`).' + #10 +
+    '- `GetSymbolsInUnit`, `GetClassMembers`, `GetMethodBody`, `GetInheritanceChain` parse ' +
+    '`.h`/`.cpp` declarations, members (including overloads), method bodies, and base classes.' + #10 +
+    '- The active project (`.dproj` or `.cbproj`) decides the language of a new unit (`CreateNewUnit` creates `.cpp` + `.h` + `.dfm`/`.fmx` in `.cbproj`; `AddUnit` accepts `.cpp`/`.h`/`.pas`; `RenameUnit`/`MoveUnitToFolder`/`DeleteUnit` act on the full `.cpp` + `.h`/`.hpp` + `.dfm`/`.fmx` set).' + #10 +
+    '- `CreateProjectVCL`, `CreateProjectFMX`, `CreateProjectConsole` accept `Language: "cpp"` (creates `.cbproj`; `CreateProjectPackage`, `CreateProjectLibrary`, `CreateProjectDUnitX` return `cpp-not-supported-yet`).' + #10 + #10 +
     '## Unsaved Projects' + #10 + #10 +
     '- Brand-new unsaved units/forms exist only in memory, not on disk. ' +
     '`GetOpenEditorFiles` reports `modified: true` for any dirty buffer or file not yet on disk.' + #10 +
@@ -286,6 +288,11 @@ begin
     '| `component-not-found` / `parent-not-found` | Missing component or `Parent` | `ListFormComponents` |' + #10 +
     '| `event-property-needs-AddEventHandler` | Event prop passed to `SetComponentProperty` | `AddEventHandler` |' + #10 +
     '| `unit-not-resolved` / `form-not-found` | Unit is not an open form | Open form or omit `UnitName` |' + #10 +
+    '| `cpp-needs-cbproj` | `.cpp`/`.h` unit added to a `.dproj` | Open a `.cbproj` or pass `.pas` |' + #10 +
+    '| `unsupported-extension` | `AddUnit` given an extension other than `.pas`/`.cpp`/`.h` | Pass a supported unit extension |' + #10 +
+    '| `cpp-not-supported-yet` | `Language: "cpp"` on Package/Library/DUnitX | Use Delphi or create in IDE |' + #10 +
+    '| `invalid-language` | Unknown language value | Pass `"delphi"` or `"cpp"` |' + #10 +
+    '| `template-missing` | C++ project template folder missing | Check `%APPDATA%\Aefos\templates` |' + #10 +
     '| `-32004` | `RunBuild` while build is running | Poll `GetBuildStatus` |' + #10 + #10 +
     '## Supporting Tool Catalogue' + #10 + #10 +
     'Full tool descriptions and JSON schemas live in `references/tools.md` ' +

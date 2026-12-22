@@ -1146,7 +1146,8 @@ var
 begin
   LDispatch := Self;
   Result := _Build('OpenFormDesigner', 'Open form designer',
-    'Opens the Form Designer of a form in the IDE',
+    'Opens the Form Designer of a form in the IDE (reopening the unit if ' +
+    'it belongs to the active project and is currently closed)',
     _SchemaOneString('UnitName', 'Form unit name (without .pas)'),
     _SchemaAppliedChanged,
     function(const AParams: TJSONObject;

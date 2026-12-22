@@ -706,7 +706,8 @@ var
 begin
   LDispatch := Self;
   Result := _BuildDescriptor('GetSymbolsInUnit', 'Get symbols in unit',
-    'Lists types, classes, functions and variables declared in a unit',
+    'Lists types, classes, functions and variables declared in a unit. ' +
+    'On C++ units, parses declarations from the paired .h (or .cpp when requested).',
     _SchemaUnitNameOnly, _SchemaSymbolArray,
     function(const AParams: TJSONObject;
       const AContext: IMCPToolContext): TMCPToolResult
@@ -721,7 +722,8 @@ var
 begin
   LDispatch := Self;
   Result := _BuildDescriptor('GetClassMembers', 'Get class members',
-    'Lists members (fields, methods, props) of a class',
+    'Lists members (fields, methods, props) of a class. ' +
+    'On C++ units, parses the class declaration in .h including overloads and __published.',
     _SchemaUnitClass, _SchemaMemberArray,
     function(const AParams: TJSONObject;
       const AContext: IMCPToolContext): TMCPToolResult
@@ -751,7 +753,8 @@ var
 begin
   LDispatch := Self;
   Result := _BuildDescriptor('GetMethodBody', 'Get method body',
-    'Returns the full body of a specific method',
+    'Returns the full body of a specific method. ' +
+    'On C++ units, extracts the Class::Method body from the .cpp.',
     _SchemaUnitMethod, _SchemaStringResult,
     function(const AParams: TJSONObject;
       const AContext: IMCPToolContext): TMCPToolResult
@@ -766,7 +769,8 @@ var
 begin
   LDispatch := Self;
   Result := _BuildDescriptor('InsertMethod', 'Insert method',
-    'Inserts the declaration and implementation of a method into a unit',
+    'Inserts the declaration and implementation of a method into a unit. ' +
+    'On C++ units, adds the declaration to .h (private:/protected:/public:, default public:) and the qualified definition to .cpp.',
     _SchemaInsertMethod, _SchemaAppliedChangedResult,
     function(const AParams: TJSONObject;
       const AContext: IMCPToolContext): TMCPToolResult
@@ -782,7 +786,8 @@ var
 begin
   LDispatch := Self;
   Result := _BuildDescriptor('GetInheritanceChain', 'Get inheritance chain',
-    'Returns the inheritance chain of a class',
+    'Returns the inheritance chain of a class. ' +
+    'On C++ units, walks base classes declared in the .h class heads.',
     _SchemaClassOnly, _SchemaStringArray,
     function(const AParams: TJSONObject;
       const AContext: IMCPToolContext): TMCPToolResult

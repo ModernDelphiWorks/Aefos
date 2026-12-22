@@ -63,6 +63,9 @@ type
   TBeforeDesignMutationProc = reference to procedure(
     const AModuleFileName: string; const AForm: TComponent);
 
+  TModuleResolverFunc = reference to function(const AUnitNameOrPath: string;
+    out AModule: IOTAModule; out AAmbiguous: TArray<string>): Boolean;
+
   // Fired on the IDE main thread before a module or project closes.
   // Empty AModuleFileName means all open modules/projects are closing.
   TBeforeModuleCloseProc = reference to procedure(
@@ -130,17 +133,27 @@ type
   THarnessView = class sealed
   private
     class var FBeforeDesignMutation: TBeforeDesignMutationProc;
+    class var FModuleResolver: TModuleResolverFunc;
   public
     class procedure SetBeforeDesignMutation(
       const AHandler: TBeforeDesignMutationProc); static;
+    class procedure SetModuleResolver(
+      const AResolver: TModuleResolverFunc); static;
     class procedure NotifyBeforeDesignMutation(const AModuleFileName: string;
       const AForm: TComponent); static;
     class procedure NotifyBeforeModuleClose(
       const AModuleFileName: string); static;
     // ── Resolution primitives — the canonical home (the facade delegates here) ──
     // Resolves a unit by bare name or path; retries with `.pas` for a bare name.
+    // With a registered resolver, a name shared by two open projects goes to the
+    // active project; AAmbiguous lists the candidates when nothing decides.
     class function ResolveUnitModule(const AUnitNameOrPath: string;
-      out AModule: IOTAModule): Boolean; static;
+      out AModule: IOTAModule): Boolean; overload; static;
+    class function ResolveUnitModule(const AUnitNameOrPath: string;
+      out AModule: IOTAModule;
+      out AAmbiguous: TArray<string>): Boolean; overload; static;
+    class function AmbiguousUnitReason(const ATarget: string;
+      const ACandidates: TArray<string>): string; static;
     // The first IOTAFormEditor of a module (a form module's designer), or nil.
     class function FirstFormEditor(const AModule: IOTAModule): IOTAFormEditor; static;
 
@@ -210,6 +223,12 @@ begin
   FBeforeDesignMutation := AHandler;
 end;
 
+class procedure THarnessView.SetModuleResolver(
+  const AResolver: TModuleResolverFunc);
+begin
+  FModuleResolver := AResolver;
+end;
+
 class procedure THarnessView.NotifyBeforeDesignMutation(
   const AModuleFileName: string; const AForm: TComponent);
 var
@@ -223,6 +242,13 @@ begin
   except
     // A listener must never break or raise into a tool call.
   end;
+end;
+
+class function THarnessView.AmbiguousUnitReason(const ATarget: string;
+  const ACandidates: TArray<string>): string;
+begin
+  Result := 'ambiguous-unit: multiple open modules match "' + Trim(ATarget) +
+    '" (' + string.Join('; ', ACandidates) + '). Send the full path.';
 end;
 
 class procedure THarnessView.NotifyBeforeModuleClose(
@@ -243,10 +269,21 @@ end;
 class function THarnessView.ResolveUnitModule(const AUnitNameOrPath: string;
   out AModule: IOTAModule): Boolean;
 var
+  LAmbiguous: TArray<string>;
+begin
+  Result := ResolveUnitModule(AUnitNameOrPath, AModule, LAmbiguous);
+end;
+
+class function THarnessView.ResolveUnitModule(const AUnitNameOrPath: string;
+  out AModule: IOTAModule; out AAmbiguous: TArray<string>): Boolean;
+var
   LServices: IOTAModuleServices;
 begin
   AModule := nil;
+  AAmbiguous := nil;
   Result := False;
+  if Assigned(FModuleResolver) then
+    Exit(FModuleResolver(AUnitNameOrPath, AModule, AAmbiguous));
   if AUnitNameOrPath = '' then Exit;
   if not Assigned(BorlandIDEServices) then Exit;
   if not Supports(BorlandIDEServices, IOTAModuleServices, LServices) then Exit;
@@ -475,9 +512,15 @@ begin
         LFormEditor: IOTAFormEditor;
         LForm: TComponent;
         LCtx: ILiveFormContext;
+        LAmbiguous: TArray<string>;
       begin
-        if not THarnessView.ResolveUnitModule(AUnitName, LModule) then
+        if not THarnessView.ResolveUnitModule(AUnitName, LModule, LAmbiguous) then
           LModule := nil;
+        if Length(LAmbiguous) > 0 then
+        begin
+          LReason := THarnessView.AmbiguousUnitReason(AUnitName, LAmbiguous);
+          Exit;
+        end;
         LFormEditor := THarnessView.FirstFormEditor(LModule);
         // MODULE-FIRST fallback (intent->view policy): when the unit name is
         // BLANK, a DESIGN MUTATION builds into the form the user has OPEN in the
@@ -963,6 +1006,7 @@ begin
         LModule: IOTAModule;
         LEditor: IOTASourceEditor;
         LCtx: ILiveSourceContext;
+        LAmbiguous: TArray<string>;
       begin
         // Resolve the source editor: a BLANK name targets the ACTIVE editor (the
         // scratch unit the user is in); a named/path unit resolves the matching
@@ -970,7 +1014,7 @@ begin
         LEditor := nil;
         if Trim(AUnitName) = '' then
           LEditor := _ActiveSourceEditor
-        else if THarnessView.ResolveUnitModule(AUnitName, LModule) then
+        else if THarnessView.ResolveUnitModule(AUnitName, LModule, LAmbiguous) then
         begin
           LEditor := _SourceEditorForTarget(LModule, AUnitName);
           if not Assigned(LEditor) then
@@ -978,6 +1022,11 @@ begin
             LReason := 'editor-not-found: ' + ExtractFileName(AUnitName);
             Exit;
           end;
+        end
+        else if Length(LAmbiguous) > 0 then
+        begin
+          LReason := THarnessView.AmbiguousUnitReason(AUnitName, LAmbiguous);
+          Exit;
         end;
         if not Assigned(LEditor) then
         begin

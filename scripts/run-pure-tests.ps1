@@ -38,7 +38,7 @@ if (-not $rsvars) { throw "No installed RAD Studio (looked for: $($candidates -j
 
 New-Item -ItemType Directory -Force -Path $out | Out-Null
 
-$u  = "$repo\source\compat;$repo\source\mcp\Core;$repo\source\mcp\OTA;$repo\source\providers;$repo\source\chat\Core;$repo\source\chat\UI;$repo\source\terminal\Core;$repo\cli;$repo\mcps\desktop"
+$u  = "$repo\source\compat;$repo\source\mcp\Core;$repo\source\mcp\Tools;$repo\source\mcp\OTA;$repo\source\providers;$repo\source\chat\Core;$repo\source\chat\UI;$repo\source\terminal\Core;$repo\cli;$repo\mcps\desktop"
 $ns = 'System;System.Win;Winapi;Vcl;Data;Xml;Soap;Web;Datasnap;Vcl.Imaging'
 $cmd = "call `"$rsvars`" && dcc32 -B -U`"$u`" -NS`"$ns`" -E`"$out`" -NU`"$out`" `"$dpr`""
 

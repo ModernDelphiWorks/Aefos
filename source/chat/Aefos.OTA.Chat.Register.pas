@@ -299,22 +299,10 @@ begin
   Result := Assigned(ABuffer);
 end;
 
-// Returns True when any source editor buffer in AModule has unsaved changes.
-// IOTAModule does not expose IsModified directly; the flag lives on IOTAEditBuffer60.
+// Returns True when any source or form editor in AModule has unsaved changes.
 function _IsModuleModified(const AModule: IOTAModule): Boolean;
-var
-  LIdx: Integer;
-  LEditor: IOTAEditor;
-  LBuffer: IOTAEditBuffer;
 begin
-  Result := False;
-  for LIdx := 0 to AModule.GetModuleFileCount - 1 do
-  begin
-    LEditor := AModule.GetModuleFileEditor(LIdx);
-    if Supports(LEditor, IOTAEditBuffer, LBuffer) then
-      if LBuffer.IsModified then
-        Exit(True);
-  end;
+  Result := TFacadeShared.IsModuleModified(AModule);
 end;
 
 procedure _FillEditorFields(const ABuffer: IOTAEditBuffer; var AInfo: TActiveProjectInfo);
@@ -2756,7 +2744,7 @@ end;
 // next to the other Aefos user data. Empty/missing registers no templates.
 function _TemplatesRoot: string;
 begin
-  Result := TPath.Combine(TPath.Combine(TPath.GetHomePath, 'Aefos'), 'templates');
+  Result := DefaultProjectTemplatesRoot;
 end;
 
 // Resolves the shipped Agent CLI (AefosAgent.exe) that drives local models

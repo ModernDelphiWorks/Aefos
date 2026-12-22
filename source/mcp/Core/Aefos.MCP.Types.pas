@@ -370,6 +370,8 @@ type
     Name: string;
     Path: string;
     TargetPlatform: string;
+    Language: string;
+    Framework: string;
     Available: Boolean;
   end;
 
@@ -552,6 +554,7 @@ type
     Changed: Boolean;
     TouchedFiles: TArray<string>;
     Reason: string;
+    ExternalReferences: TArray<string>;
   end;
 
   IMCPWorkspaceFacade = interface

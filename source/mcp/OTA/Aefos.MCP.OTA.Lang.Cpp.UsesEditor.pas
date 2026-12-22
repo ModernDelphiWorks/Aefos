@@ -24,7 +24,8 @@ uses
   Aefos.MCP.SourceLanguage,
   Aefos.MCP.Cpp.Includes,
   Aefos.MCP.OTA.FacadeShared,
-  Aefos.MCP.OTA.ReviewGate;
+  Aefos.MCP.OTA.ReviewGate,
+  Aefos.MCP.OTA.ReviewedReplace;
 
 type
   TCppUsesEditor = class(TInterfacedObject, IUsesEditor)
@@ -36,57 +37,6 @@ type
     function RemoveFromUses(const ATargetUnit, AUnitToRemove: string;
       out AChanged: Boolean; out AReason: string): Boolean;
   end;
-
-function _IsActiveProjectModule(const APath: string): Boolean;
-var
-  LPaths: TArray<string>;
-  LFor: Integer;
-begin
-  Result := False;
-  if APath = '' then Exit;
-  LPaths := TFacadeShared.EnumProjectUnitPaths;
-  for LFor := 0 to High(LPaths) do
-    if SameText(LPaths[LFor], APath) then
-      Exit(True);
-end;
-
-function _NormalizeUsesSection(const ASection: string): string;
-begin
-  Result := LowerCase(Trim(ASection));
-  if Result = '' then
-    Result := 'interface';
-  if (Result <> 'interface') and (Result <> 'implementation') then
-    Result := '';
-end;
-
-function _ApplyReviewedReplace(const APath, ACurrent, ANew: string;
-  const AChanged: Boolean; out AOutChanged: Boolean): Boolean;
-var
-  LDiffReason, LReason: string;
-  LApplied: Boolean;
-begin
-  AOutChanged := False;
-  if not AChanged then
-    Exit(True);
-  case TReviewGate.ReviewBufferChange(APath, ACurrent, ANew, LDiffReason) of
-    ddApplied:
-      begin
-        AOutChanged := True;
-        Exit(True);
-      end;
-    ddRejected:
-      Exit(False);
-  end;
-  LReason := 'edit-failed';
-  Result := THarnessView.WithLiveSource(APath, lsCodeMutation,
-    procedure(const Ctx: ILiveSourceContext)
-    begin
-      if not Ctx.ReplaceWhole(ANew) then
-        Ctx.Fail('edit-failed');
-    end,
-    LApplied, LReason);
-  AOutChanged := Result;
-end;
 
 function _ResolveCompanionHeaderPath(const APath: string): string;
 var
@@ -187,14 +137,17 @@ end;
 function TCppUsesEditor.AddToUses(const ATargetUnit, AUnitToAdd,
   ASection: string; out AChanged: Boolean): Boolean;
 var
-  LPath, LCurrent, LNew: string;
+  LPath, LCurrent, LNew, LSection: string;
   LComputeOk, LChanged, LIsHeader: Boolean;
 begin
   AChanged := False;
-  if _NormalizeUsesSection(ASection) = '' then Exit(False);
+  // C++ defaults an empty Section to 'implementation' (.cpp), whereas
+  // 'interface' targets the companion .h/.hpp header.
+  LSection := NormalizeUsesSection(ASection, 'implementation');
+  if LSection = '' then Exit(False);
   LComputeOk := False;
   LChanged := False;
-  LIsHeader := SameText(Trim(ASection), 'interface');
+  LIsHeader := SameText(LSection, 'interface');
   try
     TThread.Synchronize(nil, procedure
     var
@@ -209,7 +162,7 @@ begin
         if not TFacadeShared.ActiveSourceEditor(LEditorRef) then
           Exit;
       LPath := LEditorRef.FileName;
-      if not _IsActiveProjectModule(LPath) then Exit;
+      if not IsActiveProjectModule(LPath) then Exit;
       if not _SwitchToTargetEditor(LIsHeader, LEditorRef, LPath, LCurrent) then Exit;
       if TReviewGate.ReviewPendingForUnit(LPath) then
         TReviewGate.AcceptReviewForUnit(LPath);
@@ -221,7 +174,7 @@ begin
     Exit(False);
   end;
   if not LComputeOk then Exit(False);
-  Result := _ApplyReviewedReplace(LPath, LCurrent, LNew, LChanged, AChanged);
+  Result := ApplyReviewedReplace(LPath, LCurrent, LNew, LChanged, AChanged);
 end;
 
 procedure _PlanCppCompanionRemove(const APrimaryPath, AUnitToRemove: string;
@@ -268,7 +221,7 @@ begin
         if not TFacadeShared.ActiveSourceEditor(LEditorRef) then
           Exit;
       LPath := LEditorRef.FileName;
-      if not _IsActiveProjectModule(LPath) then Exit;
+      if not IsActiveProjectModule(LPath) then Exit;
       if IsCppRequiredInclude(LPath, AUnitToRemove) then
       begin
         LPlanReason := 'required-include';
@@ -289,10 +242,10 @@ begin
     Exit(False);
   end;
   if not LComputeOk then Exit(False);
-  Result := _ApplyReviewedReplace(LPath, LCurrent, LNew, LChanged, AChanged);
+  Result := ApplyReviewedReplace(LPath, LCurrent, LNew, LChanged, AChanged);
   if Result and LHChanged then
   begin
-    if _ApplyReviewedReplace(LHPath, LHCurrent, LHNew, True, LHOutChanged) then
+    if ApplyReviewedReplace(LHPath, LHCurrent, LHNew, True, LHOutChanged) then
     begin
       if LHOutChanged then
         AChanged := True;

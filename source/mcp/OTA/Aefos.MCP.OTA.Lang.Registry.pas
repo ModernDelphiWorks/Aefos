@@ -23,6 +23,12 @@ type
       const ALang: TSourceLanguage): IUsesEditor; static;
     class function CodeIntelReaderFor(
       const ALang: TSourceLanguage): ICodeIntelReader; static;
+    class function EventHandlerWriterFor(
+      const ALang: TSourceLanguage): IEventHandlerWriter; static;
+    class function UnitFactoryFor(
+      const ALang: TSourceLanguage): IUnitFactory; static;
+    class function UnitFileSetFor(
+      const ALang: TSourceLanguage): IUnitFileSet; static;
   end;
 
 implementation
@@ -31,9 +37,15 @@ uses
   Aefos.MCP.OTA.Lang.Pascal.MethodInserter,
   Aefos.MCP.OTA.Lang.Pascal.UsesEditor,
   Aefos.MCP.OTA.Lang.Pascal.CodeIntelReader,
+  Aefos.MCP.OTA.Lang.Pascal.EventHandlerWriter,
+  Aefos.MCP.OTA.Lang.Pascal.UnitFactory,
+  Aefos.MCP.OTA.Lang.Pascal.UnitFileSet,
   Aefos.MCP.OTA.Lang.Cpp.MethodInserter,
   Aefos.MCP.OTA.Lang.Cpp.UsesEditor,
-  Aefos.MCP.OTA.Lang.Cpp.CodeIntelReader;
+  Aefos.MCP.OTA.Lang.Cpp.CodeIntelReader,
+  Aefos.MCP.OTA.Lang.Cpp.EventHandlerWriter,
+  Aefos.MCP.OTA.Lang.Cpp.UnitFactory,
+  Aefos.MCP.OTA.Lang.Cpp.UnitFileSet;
 
 class function TLangRegistry.MethodInserterFor(
   const ALang: TSourceLanguage): IMethodInserter;
@@ -62,6 +74,36 @@ begin
     slCpp: Result := NewCppCodeIntelReader;
   else
     Result := NewPascalCodeIntelReader;
+  end;
+end;
+
+class function TLangRegistry.EventHandlerWriterFor(
+  const ALang: TSourceLanguage): IEventHandlerWriter;
+begin
+  case ALang of
+    slCpp: Result := NewCppEventHandlerWriter;
+  else
+    Result := NewPascalEventHandlerWriter;
+  end;
+end;
+
+class function TLangRegistry.UnitFactoryFor(
+  const ALang: TSourceLanguage): IUnitFactory;
+begin
+  case ALang of
+    slCpp: Result := NewCppUnitFactory;
+  else
+    Result := NewPascalUnitFactory;
+  end;
+end;
+
+class function TLangRegistry.UnitFileSetFor(
+  const ALang: TSourceLanguage): IUnitFileSet;
+begin
+  case ALang of
+    slCpp: Result := NewCppUnitFileSet;
+  else
+    Result := NewPascalUnitFileSet;
   end;
 end;
 

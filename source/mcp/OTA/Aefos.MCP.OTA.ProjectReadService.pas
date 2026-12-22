@@ -51,6 +51,7 @@ uses
   System.Variants,
   System.IOUtils,
   ToolsAPI,
+  Aefos.MCP.SourceLanguage,
   Aefos.MCP.OTA.FacadeShared,
   Aefos.MCP.OTA.DProjParser;
 
@@ -86,6 +87,8 @@ begin
       LResult.Name           := TPath.GetFileNameWithoutExtension(LProject.FileName);
       LResult.Path           := TPath.GetDirectoryName(LProject.FileName);
       LResult.TargetPlatform := LProject.CurrentPlatform;
+      LResult.Language       := SourceLanguageToken(TFacadeShared.ProjectLanguage(LProject));
+      LResult.Framework      := TFacadeShared.ProjectFramework(LProject);
       LResult.Available      := True;
     end);
   except
@@ -160,18 +163,24 @@ begin
     TThread.Synchronize(nil, procedure
     var
       LProject: IOTAProject;
-      LAppType: string;
+      LAppType, LFw, LPers: string;
     begin
       if not TFacadeShared.TryProject(LProject) then Exit;
+      LAppType := '';
+      LFw := '';
+      LPers := '';
       try
         LAppType := LProject.ApplicationType;
-        if LAppType <> '' then
-          LResult := LAppType
-        else
-          LResult := LProject.Personality;
       except
-        LResult := LProject.Personality;
+        LAppType := '';
       end;
+      LFw := TFacadeShared.ProjectFramework(LProject);
+      try
+        LPers := LProject.Personality;
+      except
+        LPers := '';
+      end;
+      LResult := ComposeProjectType(LAppType, LFw, LPers);
     end);
   except
     LResult := '';

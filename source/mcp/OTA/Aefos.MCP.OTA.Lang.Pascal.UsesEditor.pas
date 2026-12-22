@@ -24,6 +24,7 @@ uses
   Aefos.MCP.Types,
   Aefos.MCP.OTA.FacadeShared,
   Aefos.MCP.OTA.ReviewGate,
+  Aefos.MCP.OTA.ReviewedReplace,
   Aefos.MCP.OTA.FormUsesWritePolicy;
 
 type
@@ -134,19 +135,6 @@ begin
   Result := True;
 end;
 
-function _IsActiveProjectModule(const APath: string): Boolean;
-var
-  LPaths: TArray<string>;
-  LFor: Integer;
-begin
-  Result := False;
-  if APath = '' then Exit;
-  LPaths := TFacadeShared.EnumProjectUnitPaths;
-  for LFor := 0 to High(LPaths) do
-    if SameText(LPaths[LFor], APath) then
-      Exit(True);
-end;
-
 function _SpliceUsesClause(const ASource, ASectionKeyword, ANewBody: string;
   out ANewSource: string): Boolean;
 var
@@ -198,15 +186,6 @@ begin
   ANewSource := Copy(ASource, 1, LInsertAt - 1) + LNewBlock +
     Copy(ASource, LInsertAt, MaxInt);
   Result := True;
-end;
-
-function _NormalizeUsesSection(const ASection: string): string;
-begin
-  Result := LowerCase(Trim(ASection));
-  if Result = '' then
-    Result := 'interface';
-  if (Result <> 'interface') and (Result <> 'implementation') then
-    Result := '';
 end;
 
 function _ComputeAddToUses(const ASource, ASection, AUnitToAdd: string;
@@ -271,35 +250,6 @@ begin
   Result := True;
 end;
 
-function _ApplyReviewedReplace(const APath, ACurrent, ANew: string;
-  const AChanged: Boolean; out AOutChanged: Boolean): Boolean;
-var
-  LDiffReason, LReason: string;
-  LApplied: Boolean;
-begin
-  AOutChanged := False;
-  if not AChanged then
-    Exit(True);
-  case TReviewGate.ReviewBufferChange(APath, ACurrent, ANew, LDiffReason) of
-    ddApplied:
-      begin
-        AOutChanged := True;
-        Exit(True);
-      end;
-    ddRejected:
-      Exit(False);
-  end;
-  LReason := 'edit-failed';
-  Result := THarnessView.WithLiveSource(APath, lsCodeMutation,
-    procedure(const Ctx: ILiveSourceContext)
-    begin
-      if not Ctx.ReplaceWhole(ANew) then
-        Ctx.Fail('edit-failed');
-    end,
-    LApplied, LReason);
-  AOutChanged := Result;
-end;
-
 function _ResolvePascalEditor(const ATargetUnit: string;
   out APath, ACurrent: string): Boolean;
 var
@@ -321,7 +271,7 @@ begin
       if not TFacadeShared.ActiveSourceEditor(LEditorRef) then
         Exit;
     LPath := LEditorRef.FileName;
-    if not _IsActiveProjectModule(LPath) then
+    if not IsActiveProjectModule(LPath) then
       Exit;
     if TReviewGate.ReviewPendingForUnit(LPath) then
       TReviewGate.AcceptReviewForUnit(LPath);
@@ -370,7 +320,7 @@ var
   LChanged: Boolean;
 begin
   AChanged := False;
-  LSection := _NormalizeUsesSection(ASection);
+  LSection := NormalizeUsesSection(ASection);
   if LSection = '' then Exit(False);
   try
     if not _ResolvePascalEditor(ATargetUnit, LPath, LCurrent) then
@@ -380,7 +330,7 @@ begin
   end;
   if not _ComputeAddToUses(LCurrent, LSection, AUnitToAdd, LNew, LChanged) then
     Exit(False);
-  Result := _ApplyReviewedReplace(LPath, LCurrent, LNew, LChanged, AChanged);
+  Result := ApplyReviewedReplace(LPath, LCurrent, LNew, LChanged, AChanged);
 end;
 
 function TPascalUsesEditor.RemoveFromUses(const ATargetUnit,
@@ -399,7 +349,7 @@ begin
   end;
   if not _ComputeRemoveFromUses(LCurrent, AUnitToRemove, LNew, LChanged) then
     Exit(False);
-  Result := _ApplyReviewedReplace(LPath, LCurrent, LNew, LChanged, AChanged);
+  Result := ApplyReviewedReplace(LPath, LCurrent, LNew, LChanged, AChanged);
 end;
 
 function NewPascalUsesEditor: IUsesEditor;

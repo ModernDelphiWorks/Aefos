@@ -46,8 +46,13 @@ uses
   System.SysUtils,
   System.Classes,
   System.IOUtils,
+  System.Generics.Collections,
   Aefos.Compat.IO,
   ToolsAPI,
+  Aefos.MCP.SourceLanguage,
+  Aefos.MCP.UnitGenerators,
+  Aefos.MCP.OTA.Lang.Contracts,
+  Aefos.MCP.OTA.Lang.Registry,
   Aefos.MCP.OTA.FacadeShared,
   Aefos.MCP.OTA.UnitCreatePolicy;
 
@@ -326,115 +331,7 @@ begin
   end;
 end;
 
-// ── Unit / form source generators ──────────────────────────────────────────
-
-// Minimal source for a plain (form-less) new unit.
-function _NewPlainUnitSource(const AUnitName: string): string;
-begin
-  Result :=
-    'unit ' + AUnitName + ';' + sLineBreak + sLineBreak +
-    'interface' + sLineBreak + sLineBreak +
-    'implementation' + sLineBreak + sLineBreak +
-    'end.' + sLineBreak;
-end;
-
-// Source for a new VCL-form unit. AFormBase is a dot-free identifier base for
-// the form class (T<AFormBase>Form); AInstance is the global instance/var name
-// (and the .dfm root object name) — passed in separately because it MUST differ
-// from the unit identifier or the compiler rejects `var <id>: ...` with
-// E2004 Identifier redeclared (a unit literally named 'MainForm' would otherwise
-// declare `var MainForm`, colliding with the unit name). The `unit` clause keeps
-// the dotted AUnitName.
-function _NewFormUnitSource(const AUnitName, AFormBase, AInstance: string): string;
-begin
-  Result :=
-    'unit ' + AUnitName + ';' + sLineBreak + sLineBreak +
-    'interface' + sLineBreak + sLineBreak +
-    'uses' + sLineBreak +
-    '  Winapi.Windows, Winapi.Messages, System.SysUtils, System.Variants,' + sLineBreak +
-    '  System.Classes, Vcl.Graphics, Vcl.Controls, Vcl.Forms, Vcl.Dialogs;' + sLineBreak + sLineBreak +
-    'type' + sLineBreak +
-    '  T' + AFormBase + 'Form = class(TForm)' + sLineBreak +
-    '  private' + sLineBreak +
-    '    { Private declarations }' + sLineBreak +
-    '  public' + sLineBreak +
-    '    { Public declarations }' + sLineBreak +
-    '  end;' + sLineBreak + sLineBreak +
-    'var' + sLineBreak +
-    '  ' + AInstance + ': T' + AFormBase + 'Form;' + sLineBreak + sLineBreak +
-    'implementation' + sLineBreak + sLineBreak +
-    '{$R *.dfm}' + sLineBreak + sLineBreak +
-    'end.' + sLineBreak;
-end;
-
-// Companion .dfm for a new form unit (paired with _NewFormUnitSource). The root
-// object name is AInstance so it matches the global var the IDE wires into the
-// .dpr's CreateForm call.
-function _NewFormDfm(const AFormBase, AInstance: string): string;
-begin
-  Result :=
-    'object ' + AInstance + ': T' + AFormBase + 'Form' + sLineBreak +
-    '  Left = 0' + sLineBreak +
-    '  Top = 0' + sLineBreak +
-    '  Caption = ''' + AFormBase + '''' + sLineBreak +
-    '  ClientHeight = 300' + sLineBreak +
-    '  ClientWidth = 400' + sLineBreak +
-    '  Font.Charset = DEFAULT_CHARSET' + sLineBreak +
-    '  Font.Color = clWindowText' + sLineBreak +
-    '  Font.Height = -12' + sLineBreak +
-    '  Font.Name = ''Segoe UI''' + sLineBreak +
-    '  Font.Style = []' + sLineBreak +
-    '  PixelsPerInch = 96' + sLineBreak +
-    '  TextHeight = 15' + sLineBreak +
-    'end' + sLineBreak;
-end;
-
-// Source for a new FMX-form unit — the FireMonkey sibling of _NewFormUnitSource
-// (same identifier contract: T<AFormBase>Form class, AInstance global var). The
-// VCL generator above is deliberately left byte-for-byte unchanged; this is a
-// parallel path selected only when the project's framework is FMX, so the
-// well-trained VCL output never shifts.
-function _NewFmxFormUnitSource(const AUnitName, AFormBase, AInstance: string): string;
-begin
-  Result :=
-    'unit ' + AUnitName + ';' + sLineBreak + sLineBreak +
-    'interface' + sLineBreak + sLineBreak +
-    'uses' + sLineBreak +
-    '  System.SysUtils, System.Types, System.UITypes, System.Classes,' + sLineBreak +
-    '  System.Variants, FMX.Types, FMX.Controls, FMX.Forms, FMX.Graphics,' + sLineBreak +
-    '  FMX.Dialogs, FMX.Controls.Presentation, FMX.StdCtrls;' + sLineBreak + sLineBreak +
-    'type' + sLineBreak +
-    '  T' + AFormBase + 'Form = class(TForm)' + sLineBreak +
-    '  private' + sLineBreak +
-    '    { Private declarations }' + sLineBreak +
-    '  public' + sLineBreak +
-    '    { Public declarations }' + sLineBreak +
-    '  end;' + sLineBreak + sLineBreak +
-    'var' + sLineBreak +
-    '  ' + AInstance + ': T' + AFormBase + 'Form;' + sLineBreak + sLineBreak +
-    'implementation' + sLineBreak + sLineBreak +
-    '{$R *.fmx}' + sLineBreak + sLineBreak +
-    'end.' + sLineBreak;
-end;
-
-// Companion .fmx for a new FMX form unit (paired with _NewFmxFormUnitSource).
-// Mirrors _NewFormDfm but in FireMonkey form-stream format (FormFactor +
-// DesignerMasterStyle instead of the VCL Font/PixelsPerInch block).
-function _NewFmxFormFmx(const AFormBase, AInstance: string): string;
-begin
-  Result :=
-    'object ' + AInstance + ': T' + AFormBase + 'Form' + sLineBreak +
-    '  Left = 0' + sLineBreak +
-    '  Top = 0' + sLineBreak +
-    '  Caption = ''' + AFormBase + '''' + sLineBreak +
-    '  ClientHeight = 480' + sLineBreak +
-    '  ClientWidth = 640' + sLineBreak +
-    '  FormFactor.Width = 320' + sLineBreak +
-    '  FormFactor.Height = 480' + sLineBreak +
-    '  FormFactor.Devices = [Desktop]' + sLineBreak +
-    '  DesignerMasterStyle = 0' + sLineBreak +
-    'end' + sLineBreak;
-end;
+// ── Unit / form source generators (delegated to Aefos.MCP.UnitGenerators) ──
 
 // Sample DUnitX test fixture — mirrors the official DUnitX wizard's starter unit
 // so a freshly created DUnitX project discovers a real, passing fixture via RTTI
@@ -678,8 +575,8 @@ type
     // byte-identical to before. The public CreateNewUnit always passes False (VCL
     // unchanged); CreateNewProject passes True only for an FMX project, so an FMX
     // project finally gets an FMX main form instead of a welded-on VCL one.
-    function CreateNewUnitEx(const AUnitName: string; AWithForm, AFmx: Boolean;
-      out AFilePath: string): Boolean;
+    function CreateNewUnitEx(const AUnitName: string; AWithForm: Boolean;
+      const AFrameworkOverride: string; out AFilePath: string): Boolean;
   public
     function AddUnit(const AUnitPath, AContent: string;
       out AError: string): TMCPFileActionOutcome;
@@ -710,7 +607,7 @@ begin
     TThread.Synchronize(nil, procedure
     var
       LProject: IOTAProject;
-      LRoot: string;
+      LRoot, LCreatedHeader: string;
       LPlan: TUnitCreatePlan;
     begin
       if not TFacadeShared.TryProject(LProject) then
@@ -725,7 +622,8 @@ begin
         function(const APath: string): Boolean
         begin
           Result := TFile.Exists(APath);
-        end);
+        end,
+        TFacadeShared.ProjectLanguage(LProject));
       if not LPlan.Accepted then
       begin
         LOutcome := LPlan.Outcome;
@@ -733,14 +631,27 @@ begin
         Exit;
       end;
       try
+        LCreatedHeader := '';
         TFile.WriteAllText(LPlan.FullPath, AContent, TEncoding.UTF8);
+        if SameText(ExtractFileExt(LPlan.FullPath), '.cpp') then
+        begin
+          if (not TFile.Exists(ChangeFileExt(LPlan.FullPath, '.h'))) and
+             (not TFile.Exists(ChangeFileExt(LPlan.FullPath, '.hpp'))) then
+          begin
+            LCreatedHeader := ChangeFileExt(LPlan.FullPath, '.h');
+            TFile.WriteAllText(LCreatedHeader,
+              GenerateCppPlainHeader(LPlan.UnitName), TEncoding.UTF8);
+          end;
+        end;
         try
           LProject.AddFile(LPlan.FullPath, True);
         except
           // No partial write (BR21/R1): if the project add fails, roll back the
-          // file we just created, then surface the access error.
+          // file(s) we just created, then surface the access error.
           if TFile.Exists(LPlan.FullPath) then
             TFile.Delete(LPlan.FullPath);
+          if (LCreatedHeader <> '') and TFile.Exists(LCreatedHeader) then
+            TFile.Delete(LCreatedHeader);
           raise;
         end;
         LOutcome := faApplied;
@@ -775,11 +686,12 @@ end;
 function TMCPProjectLifecycleService.CreateNewUnit(const AUnitName: string;
   AWithForm: Boolean; out AFilePath: string): Boolean;
 begin
-  Result := CreateNewUnitEx(AUnitName, AWithForm, False {VCL}, AFilePath);
+  Result := CreateNewUnitEx(AUnitName, AWithForm, '', AFilePath);
 end;
 
 function TMCPProjectLifecycleService.CreateNewUnitEx(const AUnitName: string;
-  AWithForm, AFmx: Boolean; out AFilePath: string): Boolean;
+  AWithForm: Boolean; const AFrameworkOverride: string;
+  out AFilePath: string): Boolean;
 var
   LResult: Boolean;
   LPath: string;
@@ -790,68 +702,58 @@ begin
     TThread.Synchronize(nil, procedure
     var
       LProject: IOTAProject;
-      LRoot, LDfm, LFormBase, LInstance, LUnitIdent: string;
+      LRoot, LFramework: string;
       LPlan: TUnitCreatePlan;
+      LFactory: IUnitFactory;
+      LFiles: TArray<TGeneratedUnitFile>;
+      LFile: TGeneratedUnitFile;
+      LWritten: TList<string>;
+      LIdx: Integer;
     begin
       if not TFacadeShared.TryProject(LProject) then Exit;
       LRoot := TPath.GetDirectoryName(LProject.FileName);
-      LPlan := TUnitCreatePolicy.ResolveUnitCreate(AUnitName + '.pas', LRoot, False,
+      LFactory := TLangRegistry.UnitFactoryFor(TFacadeShared.ProjectLanguage(LProject));
+      LPlan := TUnitCreatePolicy.ResolveUnitCreate(
+        AUnitName + LFactory.PrimaryExtension, LRoot, False,
         function(const APath: string): Boolean
         begin
           Result := TFile.Exists(APath);
-        end);
+        end,
+        TFacadeShared.ProjectLanguage(LProject));
       if not LPlan.Accepted then Exit;
-      LDfm := '';
+      if Trim(AFrameworkOverride) <> '' then
+        LFramework := Trim(AFrameworkOverride)
+      else
+        LFramework := TFacadeShared.ProjectFramework(LProject);
+      LFiles := LFactory.BuildUnitFiles(LPlan.UnitName, LPlan.FullPath,
+        AWithForm, LFramework);
+      // Refuse if ANY file of the set already exists on disk.
+      for LFile in LFiles do
+        if TFile.Exists(LFile.FilePath) then
+          Exit;
+      LWritten := TList<string>.Create;
       try
-        if AWithForm then
-        begin
-          LUnitIdent := LPlan.UnitName.Replace('.', '_', [rfReplaceAll]);
-          LFormBase  := LUnitIdent;
-          // The generators always append 'Form' to derive the class
-          // (T<base>Form). Strip a trailing 'Form' from the unit name first so a
-          // unit literally named 'MainForm' yields TMainForm, not the doubled
-          // TMainFormForm. Length guard keeps a unit named 'Form' intact.
-          if LFormBase.EndsWith('Form', True) and (LFormBase.Length > 4) then
-            LFormBase := LFormBase.Substring(0, LFormBase.Length - 4);
-          // Global instance/var name. Normally <base>Form (e.g. unit 'Foo' ->
-          // FooForm), but that collides with the unit identifier when the unit is
-          // named '<base>Form' itself (unit 'MainForm' -> var 'MainForm' ->
-          // E2004 Identifier redeclared). Prefix with 'frm' in that case so the
-          // project compiles out-of-the-box (unit MainForm -> var frmMain).
-          LInstance := LFormBase + 'Form';
-          if SameText(LInstance, LUnitIdent) then
-            LInstance := 'frm' + LFormBase;
-          if AFmx then
-          begin
-            TFile.WriteAllText(LPlan.FullPath,
-              _NewFmxFormUnitSource(LPlan.UnitName, LFormBase, LInstance), TEncoding.UTF8);
-            LDfm := ChangeFileExt(LPlan.FullPath, '.fmx');
-            TFile.WriteAllText(LDfm, _NewFmxFormFmx(LFormBase, LInstance), TEncoding.UTF8);
-          end
-          else
-          begin
-            TFile.WriteAllText(LPlan.FullPath,
-              _NewFormUnitSource(LPlan.UnitName, LFormBase, LInstance), TEncoding.UTF8);
-            LDfm := ChangeFileExt(LPlan.FullPath, '.dfm');
-            TFile.WriteAllText(LDfm, _NewFormDfm(LFormBase, LInstance), TEncoding.UTF8);
-          end;
-        end
-        else
-          TFile.WriteAllText(LPlan.FullPath,
-            _NewPlainUnitSource(LPlan.UnitName), TEncoding.UTF8);
         try
-          LProject.AddFile(LPlan.FullPath, True);
+          for LFile in LFiles do
+          begin
+            LWritten.Add(LFile.FilePath);
+            TFile.WriteAllText(LFile.FilePath, LFile.Content, TEncoding.UTF8);
+          end;
+          for LFile in LFiles do
+            if LFile.AddToProject then
+              LProject.AddFile(LFile.FilePath, True);
+          LProject.Save(False, True);
+          LPath   := LPlan.FullPath;
+          LResult := True;
         except
-          if TFile.Exists(LPlan.FullPath) then TFile.Delete(LPlan.FullPath);
-          if (LDfm <> '') and TFile.Exists(LDfm) then TFile.Delete(LDfm);
-          raise;
+          for LIdx := LWritten.Count - 1 downto 0 do
+            if TFile.Exists(LWritten[LIdx]) then
+              TFile.Delete(LWritten[LIdx]);
+          LResult := False;
+          LPath   := '';
         end;
-        LProject.Save(False, True);
-        LPath   := LPlan.FullPath;
-        LResult := True;
-      except
-        LResult := False;
-        LPath   := '';
+      finally
+        LWritten.Free;
       end;
     end);
   except
@@ -943,10 +845,10 @@ begin
         end;
         if LKind in [npkVCL, npkFMX] then
         begin
-          // AFmx := FMX kind, so an FMX project gets an FMX main form (FMX.Forms
-          // + .fmx) instead of the old hardcoded VCL form welded onto an
-          // FMX.Forms .dpr (which produced the create error + a VCL .dproj).
-          CreateNewUnitEx('MainForm', True, LKind = npkFMX, LFormPath);
+          if LKind = npkFMX then
+            CreateNewUnitEx('MainForm', True, 'fmx', LFormPath)
+          else
+            CreateNewUnitEx('MainForm', True, 'vcl', LFormPath);
           if LFormPath <> '' then
           begin
             if Supports(BorlandIDEServices, IOTAActionServices, LOpenAct) then
@@ -981,7 +883,7 @@ begin
           // RTTI registration is linked); we then replace its body with the fixture
           // source on disk (it is not open in an editor yet) and open it. The unit
           // name must match the .pas file, so it is derived from the created path.
-          if CreateNewUnitEx(AName + 'Tests', False, False, LTestPath)
+          if CreateNewUnitEx(AName + 'Tests', False, '', LTestPath)
              and (LTestPath <> '') then
           begin
             TFacadeShared.WriteUnitSource(LTestPath,

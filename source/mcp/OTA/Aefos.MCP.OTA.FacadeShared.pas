@@ -25,7 +25,8 @@ interface
 uses
   System.SysUtils,
   System.Classes,
-  ToolsAPI;
+  ToolsAPI,
+  Aefos.MCP.SourceLanguage;
 
 type
   // The shared OTA helper surface as a sealed static namespace (facade split,
@@ -43,6 +44,10 @@ type
 
     // IOTAModuleServices from BorlandIDEServices. False when unavailable.
     class function TryModuleServices(out AServices: IOTAModuleServices): Boolean; static;
+
+    // Single OTA source of truth for "Delphi or C++?" and "VCL or FMX?".
+    class function ProjectLanguage(const AProject: IOTAProject): TSourceLanguage; static;
+    class function ProjectFramework(const AProject: IOTAProject): string; static;
 
     // --- Tier 2: project options / .dproj / IDE library path ------------------
     // Reads the active project's .dproj XML text from disk (resolves the path on the
@@ -185,7 +190,6 @@ uses
   Vcl.Forms,
   Vcl.Graphics,
   Vcl.Imaging.pngimage,
-  Aefos.MCP.SourceLanguage,
   Aefos.MCP.OTA.FmxFormCapture;
 
 class function TFacadeShared.TryProject(out AProject: IOTAProject): Boolean;
@@ -206,6 +210,48 @@ begin
   Result := False;
   if not Assigned(BorlandIDEServices) then Exit;
   Result := Supports(BorlandIDEServices, IOTAModuleServices, AServices);
+end;
+
+class function TFacadeShared.ProjectLanguage(const AProject: IOTAProject): TSourceLanguage;
+var
+  LPersonality, LFileName: string;
+begin
+  LPersonality := '';
+  LFileName := '';
+  if Assigned(AProject) then
+  begin
+    try
+      LPersonality := AProject.Personality;
+    except
+      LPersonality := '';
+    end;
+    try
+      LFileName := AProject.FileName;
+    except
+      LFileName := '';
+    end;
+    if SameText(LPersonality, sCBuilderPersonality) then
+      Exit(slCpp);
+    if SameText(LPersonality, sDelphiPersonality) then
+      Exit(slPascal);
+  end;
+  Result := LanguageOfProject(LPersonality, LFileName);
+end;
+
+class function TFacadeShared.ProjectFramework(const AProject: IOTAProject): string;
+var
+  LFw: string;
+begin
+  LFw := '';
+  if Assigned(AProject) then
+  begin
+    try
+      LFw := AProject.FrameworkType;
+    except
+      LFw := '';
+    end;
+  end;
+  Result := NormalizeProjectFramework(LFw);
 end;
 
 class function TFacadeShared.ReadActiveDProjXml: string;
